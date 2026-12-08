@@ -26,6 +26,7 @@ from .nodes_shared import (
     get_text,
     format_api_error,
     get_client,
+    comfy_storage_principal,
     with_client,
     BytePlusException,
     get_node_count_in_workflow,
@@ -135,18 +136,28 @@ async def upload_video_to_comfy_storage(
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
-        raise BytePlusException(get_text(failed_key, e=e)) from e
+        raise BytePlusException(get_text(failed_key, e=e)) from None
 
 
 async def upload_videos_to_comfy_storage_cached(node_cls, videos, helper=None, *, unavailable_key, failed_key):
     """
-    Upload local videos to Comfy.org storage, reusing links cached for the
-    same file or buffer (COMFY_VIDEO_UPLOAD_CACHE). Returns URLs in order.
+    Upload local videos to Comfy.org storage, reusing links only for matching
+    content and credentials. Returns URLs in order.
     """
     helper = helper or BytePlusVideoBase()
     uploaded_video_urls = []
     for v in videos:
-        cache_key = helper._build_comfy_video_upload_cache_key(v)
+        principal = comfy_storage_principal(node_cls)
+        content_key = (
+            await wait_interruptible(asyncio.to_thread(helper._build_comfy_video_upload_cache_key, v))
+            if principal is not None
+            else None
+        )
+        cache_key = (
+            (principal, content_key)
+            if content_key is not None and comfy_storage_principal(node_cls) == principal
+            else None
+        )
         cached_video_url = helper._get_cached_comfy_video_url(cache_key)
         if cached_video_url:
             uploaded_video_urls.append(cached_video_url)
@@ -158,7 +169,8 @@ async def upload_videos_to_comfy_storage_cached(node_cls, videos, helper=None, *
         uploaded_video_url = await upload_video_to_comfy_storage(
             node_cls, v, unavailable_key=unavailable_key, failed_key=failed_key
         )
-        helper._save_cached_comfy_video_url(cache_key, uploaded_video_url)
+        if cache_key and comfy_storage_principal(node_cls) == principal:
+            helper._save_cached_comfy_video_url(cache_key, uploaded_video_url)
         uploaded_video_urls.append(uploaded_video_url)
         log_msg("upload_ref_video_done")
     return uploaded_video_urls
@@ -305,13 +317,15 @@ class BytePlusVideoBase:
             except Exception:
                 return None  # unknown variant: do not cache
             if start or duration:
-                parts.append(f"trim={start:.3f},{duration:.3f}")
+                parts.append(f"trim={start.hex()},{duration.hex()}")
         crop = getattr(video, "_VideoFromFile__crop", None)
         if crop is not None:
             parts.append(f"crop={tuple(crop)}")
         return "".join(f"|{part}" for part in parts)
 
     def _build_comfy_video_upload_cache_key(self, video):
+        if type(video) is not VideoFromFile:
+            return None
         try:
             stream_source = video.get_stream_source()
         except Exception:
@@ -321,39 +335,29 @@ class BytePlusVideoBase:
             return None
 
         if isinstance(stream_source, str):
-            path = os.path.abspath(stream_source)
-            if not os.path.exists(path):
-                return None
-            st = os.stat(path)
-            return f"path:{path}|{int(st.st_size)}|{int(st.st_mtime_ns)}{variant}"
-
-        def _hash_buffer(size, reader):
             hasher = hashlib.sha256()
-            sample_size = min(size, 1024 * 1024)
-            head = reader(0, sample_size)
-            hasher.update(head)
-            if size > sample_size:
-                tail = reader(size - sample_size, sample_size)
-                hasher.update(tail)
-            hasher.update(str(int(size)).encode("utf-8"))
-            return hasher.hexdigest()
-
-        if hasattr(stream_source, "getbuffer"):
-            buffer_view = stream_source.getbuffer()
-            size = int(buffer_view.nbytes)
-            digest = _hash_buffer(
-                size,
-                lambda start, length: bytes(buffer_view[start : start + length]),
-            )
-            return f"buffer:{size}|{digest}{variant}"
-
-        if hasattr(stream_source, "getvalue"):
-            raw = stream_source.getvalue()
-            size = len(raw)
-            digest = _hash_buffer(size, lambda start, length: raw[start : start + length])
-            return f"bytes:{size}|{digest}{variant}"
-
-        return None
+            try:
+                with open(stream_source, "rb") as source:
+                    before = os.fstat(source.fileno())
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        hasher.update(chunk)
+                    after = os.fstat(source.fileno())
+                current = os.stat(stream_source)
+            except OSError:
+                return None
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            ) or not os.path.samestat(after, current):
+                return None
+            digest = hasher.hexdigest()
+        elif hasattr(stream_source, "getbuffer"):
+            with stream_source.getbuffer() as view:
+                digest = hashlib.sha256(view).hexdigest()
+        else:
+            return None
+        return f"sha256:{digest}{variant}"
 
     def _prune_comfy_video_upload_cache(self):
         now_ts = time.time()

@@ -658,7 +658,10 @@ class Seedance1PollingTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
     async def test_node_shows_poll_status(self):
         texts = []
         executor.PromptServer.instance = SimpleNamespace(
-            send_progress_text=lambda text, node_id: texts.append((node_id, text)),
+            client_id="poll-status-session",
+            send_progress_text=lambda text, node_id, sid: (
+                texts.append((node_id, text)) if sid == "poll-status-session" else None
+            ),
             send_sync=lambda *_a, **_k: None,
         )
         tasks = self.FailingTasks(RuntimeError("connection reset"))

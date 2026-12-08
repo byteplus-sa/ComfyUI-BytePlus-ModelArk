@@ -18,6 +18,9 @@ const SOURCE_TEXT = {
 async function request(method, body) {
     const response = await api.fetchApi(ROUTE, {
         method,
+        mode: "same-origin",
+        cache: "no-store",
+        redirect: "error",
         headers: body ? { "Content-Type": "application/json" } : undefined,
         body: body ? JSON.stringify(body) : undefined,
     });
@@ -28,8 +31,9 @@ async function request(method, body) {
         // an empty or non-JSON body is reported through the status code below
     }
     if (!response.ok) {
-        throw new Error(data.error || `Request failed (${response.status})`);
+        throw new Error(data?.error || `Request failed (${response.status})`);
     }
+    if (!data?.credentials || typeof data.credentials !== "object") throw new Error("Invalid credential settings response.");
     return data;
 }
 
@@ -134,13 +138,16 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
         status.style.color = isError ? "var(--error-text, #ff6b6b)" : "";
     };
 
+    let canManage = false;
     let removable = false;
     const syncButtons = () => {
-        save.disabled = false;
-        remove.disabled = !removable;
+        save.disabled = !canManage;
+        remove.disabled = !canManage || !removable;
+        for (const input of Object.values(inputs)) input.disabled = !canManage;
     };
 
     const render = (data) => {
+        canManage = true;
         if (showFile && data.env_file) {
             fileLine.textContent = `Saved in ${data.env_file_display || data.env_file}`;
             fileLine.title = data.env_file;
@@ -184,6 +191,10 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
         try {
             render(await loadStatus());
         } catch (error) {
+            canManage = false;
+            for (const input of Object.values(inputs)) input.value = "";
+            if (regionSelect) regionSelect.disabled = true;
+            syncButtons();
             show(`Could not read the credential status: ${error.message}`, true);
         }
     };
@@ -217,6 +228,8 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     });
     remove.addEventListener("click", () => send({ clear: true }));
 
+    syncButtons();
+    if (regionSelect) regionSelect.disabled = true;
     refresh();
     // Re-read when the Settings dialog shows this row again (another tab may have changed the file).
     root.refresh = refresh;

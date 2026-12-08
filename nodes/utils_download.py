@@ -8,17 +8,21 @@ import torch
 import numpy
 import PIL.Image
 import folder_paths
-import random
+import tempfile
 import urllib.parse
 import ipaddress
 import comfy.model_management
-from .core_style import PublicOnlyResolver
+from yarl import URL
+from .core_style import PublicOnlyResolver, _is_global_address
 from .nodes_shared import log_msg, wait_interruptible
 
 DEFAULT_DOWNLOAD_TIMEOUT = 60
 DEFAULT_DOWNLOAD_RETRIES = 3
 DOWNLOAD_RETRY_DELAY_SECONDS = 2
 RETRYABLE_CLIENT_STATUSES = (408, 429)
+MAX_IMAGE_DOWNLOAD_BYTES = 128 * 1024**2
+# MediaKit supports ten minutes at up to 150 Mbps. Allow container and audio overhead.
+MAX_MEDIA_DOWNLOAD_BYTES = 16 * 1024**3
 # Generated videos can be large: no total time limit, only a stalled connection
 # times out (like ComfyUI core's download_url_to_video_output).
 VIDEO_DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=120)
@@ -32,15 +36,15 @@ def validate_public_url(url: str) -> str:
     ):
         raise aiohttp.InvalidURL("Expected a public HTTP(S) media URL")
     try:
-        parsed = urllib.parse.urlsplit(url)
-        host = (parsed.hostname or "").rstrip(".").lower()
+        parsed = URL(url)
+        host = (parsed.raw_host or "").rstrip(".").lower()
         port = parsed.port
     except ValueError:
         raise aiohttp.InvalidURL("Invalid media URL") from None
     if (
         parsed.scheme not in ("http", "https")
         or not host
-        or parsed.username is not None
+        or parsed.user is not None
         or parsed.password is not None
         or port == 0
         or host == "localhost"
@@ -50,8 +54,11 @@ def validate_public_url(url: str) -> str:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
+        # Some HTTP clients skip DNS for numeric-looking hosts.
+        if ":" in host or all(char in "0123456789." for char in host):
+            raise aiohttp.InvalidURL("Expected a canonical media IP address") from None
         address = None
-    if address is not None and not address.is_global:
+    if address is not None and not _is_global_address(address):
         raise aiohttp.InvalidURL("Private media addresses are not allowed")
     return url
 
@@ -59,7 +66,7 @@ def validate_public_url(url: str) -> str:
 def public_download_session(*, timeout=None, force_close=False):
     kwargs = {"timeout": timeout} if timeout is not None else {}
     connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver(), force_close=force_close)
-    return aiohttp.ClientSession(connector=connector, **kwargs)
+    return aiohttp.ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar(), **kwargs)
 
 
 @contextlib.asynccontextmanager
@@ -79,9 +86,16 @@ async def public_download_response(session, url, timeout):
     raise aiohttp.InvalidURL("Too many media redirects")
 
 
-def link_without_query(url: str) -> str:
-    """The link for logs: signed result links carry their token in the query."""
-    return str(url).split("?", 1)[0]
+class DownloadLimitError(ValueError):
+    """A media result exceeded its supported download size."""
+
+
+def download_host(url: str) -> str:
+    """A diagnostic host; a media capability may be carried anywhere else in the URL."""
+    try:
+        return urllib.parse.urlsplit(url).hostname or "[redacted]"
+    except (TypeError, ValueError):
+        return "[redacted]"
 
 
 def describe_download_error(error: BaseException) -> str:
@@ -90,6 +104,8 @@ def describe_download_error(error: BaseException) -> str:
         return f"HTTP {error.status}"
     if isinstance(error, asyncio.TimeoutError):
         return "timed out"
+    if isinstance(error, DownloadLimitError):
+        return "media download exceeds the size limit"
     return type(error).__name__
 
 
@@ -122,6 +138,17 @@ async def _with_download_retries(attempt_once, retries: int):
             await asyncio.sleep(DOWNLOAD_RETRY_DELAY_SECONDS)
 
 
+async def _bounded_chunks(response, max_bytes):
+    if max_bytes <= 0:
+        raise DownloadLimitError("Media download limits must be positive.")
+    remaining = max_bytes
+    while chunk := await response.content.read(min(1024 * 1024, remaining + 1)):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise DownloadLimitError("Media download exceeds the size limit.")
+        yield chunk
+
+
 def _image_bytes_to_tensor(image_data: bytes) -> torch.Tensor:
     i = PIL.Image.open(io.BytesIO(image_data))
     image = i.convert("RGB")
@@ -146,7 +173,7 @@ async def download_url_to_rgba_tensor_async(session: aiohttp.ClientSession, url:
         image_data = await _fetch_data_from_url_async(session, url)
         return await asyncio.to_thread(_image_bytes_to_rgba_tensor, image_data)
     except Exception as e:
-        log_msg("err_download_url", url=link_without_query(url), e=describe_download_error(e))
+        log_msg("err_download_url", url=download_host(url), e=describe_download_error(e))
         return None
 
 
@@ -186,7 +213,10 @@ async def _fetch_data_from_url_async(
     async def attempt_once():
         async with public_download_response(session, url, client_timeout) as response:
             response.raise_for_status()
-            return await response.read()
+            with io.BytesIO() as data:
+                async for chunk in _bounded_chunks(response, MAX_IMAGE_DOWNLOAD_BYTES):
+                    data.write(chunk)
+                return data.getvalue()
 
     return await _with_download_retries(attempt_once, retries)
 
@@ -201,7 +231,7 @@ async def download_url_to_image_tensor_async(session: aiohttp.ClientSession, url
         image_data = await _fetch_data_from_url_async(session, url)
         return await image_bytes_to_tensor_async(image_data)
     except Exception as e:
-        log_msg("err_download_url", url=link_without_query(url), e=describe_download_error(e))
+        log_msg("err_download_url", url=download_host(url), e=describe_download_error(e))
         return None
 
 
@@ -216,8 +246,9 @@ def _temp_download_path(prefix: str, seed: int | None, save_path_name: str, file
     (full_output_folder, filename, _, _, _) = folder_paths.get_save_image_path(prefix, output_dir)
     os.makedirs(full_output_folder, exist_ok=True)
 
-    final_filename = f"{filename}_{random.randint(1, 10000)}.{file_ext}"
-    return os.path.join(full_output_folder, final_filename)
+    descriptor, path = tempfile.mkstemp(dir=full_output_folder, prefix=f"{filename}_", suffix=f".{file_ext}")
+    os.close(descriptor)
+    return path
 
 
 async def _download_to_temp_base(
@@ -236,14 +267,22 @@ async def _download_to_temp_base(
 
     final_path = _temp_download_path(prefix, seed, save_path_name, file_ext)
 
+    keep = False
     try:
         data = await _fetch_data_from_url_async(session, url)
         with open(final_path, "wb") as f:
             f.write(data)
+        keep = True
         return (final_path, data)
+    except comfy.model_management.InterruptProcessingException:
+        raise
     except Exception as e:
-        log_msg("err_download_url", url=link_without_query(url), e=describe_download_error(e))
+        log_msg("err_download_url", url=download_host(url), e=describe_download_error(e))
         return (None, None)
+    finally:
+        if not keep:
+            with contextlib.suppress(OSError):
+                os.remove(final_path)
 
 
 async def _download_to_file_stream_async(
@@ -252,6 +291,8 @@ async def _download_to_file_stream_async(
     file_path: str,
     timeout: int | aiohttp.ClientTimeout = DEFAULT_DOWNLOAD_TIMEOUT,
     retries: int = DEFAULT_DOWNLOAD_RETRIES,
+    *,
+    max_bytes: int | None = None,
 ) -> bool:
     """
     Stream a download to a file. timeout is the limit in seconds for each
@@ -264,10 +305,8 @@ async def _download_to_file_stream_async(
         async with public_download_response(session, url, client_timeout) as response:
             response.raise_for_status()
             with open(file_path, "wb") as f:
-                while True:
-                    chunk = await response.content.read(1024 * 1024)
-                    if not chunk:
-                        break
+                limit = MAX_MEDIA_DOWNLOAD_BYTES if max_bytes is None else max_bytes
+                async for chunk in _bounded_chunks(response, limit):
                     f.write(chunk)
         return True
 
@@ -279,6 +318,8 @@ async def download_to_file(
     url: str,
     path: str,
     timeout: int | aiohttp.ClientTimeout = VIDEO_DOWNLOAD_TIMEOUT,
+    *,
+    max_bytes: int | None = None,
 ) -> None:
     """
     Stream a (possibly very large) download to path, honouring ComfyUI
@@ -287,7 +328,8 @@ async def download_to_file(
     link, so callers describe them with describe_download_error.
     """
     try:
-        await wait_interruptible(_download_to_file_stream_async(session, url, path, timeout=timeout))
+        options = {"max_bytes": max_bytes} if max_bytes is not None else {}
+        await wait_interruptible(_download_to_file_stream_async(session, url, path, timeout=timeout, **options))
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -331,7 +373,7 @@ async def download_video_to_temp(
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
-        log_msg("err_download_url", url=link_without_query(url), e=describe_download_error(e))
+        log_msg("err_download_url", url=download_host(url), e=describe_download_error(e))
         return None
 
 

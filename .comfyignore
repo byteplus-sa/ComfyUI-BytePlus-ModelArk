@@ -1,5 +1,5 @@
 # Excluded from the Comfy Registry package (gitignore syntax).
-# `comfy node publish` packs git-tracked files only; these are dev-only.
+# The release workflow requires Git-tracked inputs; keep developer files out of local packs too.
 .github/
 .agents/
 .claude/
@@ -11,3 +11,12 @@ docs-site/
 docs/
 assets/
 .gitignore
+# Also exclude local secrets when the packer cannot enumerate Git files.
+.env
+.env.*
+api_keys.json
+speech_api_keys.json
+mediakit_api_keys.json
+files_upload_cache.json
+.artifacts/
+.ruff_cache/

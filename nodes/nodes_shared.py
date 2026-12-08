@@ -1,19 +1,25 @@
 import os
 import io
+import ipaddress
 import functools
 import inspect
 import base64
 import contextlib
+from contextvars import ContextVar
 import hashlib
 import json
 import re
+import stat
+import tempfile
 import time
 import numpy
 import PIL.Image
 import torch
 import torch.nn.functional as F
+import httpx
 import asyncio
 import threading
+import weakref
 import comfy.model_management
 from byteplussdkarkruntime import Ark
 from byteplussdkarkruntime._exceptions import ArkAPIConnectionError
@@ -65,6 +71,35 @@ GLOBAL_CATEGORY = "BytePlus ModelArk"
 byteplus_api_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES_UPLOAD_CACHE_FILE = os.path.join(byteplus_api_dir, "files_upload_cache.json")
 
+_PRIVATE_REFERENCE = re.compile(r"(?:https?://|tos://|asset://|data:)\S+", re.IGNORECASE)
+_CREDENTIAL_HEADER = re.compile(
+    r"""(\b(?:Authorization|X-Api-Key|X-Security-Token)["']?\s*[:=]\s*["']?|\bBearer\s+)(?:Bearer\s+)?[^\s,'"}\]]+""",
+    re.IGNORECASE,
+)
+_PRIVATE_SDK_CALL = ContextVar("byteplus_private_sdk_call", default=False)
+
+
+def _filter_sdk_diagnostics(record):
+    return not _PRIVATE_SDK_CALL.get() or record.levelno > logging.DEBUG
+
+
+@contextlib.contextmanager
+def private_sdk_logging(*loggers):
+    """Suppress SDK wire diagnostics for this call without changing global log levels."""
+    for sdk_logger in loggers:
+        sdk_logger.addFilter(_filter_sdk_diagnostics)
+    token = _PRIVATE_SDK_CALL.set(True)
+    try:
+        yield
+    finally:
+        _PRIVATE_SDK_CALL.reset(token)
+
+
+def safe_diagnostic(value):
+    """Remove capability-bearing references and credential headers from error text."""
+    text = _PRIVATE_REFERENCE.sub("[redacted reference]", str(value))
+    return _CREDENTIAL_HEADER.sub(r"\1[redacted]", text)[:1500]
+
 
 def get_text(key, **kwargs):
     """
@@ -73,7 +108,11 @@ def get_text(key, **kwargs):
     msg = MESSAGES.get(key, key)
     if kwargs:
         try:
-            msg = msg.format(**kwargs)
+            formatted = {
+                name: safe_diagnostic(value) if name in ("e", "reason", "detail", "message") else value
+                for name, value in kwargs.items()
+            }
+            msg = msg.format(**formatted)
         except Exception:
             pass
     # An inserted error text often ends with a full stop already ("...{e}. Log in ...").
@@ -86,20 +125,12 @@ def log_msg(key, default_msg="", **kwargs):
     """
     msg = MESSAGES.get(key, default_msg)
     if msg:
-        raw_api_response = kwargs.pop("raw_api_response", None)
-        rendered_msg = msg
+        kwargs.pop("raw_api_response", None)
         try:
-            rendered_msg = msg.format(**kwargs)
+            msg = msg.format(**kwargs)
         except Exception:
             pass
-        logger.info(rendered_msg)
-        if any(code in str(rendered_msg) for code in ("InvalidParameter", "MissingParameter")):
-            if raw_api_response is None:
-                raw_api_response = kwargs.get("e")
-            if raw_api_response is None:
-                raw_api_response = kwargs.get("msg")
-            if raw_api_response is not None:
-                logger.info(f"{LOG_PREFIX}Raw API response: {raw_api_response}")
+        logger.info("%s", safe_diagnostic(msg))
 
 
 def get_node_count_in_workflow(class_type, prompt=None):
@@ -143,7 +174,11 @@ def format_api_error(e):
     if not isinstance(typed_code, str) or not typed_code:
         typed_code = None
     request_id = getattr(e, "request_id", None) if isinstance(e, BaseException) else None
-    request_suffix = f" Request ID: {request_id}." if request_id else ""
+    request_suffix = (
+        f" Request ID: {request_id}."
+        if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id)
+        else ""
+    )
 
     err_code = typed_code
     err_msg = str(typed_msg) if typed_msg else str(e)
@@ -177,8 +212,7 @@ def format_api_error(e):
     else:
         final_code = detected_code or err_code
 
-    if final_code:
-        final_code = str(final_code)
+    if isinstance(final_code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,127}", final_code):
         matched_msg = None
 
         if final_code in error_map:
@@ -191,33 +225,11 @@ def format_api_error(e):
                     break
 
         if matched_msg:
-            if "%s" in matched_msg:
-
-                def _extract_account_model(text: str):
-                    if not text:
-                        return None, None
-                    m = re.search(
-                        r"account\s*\[([^\]]+)\].*?\[([^\]]+)\]\s*model",
-                        text,
-                        flags=re.IGNORECASE | re.DOTALL,
-                    )
-                    if m:
-                        return m.group(1).strip(), m.group(2).strip()
-                    m = re.search(
-                        r"your\s+account\s+([^\s]+).*?model\s+([^\s\.\]]+)",
-                        text,
-                        flags=re.IGNORECASE | re.DOTALL,
-                    )
-                    if m:
-                        return m.group(1).strip(), m.group(2).strip()
-                    return None, None
-
-                account, model = _extract_account_model(err_msg)
-                if account and model:
-                    matched_msg = matched_msg % (account, model)
             return f"{LOG_PREFIX}{matched_msg} (Code: {final_code}){request_suffix}"
-
-    return f"{LOG_PREFIX}Error: {err_msg}{request_suffix}"
+        return f"{LOG_PREFIX}Provider request failed (Code: {final_code}).{request_suffix}"
+    if isinstance(e, (dict, ArkAPIConnectionError)) or request_id or hasattr(e, "code"):
+        return f"{LOG_PREFIX}Provider request failed.{request_suffix}"
+    return f"{LOG_PREFIX}Error: {safe_diagnostic(err_msg)}{request_suffix}"
 
 
 def check_api_key(api_key: str, base_url: str):
@@ -236,7 +248,7 @@ def check_api_key(api_key: str, base_url: str):
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         status, _, _ = asyncio.run(send_http_request("GET", base_url, headers, None, 10))
     except Exception as e:
-        logger.error("API Key validation error: %s", type(e).__name__)
+        logger.error("API key validation error: %s", type(e).__name__)
         return None
     if status in (401, 403):
         return False
@@ -293,7 +305,15 @@ class UploadCacheStore:
         loaded_data = {}
         if os.path.exists(self.cache_file):
             try:
-                with open(self.cache_file, encoding="utf-8") as f:
+                if os.path.islink(self.cache_file):
+                    return
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                with os.fdopen(os.open(self.cache_file, flags), encoding="utf-8") as f:
+                    metadata = os.fstat(f.fileno())
+                    if not stat.S_ISREG(metadata.st_mode) or (
+                        os.name == "posix" and (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077)
+                    ):
+                        return
                     cache_data = json.load(f)
                 if isinstance(cache_data, dict):
                     now_ts = int(time.time())
@@ -306,7 +326,7 @@ class UploadCacheStore:
                         if file_id and expire_at > now_ts:
                             loaded_data[cache_key] = {"file_id": file_id, "expire_at": expire_at}
             except Exception as e:
-                logger.error(f"Failed to load upload cache: {e}")
+                logger.error("Failed to load upload cache: %s", type(e).__name__)
         with self._lock:
             self._data = loaded_data
 
@@ -322,11 +342,24 @@ class UploadCacheStore:
                 expire_at = int(entry.get("expire_at", 0) or 0)
                 if file_id and expire_at > now_ts:
                     serializable_data[_serialize_cache_key(cache_key)] = {"file_id": file_id, "expire_at": expire_at}
+        temp_path = None
         try:
-            with open(self.cache_file, "w", encoding="utf-8") as f:
+            parent = os.path.dirname(os.path.abspath(self.cache_file))
+            if os.path.islink(self.cache_file):
+                return
+            with tempfile.NamedTemporaryFile(mode="w", dir=parent, encoding="utf-8", delete=False) as f:
+                temp_path = f.name
                 json.dump(serializable_data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, self.cache_file)
+            temp_path = None
         except Exception as e:
-            logger.error(f"Failed to save upload cache: {e}")
+            logger.error("Failed to save upload cache: %s", type(e).__name__)
+        finally:
+            if temp_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp_path)
 
     def get(self, cache_key):
         with self._lock:
@@ -731,8 +764,44 @@ def plain_text(key, **kwargs):
     return text[len(LOG_PREFIX) :] if text.startswith(LOG_PREFIX) else text
 
 
+def workflow_client_id(ps_instance=None):
+    """The current WebSocket session, when the server can identify it."""
+    try:
+        if ps_instance is None:
+            from server import PromptServer
+
+            ps_instance = PromptServer.instance
+        client_id = getattr(ps_instance, "client_id", None)
+        if not isinstance(client_id, str) or not client_id:
+            return None
+        try:
+            from comfy_execution.utils import get_executing_context
+        except ImportError:
+            return client_id
+        context = get_executing_context()
+        current_prompt = getattr(ps_instance, "last_prompt_id", None)
+        if context and current_prompt and context.prompt_id != current_prompt:
+            return None
+        return client_id
+    except (ImportError, AttributeError):
+        return None
+
+
+def is_local_single_user():
+    """Whether the current server is suitable for state shared between workflow runs."""
+    from comfy.cli_args import args
+
+    if args.multi_user:
+        return False
+    try:
+        hosts = (part.strip().lower() for part in args.listen.split(","))
+        return all(host == "localhost" or ipaddress.ip_address(host).is_loopback for host in hosts)
+    except (AttributeError, ValueError):
+        return False
+
+
 def send_node_text(node_id, text, ps_instance=None):
-    """Progress text under the node (best effort); the console prefix is dropped."""
+    """Send progress text only to the current workflow's WebSocket client."""
     if not node_id:
         return
     try:
@@ -740,8 +809,9 @@ def send_node_text(node_id, text, ps_instance=None):
             from server import PromptServer
 
             ps_instance = PromptServer.instance
-        if ps_instance:
-            ps_instance.send_progress_text(text.replace(LOG_PREFIX, "", 1), node_id)
+        client_id = workflow_client_id(ps_instance)
+        if client_id:
+            ps_instance.send_progress_text(safe_diagnostic(text).replace(LOG_PREFIX, "", 1), node_id, sid=client_id)
     except Exception:
         pass
 
@@ -749,6 +819,16 @@ def send_node_text(node_id, text, ps_instance=None):
 COMFY_UPLOAD_CACHE = {}
 COMFY_UPLOAD_CACHE_TTL_SECONDS = 12 * 3600  # Comfy.org links last about 24 h
 COMFY_UPLOAD_CACHE_MAX_ENTRIES = 128
+
+
+def comfy_storage_principal(node_cls):
+    """Fingerprint the effective Comfy.org credential, or disable cache reuse."""
+    hidden = getattr(node_cls, "hidden", None)
+    for name in ("auth_token_comfy_org", "api_key_comfy_org"):
+        value = getattr(hidden, name, None)
+        if isinstance(value, str) and value:
+            return hashlib.sha256(f"{name}:{value}".encode()).hexdigest()
+    return None
 
 
 async def upload_bytes_to_comfy_storage(
@@ -765,13 +845,14 @@ async def upload_bytes_to_comfy_storage(
 ):
     """
     Comfy.org storage URL for media an API only takes as a public link,
-    reused for the same content (cache_kind, SHA-256) within
+    reused for the same storage credential and content within
     COMFY_UPLOAD_CACHE_TTL_SECONDS. Needs a Comfy.org login; the helper is
     internal to ComfyUI and missing with --disable-api-nodes. Message keys get
     message_kwargs plus e.
     """
-    cache_key = (cache_kind, hashlib.sha256(data).hexdigest())
-    cached = COMFY_UPLOAD_CACHE.get(cache_key)
+    principal = comfy_storage_principal(node_cls)
+    cache_key = (principal, cache_kind, mime_type, hashlib.sha256(data).hexdigest()) if principal else None
+    cached = COMFY_UPLOAD_CACHE.get(cache_key) if cache_key else None
     if cached and time.time() - cached[1] < COMFY_UPLOAD_CACHE_TTL_SECONDS:
         return cached[0]
     try:
@@ -783,11 +864,12 @@ async def upload_bytes_to_comfy_storage(
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
-        raise BytePlusException(get_text(failed_key, e=e, **message_kwargs)) from e
-    COMFY_UPLOAD_CACHE.pop(cache_key, None)
-    COMFY_UPLOAD_CACHE[cache_key] = (url, time.time())
-    while len(COMFY_UPLOAD_CACHE) > COMFY_UPLOAD_CACHE_MAX_ENTRIES:
-        COMFY_UPLOAD_CACHE.pop(next(iter(COMFY_UPLOAD_CACHE)))
+        raise BytePlusException(get_text(failed_key, e=e, **message_kwargs)) from None
+    if cache_key and comfy_storage_principal(node_cls) == principal:
+        COMFY_UPLOAD_CACHE.pop(cache_key, None)
+        COMFY_UPLOAD_CACHE[cache_key] = (url, time.time())
+        while len(COMFY_UPLOAD_CACHE) > COMFY_UPLOAD_CACHE_MAX_ENTRIES:
+            COMFY_UPLOAD_CACHE.pop(next(iter(COMFY_UPLOAD_CACHE)))
     if done_key:
         log_msg(done_key, **message_kwargs)
     return url
@@ -816,11 +898,30 @@ class BytePlusClients:
 _CLIENT_CACHE = {}
 
 
+def _make_ark_client(api_key, base_url, **options):
+    from byteplussdkarkruntime._constants import DEFAULT_CONNECTION_LIMITS, DEFAULT_TIMEOUT
+
+    http = httpx.Client(timeout=DEFAULT_TIMEOUT, limits=DEFAULT_CONNECTION_LIMITS, follow_redirects=False)
+    try:
+        ark = Ark(api_key=api_key, base_url=base_url, http_client=http, **options)
+    except BaseException:
+        http.close()
+        raise
+    request = getattr(ark, "request", None)
+    if request is not None:
+        sdk_logger = logging.getLogger("byteplussdkarkruntime._base_client")
+        ark.request = private_sdk_logging(sdk_logger)(request)
+        weakref.finalize(ark, http.close)
+    return ark
+
+
 def get_client():
     """BytePlusClients for the saved ModelArk key; raises when none is set."""
     api_key = credentials.get_setting(credentials.MODELARK_KEY_ENV)
     if not api_key:
         raise BytePlusException(get_text("err_no_api_key", path=credentials.env_file_path()))
+    if not credentials.valid_api_key(api_key):
+        raise BytePlusException(get_text("err_invalid_modelark_key"))
     asset_credentials = credentials.get_asset_credentials()
     region = credentials.get_default_region()
     stamp = (api_key, region)
@@ -831,11 +932,11 @@ def get_client():
 
     base_url = REGION_BASE_URLS[region]
     client = BytePlusClients(
-        Ark(api_key=api_key, base_url=base_url),
+        _make_ark_client(api_key, base_url),
         api_key,
         region,
         asset_credentials,
-        billed_ark=Ark(api_key=api_key, base_url=base_url, max_retries=0),
+        billed_ark=_make_ark_client(api_key, base_url, max_retries=0),
     )
     _CLIENT_CACHE.clear()
     _CLIENT_CACHE.update(stamp=stamp, client=client)

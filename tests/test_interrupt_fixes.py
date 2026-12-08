@@ -232,6 +232,49 @@ class NonBlockingCacheTests(ExecutorTestCase):
         self.assertEqual(second["task_ids"], ["task-1"])
         self.assertEqual(len(tasks.created), 1)
 
+    async def test_transient_status_failure_keeps_the_accepted_task(self):
+        tasks = FakeVideoTasks()
+        client = video_client(tasks)
+        cache = {}
+        await run_videos(client, cache)
+
+        with mock.patch.object(tasks, "get", side_effect=TimeoutError):
+            pending = await run_videos(client, cache)
+        self.assertEqual(pending["task_ids"], ["task-1"])
+        self.assertEqual(pending["status"], "unknown")
+
+        tasks.status = "succeeded"
+        completed = await run_videos(client, cache)
+        self.assertEqual([task.id for task in completed], ["task-1"])
+        self.assertEqual(len(tasks.created), 1)
+
+    async def test_another_client_session_cannot_collect_the_first_sessions_task(self):
+        tasks = FakeVideoTasks()
+        client = video_client(tasks)
+        cache = {}
+        server = executor.PromptServer.instance
+        server.client_id = "first"
+        self.addCleanup(delattr, server, "client_id")
+        await run_videos(client, cache)
+
+        server.client_id = "second"
+        second = await run_videos(client, cache)
+        self.assertEqual(second["task_ids"], ["task-2"])
+        server.client_id = "first"
+        first = await run_videos(client, cache)
+        self.assertEqual(first["task_ids"], ["task-1"])
+        self.assertEqual(len(tasks.created), 2)
+
+    async def test_shared_server_rejects_pending_cache_even_with_client_id(self):
+        server = executor.PromptServer.instance
+        client = video_client(FakeVideoTasks())
+        with (
+            mock.patch.object(executor, "is_local_single_user", return_value=False),
+            mock.patch.object(server, "client_id", "shared-routing-id", create=True),
+        ):
+            with self.assertRaisesRegex(nodes_seedream.BytePlusException, "requires a single-user ComfyUI server"):
+                await run_videos(client, {})
+
     async def test_collecting_a_failed_task_reports_the_failure_and_forgets_it(self):
         tasks = FakeVideoTasks()
         cache = {}
@@ -290,11 +333,14 @@ class NonBlockingCacheTests(ExecutorTestCase):
         self.assertIn("task-1", dropped[0].kwargs["ids"])
 
     async def test_a_blocking_run_drops_the_pending_entry(self):
-        tasks = FakeVideoTasks(status="succeeded")
-        cache = {"7": {"task_ids": ["old-task"], "request": "anything"}}
-        await run_videos(video_client(tasks), cache, non_blocking=False)
-        self.assertNotIn("7", cache)
-        self.assertEqual(len(tasks.created), 1)
+        tasks = FakeVideoTasks()
+        client = video_client(tasks)
+        cache = {}
+        await run_videos(client, cache)
+        tasks.status = "succeeded"
+        await run_videos(client, cache, non_blocking=False)
+        self.assertEqual(cache, {})
+        self.assertEqual(len(tasks.created), 2)
 
 
 @requires_comfyui

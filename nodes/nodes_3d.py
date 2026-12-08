@@ -22,7 +22,7 @@ import json
 import os
 import re
 import shutil
-import uuid
+import tempfile
 import zipfile
 from urllib.parse import urlsplit
 
@@ -72,7 +72,7 @@ from .nodes_shared import (
     wait_interruptible,
     with_client,
 )
-from .utils_download import download_to_file, public_download_session
+from .utils_download import describe_download_error, download_to_file, public_download_session
 
 THREE_D_CATEGORY = f"{GLOBAL_CATEGORY}/3D"
 THREE_D_POLL_SECONDS = 4
@@ -298,7 +298,8 @@ async def wait_for_task(client, task_id, node_id=None):
             status = task_field(task, "status")
             if status != last_status:
                 last_status = status
-                send_node_text(node_id, plain_text("msg3d_status", task_id=task_id, status=status))
+                progress = status if status in ("queued", "running", "succeeded", *FAILED_TASK_STATUSES) else "waiting"
+                send_node_text(node_id, plain_text("msg3d_progress", status=progress))
             if status == "succeeded":
                 file_url = task_file_url(task)
                 if not file_url:
@@ -316,10 +317,13 @@ async def wait_for_task(client, task_id, node_id=None):
         raise
 
 
-def new_result_dir(task_id):
-    folder = os.path.join(folder_paths.get_temp_directory(), "BytePlus", "3d", f"{task_id}_{uuid.uuid4().hex[:8]}")
-    os.makedirs(folder, exist_ok=True)
-    return folder
+def new_result_dir():
+    temp_root = os.path.realpath(folder_paths.get_temp_directory())
+    root = os.path.realpath(os.path.join(temp_root, "BytePlus", "3d"))
+    if os.path.commonpath((temp_root, root)) != temp_root:
+        raise BytePlusException(get_text("err3d_result_directory"))
+    os.makedirs(root, exist_ok=True)
+    return tempfile.mkdtemp(dir=root, prefix="result_")
 
 
 async def download_result(url, destination, task_id):
@@ -330,8 +334,8 @@ async def download_result(url, destination, task_id):
             raise
         except Exception as error:
             raise BytePlusException(
-                get_text("err3d_download_failed", task_id=task_id, reason=type(error).__name__)
-            ) from error
+                get_text("err3d_download_failed", task_id=task_id, reason=describe_download_error(error))
+            ) from None
 
 
 def is_zip_file(path):
@@ -367,7 +371,8 @@ def pick_model_file(paths, file_format):
 def result_file_name(url, file_format):
     """result.<ext>: the extension of the result link when it names a 3D format, else the requested format."""
     extension = os.path.splitext(urlsplit(url).path)[1].lstrip(".").lower()
-    return f"result.{extension if extension in MODEL_EXTENSIONS else file_format}"
+    fallback = file_format if file_format in MODEL_EXTENSIONS else "glb"
+    return f"result.{extension if extension in MODEL_EXTENSIONS else fallback}"
 
 
 def load_result(download_path, folder, task_id, file_format, plain_name=None):
@@ -376,7 +381,7 @@ def load_result(download_path, folder, task_id, file_format, plain_name=None):
     A zip is extracted into folder (a USDZ file is a zip but is the model itself). Any other file is the model itself and is
     renamed to plain_name (default result.<file_format>), so it has an extension.
     """
-    plain_name = plain_name or f"result.{file_format}"
+    plain_name = plain_name or result_file_name("", file_format)
     is_usdz = plain_name.lower().endswith(".usdz")
     if is_zip_file(download_path) and not is_usdz:
         paths = extract_archive(download_path, folder)
@@ -396,9 +401,9 @@ async def run_3d_task(client, request, file_format, node_id):
     """Submit, wait, download and unpack one task: (File3D, task ID)."""
     comfy.model_management.throw_exception_if_processing_interrupted()
     task_id = await submit_task(client, request)
-    send_node_text(node_id, plain_text("msg3d_status", task_id=task_id, status="submitted"))
+    send_node_text(node_id, plain_text("msg3d_progress", status="submitted"))
     file_url = await wait_for_task(client, task_id, node_id)
-    folder = new_result_dir(task_id)
+    folder = new_result_dir()
     download_path = os.path.join(folder, "result.download")
     try:
         await download_result(file_url, download_path, task_id)

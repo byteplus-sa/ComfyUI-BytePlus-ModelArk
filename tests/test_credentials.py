@@ -30,6 +30,7 @@ if COMFY_ROOT:
         sys.path.insert(0, COMFY_ROOT)
     import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
     import comfy.cli_args  # noqa: E402
+    from multidict import CIMultiDict
 
     comfy.cli_args.args.cpu = True
 
@@ -138,6 +139,13 @@ class TestIsolationTests(unittest.TestCase):
 
 @requires_comfyui
 class EnvFileTests(IsolatedCredentials):
+    def test_update_refuses_every_line_separator_without_changing_the_file(self):
+        self.write_env("BYTEPLUS_ACCESS_KEY=original\n")
+        for separator in "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029\0":
+            with self.subTest(separator=repr(separator)), self.assertRaises(ValueError):
+                credentials.update_env_file({"BYTEPLUS_ACCESS_KEY": f"first{separator}second"})
+        self.assertEqual(credentials.get_setting("BYTEPLUS_ACCESS_KEY"), "original")
+
     def test_vision_key_is_private_independent_and_obeys_environment_precedence(self):
         self.assertEqual(credentials.CREDENTIAL_VARS["omnihuman"], "BYTEPLUS_CV_API_KEY")
         self.write_env("BYTEPLUS_API_KEY=keep\nBYTEPLUS_REGION=eu-west-1\n")
@@ -629,6 +637,13 @@ class NoClientInputTests(unittest.TestCase):
 
 @requires_comfyui
 class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop(credentials_routes.ALLOWED_ORIGIN_ENV, None)
+        shared_mode = mock.patch.object(credentials_routes.args, "multi_user", False)
+        shared_mode.start()
+        self.addCleanup(shared_mode.stop)
+
     async def test_vision_key_save_and_clear_never_validate_as_modelark_or_change_region(self):
         self.write_env("BYTEPLUS_API_KEY=keep\nBYTEPLUS_REGION=eu-west-1\n")
         with mock.patch.object(credentials_routes, "check_api_key") as validate:
@@ -651,26 +666,40 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, 400)
                 self.assertEqual(credentials.get_setting("BYTEPLUS_CV_API_KEY"), "")
 
-    def request(self, body=None, headers=None, raw=None):
-        async def read(limit=-1):
+    def request(self, body=None, headers=None, raw=None, *, post=False, peer="127.0.0.1", chunks=None, size=None):
+        async def iter_chunked(limit):
             if isinstance(body, Exception):
                 data = b"{not json"
             else:
                 data = raw if raw is not None else json.dumps(body).encode()
-            return data[:limit] if limit >= 0 else data
+            for piece in chunks if chunks is not None else (data,):
+                for start in range(0, len(piece), limit):
+                    yield piece[start : start + limit]
 
+        request_headers = CIMultiDict({"Host": "127.0.0.1:8188"})
+        if post:
+            request_headers.update({"Origin": "http://127.0.0.1:8188", "Content-Type": "application/json"})
+        for name, value in (headers or {}).items():
+            if value is None:
+                request_headers.popall(name, None)
+            else:
+                request_headers[name] = value
         return SimpleNamespace(
-            headers={"Host": "127.0.0.1:8188", **(headers or {})},
-            content=SimpleNamespace(read=read),
+            headers=request_headers,
+            transport=SimpleNamespace(get_extra_info={"peername": (peer, 12345), "sslcontext": None}.get),
+            content=SimpleNamespace(iter_chunked=iter_chunked),
+            content_type=request_headers.get("Content-Type", "application/octet-stream"),
+            content_length=size,
         )
 
     async def save(self, body, **kwargs):
-        response = await credentials_routes.handle_save(self.request(body, **kwargs))
+        response = await credentials_routes.handle_save(self.request(body, post=True, **kwargs))
         return response.status, json.loads(response.text)
 
     async def test_status(self):
         response = await credentials_routes.handle_status(self.request())
         self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertIn("credentials", json.loads(response.text))
         response = await credentials_routes.handle_status(self.request(headers={"Origin": "http://evil.example"}))
         self.assertEqual(response.status, 403)
@@ -681,11 +710,15 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         refused = (
             {"Origin": "https://evil.example"},
+            {"Origin": "https://127.0.0.1:8188"},
             {"Origin": "null"},
+            {"Origin": None},
+            {"Origin": None, "Sec-Fetch-Site": "same-origin"},
             {"Origin": "https://evil.example", "X-Forwarded-Host": "comfy.example.com"},
-            # Sec-Fetch-Site decides when the browser sends it, whatever Origin says.
+            {"Origin": "https://evil.example", "Sec-Fetch-Site": "same-origin"},
             {"Origin": "http://127.0.0.1:8188", "Sec-Fetch-Site": "cross-site"},
             {"Origin": "https://other.example.com", "Sec-Fetch-Site": "same-site"},
+            {"Host": "comfy.example.com:8188", "Origin": "http://comfy.example.com:8188"},
         )
         for headers in refused:
             with self.subTest(headers=headers):
@@ -693,26 +726,62 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, 403)
         self.assertEqual(credentials.get_setting("BYTEPLUS_SEED_SPEECH_API_KEY"), "s-key-123456")
 
-    async def test_behind_a_reverse_proxy_or_tunnel(self):
-        # The browser addresses https://comfy.example.com; ComfyUI sees the upstream Host.
-        for headers in (
-            {"Origin": "https://comfy.example.com", "Sec-Fetch-Site": "same-origin"},
-            {"Origin": "https://comfy.example.com", "X-Forwarded-Host": "comfy.example.com"},
-            {"Sec-Fetch-Site": "none"},
-            {},  # not from a web page (curl, local scripts)
-        ):
-            with self.subTest(headers=headers):
-                status, _ = await self.save({"credential": "speech", "value": "proxied-key-1234"}, headers=headers)
-                self.assertEqual(status, 200)
+    async def test_owner_must_enable_one_exact_https_proxy_origin(self):
+        body = {"credential": "speech", "value": "proxied-key-1234"}
+        headers = {
+            "Host": "comfy.example.com",
+            "Origin": "https://comfy.example.com",
+            "Sec-Fetch-Site": "same-origin",
+            "X-Forwarded-Host": "comfy.example.com",
+        }
+        status, _ = await self.save(body, headers=headers)
+        self.assertEqual(status, 403)
+        os.environ[credentials_routes.ALLOWED_ORIGIN_ENV] = "https://comfy.example.com"
+        status, _ = await self.save(body, headers=headers)
+        self.assertEqual(status, 200)
         response = await credentials_routes.handle_status(
-            self.request(
-                headers={
-                    "Origin": "https://comfy.example.com",
-                    "Sec-Fetch-Site": "same-origin",
-                }
-            )
+            self.request(headers={"Host": "comfy.example.com", "Sec-Fetch-Site": "same-origin"})
         )
         self.assertEqual(response.status, 200)
+        status, _ = await self.save(body, headers={**headers, "Host": "127.0.0.1:8188"})
+        self.assertEqual(status, 403)
+        status, _ = await self.save(body, headers={**headers, "Origin": "http://comfy.example.com"})
+        self.assertEqual(status, 403)
+        status, _ = await self.save(body, headers=headers, peer="192.0.2.10")
+        self.assertEqual(status, 403)
+        os.environ[credentials_routes.ALLOWED_ORIGIN_ENV] = "http://comfy.example.com"
+        status, _ = await self.save(body, headers=headers)
+        self.assertEqual(status, 403)
+
+    async def test_management_is_disabled_in_shared_mode(self):
+        with mock.patch.object(credentials_routes.args, "multi_user", True):
+            response = await credentials_routes.handle_status(self.request())
+            self.assertEqual(response.status, 403)
+            status, _ = await self.save({"credential": "speech", "value": "dummy-key"})
+            self.assertEqual(status, 403)
+        self.assertFalse(os.path.exists(self.env_path))
+
+    async def test_json_body_is_read_in_full_before_credentials_change(self):
+        body = b'{"credential":"speech","value":"dummy-key"}'
+        status, _ = await self.save(None, chunks=[body, b" " * credentials_routes.MAX_BODY_BYTES])
+        self.assertEqual(status, 413)
+        status, _ = await self.save(None, raw=body, headers={"Content-Type": "text/plain"})
+        self.assertEqual(status, 415)
+        status, _ = await self.save(None, raw=body, size=credentials_routes.MAX_BODY_BYTES + 1)
+        self.assertEqual(status, 413)
+        self.assertFalse(os.path.exists(self.env_path))
+        status, _ = await self.save(None, chunks=[body[:10], body[10:]])
+        self.assertEqual(status, 200)
+
+    async def test_invalid_keys_are_rejected_before_validation_or_writes(self):
+        with mock.patch.object(credentials_routes, "check_api_key") as validate:
+            for credential in ("modelark", "speech", "mediakit", "omnihuman"):
+                status, _ = await self.save({"credential": credential, "value": "dummy\nkey"})
+                self.assertEqual(status, 400)
+            status, _ = await self.save({"credential": "iam", "access_key": "dummy\u2028key", "secret_key": "dummy"})
+            self.assertEqual(status, 400)
+            validate.assert_not_called()
+        self.assertFalse(os.path.exists(self.env_path))
 
     async def test_save_and_clear_a_speech_key(self):
         status, body = await self.save({"credential": "speech", "value": "  speech-key-123456 "})

@@ -50,6 +50,10 @@ class Response:
     async def read(self, size=None):
         return self.body if size is None else self.chunks.pop(0)
 
+    async def iter_chunked(self, _size):
+        if self.body:
+            yield self.body
+
     def raise_for_status(self):
         if self.status >= 400:
             raise aiohttp.ClientResponseError(
@@ -75,6 +79,16 @@ class Session:
 
 @requires_comfyui
 class PublicDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deprecated_site_local_address_is_not_public(self):
+        self.assertFalse(core_style._is_global_address("fec0::1"))
+        with self.assertRaises(aiohttp.InvalidURL):
+            downloads.validate_public_url("https://[fec0::1]/media")
+
+    async def test_noncanonical_numeric_host_is_not_used_as_a_dns_name(self):
+        for host in ("000123", "\uff10\uff10\uff10\uff11\uff12\uff13"):
+            with self.subTest(host=host), self.assertRaises(aiohttp.InvalidURL):
+                downloads.validate_public_url(f"https://{host}/media")
+
     async def test_public_response_can_be_fetched_or_streamed(self):
         self.assertEqual(
             await downloads._fetch_data_from_url_async(Session([Response()]), "https://cdn.example/x"), b"image"
@@ -153,10 +167,22 @@ class PublicDownloadTests(unittest.IsolatedAsyncioTestCase):
                 "POST", url, headers, {"prompt": "test"}, 5
             )
         self.assertEqual(status, 302)
-        self.assertEqual(response_headers["Location"], "https://other.example/private")
+        self.assertNotIn("Location", response_headers)
         session.request.assert_called_once_with(
             "POST", url, headers=headers, json={"prompt": "test"}, allow_redirects=False
         )
+
+    async def test_provider_response_respects_size_ceiling(self):
+        session = mock.MagicMock()
+        session.__aenter__.return_value = session
+        session.request.return_value = Response(body=b"over the bound")
+        url = constants.MEDIAKIT_REGION_BASE_URLS["ap-southeast-1"] + "/task"
+        with (
+            mock.patch.object(http_requests, "public_download_session", return_value=session),
+            mock.patch.object(http_requests, "MAX_API_RESPONSE_BYTES", 4),
+        ):
+            with self.assertRaisesRegex(http_requests.RetryableRequestError, "exceeds the download limit"):
+                await http_requests.send_http_request("GET", url, {}, None, 5)
 
     async def test_api_credentials_are_never_sent_outside_their_provider(self):
         cases = (

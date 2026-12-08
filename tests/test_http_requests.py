@@ -162,6 +162,7 @@ class ComfyUploadCacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
         self.uploads = []
+        self.node = types.SimpleNamespace(hidden=types.SimpleNamespace(api_key_comfy_org="fake-comfy-key"))
 
         async def upload_file_to_comfyapi(node_cls, file_bytes_io, filename, mime_type, wait_label=None):
             self.uploads.append(file_bytes_io.getvalue())
@@ -179,7 +180,13 @@ class ComfyUploadCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def upload(self, data, cache_kind):
         return await self.nodes_shared.upload_bytes_to_comfy_storage(
-            None, data, "f.bin", "application/octet-stream", cache_kind=cache_kind, unavailable_key="", failed_key=""
+            self.node,
+            data,
+            "f.bin",
+            "application/octet-stream",
+            cache_kind=cache_kind,
+            unavailable_key="",
+            failed_key="",
         )
 
     async def test_the_same_content_of_one_kind_is_uploaded_once(self):
@@ -192,6 +199,16 @@ class ComfyUploadCacheTests(unittest.IsolatedAsyncioTestCase):
         await self.upload(b"abc", "speech-audio")
         await self.upload(b"abc", "asset-audio")
         self.assertEqual(len(self.uploads), 2)
+
+    async def test_upload_is_never_reused_across_credentials_or_anonymous_calls(self):
+        first = await self.upload(b"abc", "speech-audio")
+        self.node.hidden.api_key_comfy_org = "other-fake-comfy-key"
+        second = await self.upload(b"abc", "speech-audio")
+        self.assertNotEqual(first, second)
+        self.node = None
+        await self.upload(b"abc", "speech-audio")
+        await self.upload(b"abc", "speech-audio")
+        self.assertEqual(len(self.uploads), 4)
 
     async def test_the_oldest_entries_are_dropped_beyond_the_limit(self):
         with mock.patch.object(self.nodes_shared, "COMFY_UPLOAD_CACHE_MAX_ENTRIES", 2):
@@ -208,6 +225,32 @@ class SlotNumberTests(unittest.TestCase):
         slot_number = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared").slot_number
         keys = ["image_10", "image_2", "image_1", "other"]
         self.assertEqual(sorted(keys, key=slot_number), ["image_1", "image_2", "image_10", "other"])
+
+
+@requires_comfyui
+class ScopedDiagnosticsTests(unittest.TestCase):
+    def test_progress_is_sent_only_to_an_identified_session(self):
+        shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+        server = types.SimpleNamespace(client_id=None, send_progress_text=mock.Mock())
+        shared.send_node_text("1", "working", server)
+        server.send_progress_text.assert_not_called()
+        server.client_id = "owner-session"
+        shared.send_node_text("1", "working", server)
+        server.send_progress_text.assert_called_once_with("working", "1", sid="owner-session")
+
+    def test_redaction_handles_header_dictionaries(self):
+        shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+        diagnostic = shared.safe_diagnostic(
+            {"Authorization": "Bearer dummy-model-key", "X-Api-Key": "dummy-speech-key"}
+        )
+        self.assertNotIn("dummy-model-key", diagnostic)
+        self.assertNotIn("dummy-speech-key", diagnostic)
+
+    def test_unknown_provider_errors_do_not_include_request_content(self):
+        shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+        text = shared.format_api_error({"code": "OtherError", "message": "private user prompt"})
+        self.assertIn("OtherError", text)
+        self.assertNotIn("private user prompt", text)
 
 
 @requires_comfyui

@@ -43,6 +43,8 @@ For [OmniHuman](../../nodes/omnihuman/), use **OmniHuman Vision AI API key**, no
 
 Keys are never shown again. Settings only says whether a key is set, where it comes from and its last four characters. The key is written to `user/.env` in your ComfyUI folder and never into a workflow file.
 
+Open the local ComfyUI page in single-user mode to manage keys in Settings. A remote browser can do this through an operator-authenticated HTTPS proxy on the same host as a loopback-bound ComfyUI server. Set `BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN` in the ComfyUI process environment to the proxy's exact HTTPS origin, such as `https://comfy.example.com`. Configure the proxy to preserve the public `Host` header and restrict access to authorized operators. In shared installations, configure keys directly on the server.
+
 The IAM access key and secret key go together: fill in both. Settings has no field for an STS session token. To use one, add `BYTEPLUS_SESSION_TOKEN` to `user/.env` after you save the pair, because saving or removing the pair in Settings also removes that line.
 
 ## Default model endpoints
@@ -84,7 +86,7 @@ A real environment variable with the same name beats the value in `user/.env`. S
 ## Keep your keys safe
 
 <Aside type="caution">
-ComfyUI has no login. Anyone who can open your ComfyUI page, for example with `--listen` on a shared network, can use your keys and replace them in Settings. Do not expose ComfyUI to networks you do not trust. Never commit `user/.env`.
+Keys are shared by the ComfyUI process. Anyone allowed to run workflows can use the server's configured keys. Keep the instance private or restrict it to trusted operators. Never commit `user/.env`.
 </Aside>
 
 ## Check that it works

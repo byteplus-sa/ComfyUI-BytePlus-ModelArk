@@ -544,6 +544,16 @@ class UploadCacheKeyTests(unittest.TestCase):
         self.assertEqual(len({full, trimmed, later, cropped}), 4)
         self.assertEqual(trimmed, same)
 
+    def test_same_length_videos_with_different_middle_bytes_do_not_share_keys(self):
+        import io
+        from comfy_api.input_impl import VideoFromFile
+
+        block = b"x" * (1024 * 1024)
+        helper = nodes_video.BytePlusVideoBase()
+        first = helper._build_comfy_video_upload_cache_key(VideoFromFile(io.BytesIO(block + b"1" + block)))
+        second = helper._build_comfy_video_upload_cache_key(VideoFromFile(io.BytesIO(block + b"2" + block)))
+        self.assertNotEqual(first, second)
+
 
 @requires_comfyui
 class IgnoredFailureTests(unittest.TestCase):
@@ -1958,8 +1968,9 @@ class SpeechUploadTests(SpeechTestBase):
         nodes_shared.COMFY_UPLOAD_CACHE.clear()
         upload = self._old_upload
         try:
-            first = await upload(None, "audio", b"abc", "a.wav", "audio/wav")
-            again = await upload(None, "audio", b"abc", "a.wav", "audio/wav")
+            node = SimpleNamespace(hidden=SimpleNamespace(api_key_comfy_org="fake-comfy-key"))
+            first = await upload(node, "audio", b"abc", "a.wav", "audio/wav")
+            again = await upload(node, "audio", b"abc", "a.wav", "audio/wav")
             self.assertEqual((first, again, len(calls)), ("https://storage.example/1",) * 2 + (1,))
             behaviour["raise"] = RuntimeError("not logged in")
             with self.assertRaisesRegex(nodes_shared.BytePlusException, "Comfy.org"):

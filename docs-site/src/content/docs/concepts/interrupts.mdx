@@ -35,7 +35,7 @@ Waiting does not cost anything by itself, but Seedance tasks can queue or run fo
 The node shows queued and running status text while it waits. If polling fails repeatedly, or BytePlus says the key is wrong or the task is unknown or expired, the wait ends with the task ID in the message instead of waiting forever.
 
 <Aside type="tip">
-Do not want ComfyUI to wait? Use the `non_blocking` option: it submits the tasks and returns at once, and you run the node again to collect the videos. The tasks keep running and are billed.
+Do not want ComfyUI to wait? Use the `non_blocking` option: it submits the tasks and returns at once, and you run the node again to collect the videos. The tasks keep running and are billed. Built-in non-blocking recovery requires a single-user ComfyUI server bound to loopback. On a shared server, keep non_blocking off.
 </Aside>
 
 ## OmniHuman avatars

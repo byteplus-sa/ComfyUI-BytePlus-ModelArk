@@ -246,18 +246,18 @@ def split_reference_value(value):
         return None
     if any(ch.isspace() for ch in text):
         # Several references in one value, e.g. the Asset Library's newline-joined asset_uris.
-        raise BytePlusException(get_text("err_reference_value_multiple", value=text))
+        raise BytePlusException(get_text("err_reference_value_multiple", value="[redacted]"))
     lowered = text.lower()
     if lowered.startswith("https://"):
         return ("url", _validate_reference_url(text))
     if lowered.startswith(ASSET_URI_PREFIX):
         asset_id = text[len(ASSET_URI_PREFIX) :]
     elif "://" in text:
-        raise BytePlusException(get_text("err_reference_value_invalid", value=text))
+        raise BytePlusException(get_text("err_reference_value_invalid", value="[redacted]"))
     else:
         asset_id = text
     if not asset_id:
-        raise BytePlusException(get_text("err_reference_value_invalid", value=text))
+        raise BytePlusException(get_text("err_reference_value_invalid", value="[redacted]"))
     return ("asset", asset_id)
 
 
@@ -274,7 +274,9 @@ def _kind_from_content_type(content_type):
 
 def _is_global_address(text):
     try:
-        return ipaddress.ip_address(str(text).split("%", 1)[0]).is_global
+        address = ipaddress.ip_address(str(text).split("%", 1)[0])
+        address = getattr(address, "ipv4_mapped", None) or address
+        return address.is_global and not address.is_multicast and not getattr(address, "is_site_local", False)
     except ValueError:
         return False
 
@@ -475,7 +477,7 @@ async def resolve_reference_values(client, values, project_name="default"):
             if form == "url":
                 kind = reference_kind_from_url(target) or await _probe_url_kind(target)
                 if kind is None:
-                    raise BytePlusException(get_text("err_reference_url_type_unknown", url=target))
+                    raise BytePlusException(get_text("err_reference_url_type_unknown", url="the supplied link"))
                 return {"kind": kind, "uri": target, "source": value}
             kind = await _lookup_asset_kind(library, target, project_name)
             return {"kind": kind, "uri": ASSET_URI_PREFIX + target, "source": value}
@@ -497,7 +499,7 @@ async def resolve_typed_reference(client, value, expected_kind, project_name="de
         kind = reference_kind_from_url(target)
         if kind is not None and kind != expected_kind:
             raise BytePlusException(
-                get_text("err_reference_type_mismatch", value=target, kind=kind, expected=expected_kind)
+                get_text("err_reference_type_mismatch", value="The supplied link", kind=kind, expected=expected_kind)
             )
         return target
     if _has_asset_credentials(client):

@@ -30,6 +30,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Read version from pyproject.toml
@@ -44,6 +45,7 @@ jobs:
           print(data["project"]["version"])
           PY
           )"
+          git check-ref-format "refs/tags/v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -52,13 +54,17 @@ jobs:
         env:
           TAG: ${{ steps.project_version.outputs.tag }}
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git fetch --tags
-          if git rev-parse "${TAG}" >/dev/null 2>&1; then
-            echo "Tag ${TAG} already exists. Skip creating."
-            exit 0
+          if git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            if [[ "$(git rev-parse "refs/tags/${TAG}^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::The release tag points to a different commit. Choose a new version."
+              exit 1
+            fi
+          else
+            git tag "${TAG}" "$GITHUB_SHA"
+            git push origin "refs/tags/${TAG}"
           fi
-          git tag "${TAG}"
-          git push origin "${TAG}"
 
       - name: Ensure GitHub Release exists
         shell: bash
@@ -71,6 +77,7 @@ jobs:
             exit 0
           fi
           gh release create "${TAG}" \
+            --verify-tag \
             --title "${TAG}" \
             --generate-notes \
             --target "${GITHUB_SHA}"
@@ -86,9 +93,10 @@ jobs:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      # The same steps as Comfy-Org/publish-node-action, with comfy-cli pinned in .github/publish/requirements.txt.
+      # Use the pinned CLI for packaging, validation, and Registry requests.
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -99,9 +107,19 @@ jobs:
       - name: Install comfy-cli
         run: pip install -r .github/publish/requirements.txt
 
-      - name: Publish Custom Node
+      - name: Inspect the package before publishing
+        id: package
+        run: |
+          python .github/scripts/check_publication.py registry-source "$GITHUB_SHA"
+          comfy --skip-prompt --no-enable-telemetry env
+          comfy --skip-prompt --no-enable-telemetry node pack
+          python .github/scripts/check_publication.py registry-archive "$GITHUB_SHA"
+          checksum="$(sha256sum node.zip)"
+          echo "sha256=${checksum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the inspected package
         env:
           REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
-        run: |
-          comfy --skip-prompt --no-enable-telemetry env
-          comfy node publish --token "$REGISTRY_ACCESS_TOKEN"
+          REGISTRY_ARCHIVE_SHA256: ${{ steps.package.outputs.sha256 }}
+          RUFF_CACHE_DIR: ${{ runner.temp }}/byteplus-publish-ruff
+        run: python .github/scripts/check_publication.py registry-publish "$GITHUB_SHA"

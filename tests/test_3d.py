@@ -180,6 +180,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(path.endswith(os.path.join("a", "model.glb")))
         self.assertTrue(os.path.exists(os.path.join(self.folder, "a", "tex.png")))
 
+    def test_each_result_uses_a_new_directory_under_the_temp_root(self):
+        with mock.patch.object(nodes_3d.folder_paths, "get_temp_directory", return_value=self.folder):
+            first = nodes_3d.new_result_dir()
+            second = nodes_3d.new_result_dir()
+        expected_parent = os.path.join(os.path.realpath(self.folder), "BytePlus", "3d")
+        self.assertEqual(os.path.dirname(first), expected_parent)
+        self.assertEqual(os.path.dirname(second), expected_parent)
+        self.assertNotEqual(first, second)
+        self.assertTrue(os.path.isdir(first))
+        self.assertTrue(os.path.isdir(second))
+
     def test_falls_back_to_any_model_format(self):
         archive = self.write("result.download", make_zip({"m.obj": b"obj", "m.mtl": b"mtl"}))
         model, _ = nodes_3d.load_result(archive, self.folder, "t1", "glb")

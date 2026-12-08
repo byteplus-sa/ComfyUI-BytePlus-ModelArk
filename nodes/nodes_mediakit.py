@@ -76,6 +76,7 @@ def get_mediakit_client():
 
 # Core's vCube limits and options.
 VCUBE_MAX_DURATION_SECONDS = 600
+COMPARISON_MAX_DURATION_SECONDS = VCUBE_MAX_DURATION_SECONDS + 1
 VCUBE_MIN_FPS = 15.0
 VCUBE_MAX_FPS = 120.0
 VCUBE_MIN_SHORT_SIDE = 128
@@ -205,10 +206,8 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
                 )
             )
         elapsed = int(time.monotonic() - started)
-        send_node_text(
-            node_id,
-            plain_text("mediakit_task_waiting", task_id=task_id, status=status or "running", elapsed=elapsed),
-        )
+        progress = status if status in ("queued", "pending", "running", "processing") else "running"
+        send_node_text(node_id, plain_text("mediakit_task_progress", status=progress, elapsed=elapsed))
         await sleep_interruptible(poll_seconds)
 
 
@@ -374,7 +373,7 @@ async def _download(url, prefix, ext="mp4"):
     Stream url to a temp file. Results can be gigabytes, so only a stalled
     connection times out, not a long download. Interruptible.
     """
-    from .utils_download import download_to_file, public_download_session
+    from .utils_download import MAX_IMAGE_DOWNLOAD_BYTES, download_host, download_to_file, public_download_session
 
     path = _temp_path(prefix, ext)
     timeout = aiohttp.ClientTimeout(
@@ -382,12 +381,13 @@ async def _download(url, prefix, ext="mp4"):
     )
     try:
         async with public_download_session(timeout=timeout) as session:
-            await download_to_file(session, url, path, timeout)
+            options = {"max_bytes": MAX_IMAGE_DOWNLOAD_BYTES} if ext != "mp4" else {}
+            await download_to_file(session, url, path, timeout, **options)
     except comfy.model_management.InterruptProcessingException:
         raise
-    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
         raise BytePlusException(
-            get_text("err_mediakit_download_failed", url=url.split("?", 1)[0], reason=_reason(e))
+            get_text("err_mediakit_download_failed", url=download_host(url), reason=_reason(e))
         ) from None
     return path
 
@@ -404,8 +404,13 @@ def check_source(
         raise BytePlusException(get_text(both_key))
     if media is None and not link:
         raise BytePlusException(get_text(missing_key))
-    if link and not link.lower().startswith(("http://", "https://")):
-        raise BytePlusException(get_text("err_mediakit_url_invalid", name=name, url=link))
+    if link:
+        from .utils_download import validate_public_url
+
+        try:
+            validate_public_url(link)
+        except aiohttp.InvalidURL:
+            raise BytePlusException(get_text("err_mediakit_url_invalid", name=name, url="[redacted]")) from None
     return link
 
 
@@ -426,7 +431,11 @@ async def source_file(video, link, prefix):
     """A local copy of the source video (for comparisons and pass-through); the caller owns the file."""
     if video is not None:
         path = _temp_path(prefix)
-        await asyncio.to_thread(video.save_to, path)
+        try:
+            await asyncio.to_thread(video.save_to, path)
+        except BaseException:
+            _remove_quietly(path)
+            raise
         return path
     return await _download(link, prefix)
 
@@ -583,13 +592,23 @@ def _draw_labels(frame, labels=("Original", "Enhanced")):
         return frame
 
 
+def _comparison_frames(container, stream):
+    container.seek(0)
+    for index, frame in enumerate(container.decode(stream)):
+        if index >= COMPARISON_MAX_DURATION_SECONDS * 240:
+            raise BytePlusException(get_text("err_mediakit_comparison_limit"))
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        if frame.time is None or not math.isfinite(frame.time):
+            raise BytePlusException(get_text("err_mediakit_comparison_timestamp"))
+        yield frame
+
+
 def _frame_at(container, stream, t):
     """RGB frame of `stream` at (or just after) time t, decoding from the start."""
-    container.seek(0)
     last = None
-    for frame in container.decode(stream):
+    for frame in _comparison_frames(container, stream):
         last = frame
-        if frame.time is not None and frame.time >= t:
+        if frame.time >= t:
             break
     return last
 
@@ -612,14 +631,13 @@ class _FrameCursor:
     """Walks a decoded stream in time order; rgb_at(t) is the frame on screen at time t."""
 
     def __init__(self, container, stream):
-        container.seek(0)
-        self._frames = container.decode(stream)
+        self._frames = _comparison_frames(container, stream)
         self.current = next(self._frames, None)
         self.upcoming = next(self._frames, None)
         self._converted_frame = self._converted = None
 
     def frame_at(self, t):
-        while self.upcoming is not None and self.upcoming.time is not None and self.upcoming.time <= t + 1e-6:
+        while self.upcoming is not None and self.upcoming.time <= t + 1e-6:
             self.current, self.upcoming = self.upcoming, next(self._frames, None)
         return self.current
 
@@ -648,6 +666,9 @@ def _render_synced(source, result, out_path, frame_size, compose):
     s_cursor = _FrameCursor(source, source.streams.video[0])
     r_cursor = _FrameCursor(result, r_stream)
     step = 1.0 / float(rate)
+    frame_budget = int(COMPARISON_MAX_DURATION_SECONDS * float(rate))
+    if duration and not 0 < duration <= COMPARISON_MAX_DURATION_SECONDS:
+        raise BytePlusException(get_text("err_mediakit_comparison_limit"))
     count = max(1, int(round(duration * float(rate)))) if duration else None
     width, height = frame_size
     try:
@@ -663,6 +684,8 @@ def _render_synced(source, result, out_path, frame_size, compose):
                 before = s_cursor.rgb_at(t, width, height)
                 if before is None:
                     break
+                if index >= frame_budget:
+                    raise BytePlusException(get_text("err_mediakit_comparison_limit"))
                 composed = compose(before, after, t)
                 if out_stream is None:
                     out_stream = output.add_stream("libx264", rate=rate)
