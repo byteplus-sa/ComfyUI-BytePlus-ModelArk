@@ -49,7 +49,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "(1K) 1024x1024 (1:1)",
         "options": [
          "(1K) 1024x1024 (1:1)",
@@ -187,7 +187,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "(1K) 1024x1024 (1:1)",
         "options": [
          "(1K) 1024x1024 (1:1)",
@@ -305,7 +305,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "(2K) 2048x2048 (1:1)",
         "options": [
          "(2K) 2048x2048 (1:1)",
@@ -426,7 +426,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "(2K) 2048x2048 (1:1)",
         "options": [
          "(2K) 2048x2048 (1:1)",
@@ -538,7 +538,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "(1K) 1024x1024 (1:1)",
         "options": [
          "(1K) 1024x1024 (1:1)",
@@ -659,7 +659,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Pick a recommended size. Select Custom to use the width and height below.",
+        "tooltip": "Pick a recommended size. Select Custom to use the width and height below. With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt.",
         "default": "2K (adaptive)",
         "options": [
          "(1K) 1024x1024 (1:1)",
@@ -686,8 +686,14 @@
          "(2K) 1680x2512 (2:3)",
          "(2K) 2512x1680 (3:2)",
          "(2K) 3136x1344 (21:9)",
+         "(4K) 2880x2880 (1:1)",
+         "(4K) 2448x3264 (3:4)",
+         "(4K) 3264x2448 (4:3)",
          "(4K) 3840x2160 (16:9)",
          "(4K) 2160x3840 (9:16)",
+         "(4K) 2336x3504 (2:3)",
+         "(4K) 3504x2336 (3:2)",
+         "(4K) 4368x1872 (21:9)",
          "1K (adaptive)",
          "1.5K (adaptive)",
          "2K (adaptive)",

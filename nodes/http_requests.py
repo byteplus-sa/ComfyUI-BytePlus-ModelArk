@@ -4,8 +4,10 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from .constants import MEDIAKIT_REGION_BASE_URLS, OMNIHUMAN_BASE_URL, REGION_BASE_URLS, SPEECH_REGION_BASE_URLS
-from .nodes_shared import BytePlusException, sleep_interruptible, wait_interruptible
+from .nodes_shared import BytePlusException, safe_diagnostic, sleep_interruptible, wait_interruptible
 from .utils_download import public_download_session, validate_public_url
+
+MAX_API_RESPONSE_BYTES = 128 * 1024 * 1024
 
 
 class RetryableRequestError(BytePlusException):
@@ -40,7 +42,7 @@ def _validate_credential_destination(url, headers):
             continue
         if _origin(url) not in {_origin(base) for base in allowed}:
             raise aiohttp.InvalidURL("API credentials may only be sent to their BytePlus HTTPS service")
-        if not isinstance(value, str) or any(ord(character) < 32 or ord(character) >= 127 for character in value):
+        if not isinstance(value, str) or not value or any(not 32 <= ord(character) < 127 for character in value):
             raise aiohttp.InvalidURL("Invalid API credential header")
 
 
@@ -51,7 +53,14 @@ async def send_http_request(method, url, headers, body, timeout_seconds):
     client_timeout = aiohttp.ClientTimeout(total=timeout_seconds)
     async with public_download_session(timeout=client_timeout) as session:
         async with session.request(method, url, headers=headers, json=body, allow_redirects=False) as response:
-            return response.status, dict(response.headers), await response.read()
+            if 300 <= response.status < 400:
+                return response.status, {}, b""
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(256 * 1024):
+                if len(data) + len(chunk) > MAX_API_RESPONSE_BYTES:
+                    raise RetryableRequestError("[BytePlus] Provider response exceeds the download limit.")
+                data.extend(chunk)
+            return response.status, dict(response.headers), bytes(data)
 
 
 async def await_request(send, timeout_message, network_message):
@@ -65,7 +74,9 @@ async def await_request(send, timeout_message, network_message):
     except asyncio.TimeoutError:
         raise RetryableRequestError(timeout_message, retryable=True) from None
     except aiohttp.ClientError as e:
-        raise RetryableRequestError(network_message(e), retryable=not isinstance(e, aiohttp.InvalidURL)) from e
+        raise RetryableRequestError(
+            network_message(safe_diagnostic(e)), retryable=not isinstance(e, aiohttp.InvalidURL)
+        ) from None
 
 
 async def retry_transient(request, *, max_errors, poll_seconds):

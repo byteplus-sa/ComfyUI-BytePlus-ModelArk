@@ -32,12 +32,15 @@ from .nodes_shared import (
     plain_text,
     gather_cancelling,
     get_text,
+    keyed_lock,
     log_msg,
     safe_cat_tensors,
     send_node_text,
     wait_interruptible,
+    workflow_client_id,
+    is_local_single_user,
 )
-from .ark_tasks import FAILED_TASK_STATUSES, poll_failure_is_final
+from .ark_tasks import FAILED_TASK_STATUSES, poll_error_is_permanent, poll_failure_is_final
 from .constants import SEEDANCE_REQUEST_MAX_BYTES, VIDEO_MAX_SEED
 from .models_config import VIDEO_MODEL_MAP, VIDEO_2_UI_OPTIONS
 from .model_endpoints import canonical_model_id, request_model_id
@@ -47,6 +50,7 @@ from .utils_download import b64_image_to_tensor_async, public_download_session
 # tolerated before a task is reported as lost (about 30 s of errors).
 SEEDANCE_POLL_SECONDS = 2
 SEEDANCE_MAX_POLL_ERRORS = 15
+_NON_BLOCKING_TASK_LOCKS = {}
 
 
 def _task_error(task, fallback):
@@ -76,9 +80,9 @@ def _task_fail_reason(task):
 
 
 def _failed_task_info(task_id, task):
-    """(task ID, message for the user, reason) of a failed, cancelled or expired task."""
+    """(task ID, message for the user) of a failed, cancelled or expired task."""
     reason = _task_fail_reason(task)
-    return (task_id, format_api_error(_task_error(task, reason)), reason)
+    return (task_id, format_api_error(_task_error(task, reason)))
 
 
 DEFAULT_FALLBACK_PER_SEC = 12
@@ -140,7 +144,8 @@ def validate_seedance_request_size(payload, max_bytes=SEEDANCE_REQUEST_MAX_BYTES
 
 
 def _update_node_progress(node_id, value, max_value, ps_instance=None):
-    if not node_id:
+    client_id = workflow_client_id(ps_instance)
+    if not node_id or not client_id:
         return
     try:
         from comfy_execution.progress import get_progress_state
@@ -148,15 +153,16 @@ def _update_node_progress(node_id, value, max_value, ps_instance=None):
         get_progress_state().update_progress(str(node_id), float(value), float(max_value))
     except Exception:
         pass
-    if ps_instance:
-        ps_instance.send_sync(
-            "progress",
-            {"value": int(value), "max": int(max_value), "node": node_id},
-        )
+    ps_instance.send_sync(
+        "progress",
+        {"value": int(value), "max": int(max_value), "node": node_id},
+        sid=client_id,
+    )
 
 
 def _finish_node_progress(node_id, ps_instance=None):
-    if not node_id:
+    client_id = workflow_client_id(ps_instance)
+    if not node_id or not client_id:
         return
     try:
         from comfy_execution.progress import get_progress_state
@@ -164,8 +170,7 @@ def _finish_node_progress(node_id, ps_instance=None):
         get_progress_state().finish_progress(str(node_id))
     except Exception:
         pass
-    if ps_instance:
-        ps_instance.send_sync("progress", {"value": 0, "max": 100, "node": node_id})
+    ps_instance.send_sync("progress", {"value": 0, "max": 100, "node": node_id}, sid=client_id)
 
 
 def _contains_reference_video(content) -> bool:
@@ -394,12 +399,11 @@ class BytePlusGenerationExecutor:
         self.ignored_failure = None
         self.ps_instance = PromptServer.instance
 
-    def _log_batch_task_failure(self, error_message, task_id=None, raw_api_response=None):
+    def _log_batch_task_failure(self, error_message, task_id=None):
         log_msg(
             "err_task_fail_msg",
             tid=task_id or "N/A",
             msg=error_message,
-            raw_api_response=raw_api_response,
         )
 
     def _should_skip_failure_log_before_raise(self, successful_tasks, failed_tasks_info):
@@ -490,9 +494,8 @@ class BytePlusGenerationExecutor:
                     log_msg("cancel_batch_reason", msg=msg, count=count)
 
         if running_ids:
-            note = get_text("cancel_running_billed", count=len(running_ids), ids=", ".join(running_ids))
             log_msg("cancel_running_billed", count=len(running_ids), ids=", ".join(running_ids))
-            send_node_text(self.node_id, note, self.ps_instance)
+            send_node_text(self.node_id, get_text("cancel_running_progress", count=len(running_ids)), self.ps_instance)
 
     def _build_task_request(
         self, model_name, content, service_tier, execution_expires_after, extra_api_params, return_last_frame
@@ -539,8 +542,6 @@ class BytePlusGenerationExecutor:
         completion order).
         """
         ark_client = self.ark_client
-        ps_instance = self.ps_instance
-        node_id = self.node_id
 
         request_model = request_model_id(model_name) if use_default_endpoint else model_name
         model_name = canonical_model_id(model_name)
@@ -549,29 +550,53 @@ class BytePlusGenerationExecutor:
         )
         request_kwargs["model"] = request_model
 
-        # A pending non_blocking task is collected only by the same request from the
-        # same key and region; a blocking run forgets it.
-        cached_data = non_blocking_cache_dict.get(node_id)
-        fingerprint = (
-            request_fingerprint(self.client, request_kwargs, generation_count) if non_blocking or cached_data else None
-        )
-        if cached_data and (not non_blocking or cached_data.get("request") != fingerprint):
-            del non_blocking_cache_dict[node_id]
-            log_msg("non_blocking_dropped", ids=", ".join(cached_data.get("task_ids", [])))
-            cached_data = None
+        cache_key = self._pending_cache_key()
+        if non_blocking and cache_key is None:
+            raise BytePlusException(get_text("err_non_blocking_session_required"))
 
-        if cached_data:
-            return await self._collect_pending_tasks(cached_data, non_blocking_cache_dict)
+        # Keep another session's pending handles independent even when node IDs match.
+        async with keyed_lock(_NON_BLOCKING_TASK_LOCKS, (id(non_blocking_cache_dict), cache_key)):
+            cached_data = non_blocking_cache_dict.get(cache_key) if cache_key is not None else None
+            fingerprint = request_fingerprint(self.client, request_kwargs, generation_count) if non_blocking else None
+            if cached_data and (not non_blocking or cached_data["request"] != fingerprint):
+                del non_blocking_cache_dict[cache_key]
+                log_msg("non_blocking_dropped", ids=", ".join(cached_data["task_ids"]))
+                cached_data = None
+
+            if cached_data:
+                task_ids = cached_data["task_ids"]
+                results = await self._collect_pending_tasks(task_ids)
+                if isinstance(results, dict):
+                    return results
+                del non_blocking_cache_dict[cache_key]
+                successful, failures = results
+                if not self._should_skip_failure_log_before_raise(successful, failures):
+                    for task_id, message in failures:
+                        self._log_batch_task_failure(message, task_id)
+                if not successful:
+                    if failures:
+                        task_id, message = failures[0]
+                        self._create_failure_json(message, task_id=task_id)
+                    else:
+                        self._create_failure_json(get_text("err_batch_fail_all"))
+                return successful
+
+            if non_blocking:
+                tasks = await self._create_tasks(model_name, content, request_kwargs, generation_count)
+                if not tasks:
+                    return []
+                task_ids = [task.id for task in tasks]
+                non_blocking_cache_dict[cache_key] = {"task_ids": task_ids, "request": fingerprint}
+                self._notify_tasks_created(on_tasks_created, tasks)
+                send_node_text(
+                    self.node_id, get_text("progress_non_blocking_submitted", count=len(task_ids)), self.ps_instance
+                )
+                return self._pending_state(task_ids, "submitted")
 
         tasks_to_poll = await self._create_tasks(model_name, content, request_kwargs, generation_count)
         if not tasks_to_poll:
             return []
-
-        if on_tasks_created:
-            try:
-                on_tasks_created(tasks_to_poll)
-            except Exception as e:
-                log_msg("err_on_tasks_created", e=e)
+        self._notify_tasks_created(on_tasks_created, tasks_to_poll)
 
         poll_interval = SEEDANCE_POLL_SECONDS if poll_interval is None else poll_interval
 
@@ -585,21 +610,6 @@ class BytePlusGenerationExecutor:
         if estimated_single_task_time <= 0:
             estimated_single_task_time = 1
 
-        if non_blocking:
-            task_ids = [t.id for t in tasks_to_poll]
-            non_blocking_cache_dict[node_id] = {"task_ids": task_ids, "request": fingerprint}
-            if node_id and ps_instance:
-                ps_instance.send_progress_text(
-                    get_text("progress_non_blocking_submitted").format(task_ids=", ".join(task_ids)),
-                    node_id,
-                )
-            return {
-                "non_blocking": True,
-                "status": "submitted",
-                "task_ids": task_ids,
-                "pending_count": len(task_ids),
-            }
-
         method_name = get_text(method_key)
         if tasks_to_poll:
             log_msg("task_submitted_est", time=estimated_single_task_time, method=method_name)
@@ -612,68 +622,57 @@ class BytePlusGenerationExecutor:
         )
         return self._finish_batch(tasks_to_poll, successful_tasks, failed_tasks_info, generation_count)
 
-    async def _collect_pending_tasks(self, cached_data, non_blocking_cache_dict):
-        """Check the tasks a previous non_blocking run left pending: their videos, or the same pending status."""
-        ark_client = self.ark_client
-        ps_instance = self.ps_instance
-        node_id = self.node_id
-        task_ids = cached_data["task_ids"]
+    def _pending_cache_key(self):
+        if not self.node_id or not is_local_single_user():
+            return None
+        return (self.node_id, *client_owner(self.client), workflow_client_id(self.ps_instance))
+
+    @staticmethod
+    def _notify_tasks_created(callback, tasks):
+        if callback:
+            try:
+                callback(tasks)
+            except Exception as error:
+                log_msg("err_on_tasks_created", e=type(error).__name__)
+
+    @staticmethod
+    def _pending_state(task_ids, status):
+        return {"non_blocking": True, "status": status, "task_ids": task_ids, "pending_count": len(task_ids)}
+
+    async def _collect_pending_tasks(self, task_ids):
+        """Keep polling handles until every task has a known outcome."""
         log_msg("check_status", count=len(task_ids))
-        try:
-            comfy.model_management.throw_exception_if_processing_interrupted()
-            get_coroutines = [
-                asyncio.to_thread(ark_client.content_generation.tasks.get, task_id=tid) for tid in task_ids
-            ]
-            results = await asyncio.gather(*get_coroutines, return_exceptions=True)
-
-            successful_tasks, failed_tasks_info, pending_tasks = [], [], []
-            for i, res in enumerate(results):
-                if isinstance(res, Exception):
-                    raw_error = str(res)
-                    failed_tasks_info.append((task_ids[i], raw_error, raw_error))
-                elif res.status == "succeeded":
-                    successful_tasks.append(res)
-                elif res.status in FAILED_TASK_STATUSES:
-                    failed_tasks_info.append(_failed_task_info(res.id, res))
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        get_task = self.ark_client.content_generation.tasks.get
+        results = await asyncio.gather(
+            *(asyncio.to_thread(get_task, task_id=task_id) for task_id in task_ids), return_exceptions=True
+        )
+        successful_tasks, failures, pending = [], [], []
+        for task_id, result in zip(task_ids, results, strict=True):
+            if isinstance(result, comfy.model_management.InterruptProcessingException):
+                raise result
+            if isinstance(result, BaseException):
+                if not isinstance(result, Exception):
+                    raise result
+                if poll_error_is_permanent(result):
+                    failures.append((task_id, format_api_error(result)))
                 else:
-                    pending_tasks.append(res)
-
-            if pending_tasks:
-                for tid, error_msg, raw_api_response in failed_tasks_info:
-                    self._log_batch_task_failure(error_msg, tid, raw_api_response)
-                pending_ids = [task.id for task in pending_tasks]
-                if node_id and ps_instance:
-                    ps_instance.send_progress_text(
-                        get_text("progress_non_blocking_pending").format(task_ids=", ".join(pending_ids)),
-                        node_id,
-                    )
-                return {
-                    "non_blocking": True,
-                    "status": pending_tasks[0].status,
-                    "task_ids": pending_ids,
-                    "pending_count": len(pending_ids),
-                }
+                    pending.append((task_id, "unknown"))
+                continue
+            status = getattr(result, "status", None)
+            if status == "succeeded":
+                successful_tasks.append(result)
+            elif status in FAILED_TASK_STATUSES:
+                failures.append(_failed_task_info(task_id, result))
             else:
-                del non_blocking_cache_dict[node_id]
-                if not self._should_skip_failure_log_before_raise(successful_tasks, failed_tasks_info):
-                    for tid, error_msg, raw_api_response in failed_tasks_info:
-                        self._log_batch_task_failure(error_msg, tid, raw_api_response)
-                if not successful_tasks:
-                    if failed_tasks_info:
-                        first_tid, first_msg, _ = failed_tasks_info[0]
-                        self._create_failure_json(first_msg, task_id=first_tid)
-                    else:
-                        self._create_failure_json(get_text("err_batch_fail_all"))
+                pending.append((task_id, status if status in ("queued", "running") else "unknown"))
 
-                return successful_tasks
-
-        except Exception as e:
-            if isinstance(e, BytePlusException):
-                raise e
-            del non_blocking_cache_dict[node_id]
-            log_msg("err_check_status_batch", e=e)
-            self._create_failure_json(format_api_error(e))
-            return []
+        if pending:
+            send_node_text(
+                self.node_id, get_text("progress_non_blocking_pending", count=len(pending)), self.ps_instance
+            )
+            return self._pending_state([task_id for task_id, _ in pending], pending[0][1])
+        return successful_tasks, failures
 
     async def _create_tasks(self, model_name, content, request_kwargs, generation_count):
         """Create the batch's tasks; returns the created ones ([] when every creation failed and errors are ignored)."""
@@ -682,17 +681,7 @@ class BytePlusGenerationExecutor:
 
         is_multi_content = isinstance(content, list) and len(content) > 0 and isinstance(content[0], list)
 
-        def _compact_debug_payload(value):
-            if isinstance(value, dict):
-                return {k: _compact_debug_payload(v) for k, v in value.items()}
-            if isinstance(value, list):
-                return [_compact_debug_payload(v) for v in value]
-            if isinstance(value, str) and value.startswith("data:") and len(value) > 200:
-                return value[:120] + f"...<truncated:{len(value)}>"
-            return value
-
         create_coroutines = []
-        submitted_task_kwargs = []
         for i in range(generation_count):
             task_kwargs = request_kwargs.copy()
             # Same seed, same prompt: the tasks would be near-duplicates. Offset a
@@ -704,8 +693,6 @@ class BytePlusGenerationExecutor:
                 task_kwargs["content"] = content[i % len(content)]
             if "seedance-2-" in str(model_name).lower():
                 validate_seedance_request_size(task_kwargs)
-            submitted_task_kwargs.append(task_kwargs)
-
             create_coroutines.append(
                 asyncio.to_thread(call_billed, self.billed_ark.content_generation.tasks.create, **task_kwargs)
             )
@@ -728,29 +715,14 @@ class BytePlusGenerationExecutor:
         creation_errors = []
         creation_error_counts = {}
 
-        for idx, res in enumerate(results):
+        for res in results:
             if isinstance(res, Exception):
                 creation_errors.append(res)
                 err_text = format_api_error(res)
                 if err_text.startswith("[BytePlus] "):
                     err_text = err_text[11:]
 
-                raw_err_text = str(res)
-                is_unlocalized_error = err_text.startswith("Error:")
-                has_param_error_in_raw = ("InvalidParameter" in raw_err_text) or ("MissingParameter" in raw_err_text)
-                should_print_param_debug = is_unlocalized_error and has_param_error_in_raw
-
-                if should_print_param_debug:
-                    debug_req = _compact_debug_payload(submitted_task_kwargs[idx])
-                    log_msg(
-                        "debug_create_request_params",
-                        params=json.dumps(debug_req, ensure_ascii=False, default=str),
-                    )
-                    log_msg("log_raw_api_response", raw=raw_err_text)
-
-                if err_text not in creation_error_counts:
-                    creation_error_counts[err_text] = {"count": 0, "raw": str(res)}
-                creation_error_counts[err_text]["count"] += 1
+                creation_error_counts[err_text] = creation_error_counts.get(err_text, 0) + 1
             else:
                 tasks_to_poll.append(res)
 
@@ -765,13 +737,8 @@ class BytePlusGenerationExecutor:
             )
             if failed_count > 0 and created_count > 0:
                 log_msg("batch_failed_summary", count=failed_count)
-                for err_msg, info in creation_error_counts.items():
-                    log_msg(
-                        "batch_failed_reason",
-                        msg=err_msg,
-                        count=info["count"],
-                        raw_api_response=info["raw"],
-                    )
+                for err_msg, count in creation_error_counts.items():
+                    log_msg("batch_failed_reason", msg=err_msg, count=count)
 
         if not tasks_to_poll:
             final_error_msg = get_text("err_batch_fail_all")
@@ -835,7 +802,7 @@ class BytePlusGenerationExecutor:
                                 count=poll_errors[current_task_id],
                                 reason=format_api_error(res),
                             )
-                            failed_tasks_info.append((current_task_id, lost, str(res)))
+                            failed_tasks_info.append((current_task_id, lost))
                             continue
                         next_poll_ids.append(current_task_id)
                         current_queued_count += 1
@@ -968,8 +935,8 @@ class BytePlusGenerationExecutor:
 
     def _finish_batch(self, tasks_to_poll, successful_tasks, failed_tasks_info, generation_count):
         if not self._should_skip_failure_log_before_raise(successful_tasks, failed_tasks_info):
-            for tid, error_msg, raw_api_response in failed_tasks_info:
-                self._log_batch_task_failure(error_msg, tid, raw_api_response)
+            for tid, error_msg in failed_tasks_info:
+                self._log_batch_task_failure(error_msg, tid)
 
         if generation_count == 1:
             if successful_tasks:
@@ -983,7 +950,7 @@ class BytePlusGenerationExecutor:
 
         if not successful_tasks:
             if failed_tasks_info:
-                first_tid, first_msg, _ = failed_tasks_info[0]
+                first_tid, first_msg = failed_tasks_info[0]
                 self._create_failure_json(first_msg, task_id=first_tid)
             else:
                 self._create_failure_json(get_text("err_batch_fail_all"))
@@ -1251,7 +1218,6 @@ class BytePlusVisualExecutor:
                 "visual_task_failed",
                 id=task_id,
                 msg=formatted_error,
-                raw_api_response=str(e),
             )
             raise BytePlusException(formatted_error) from e
 
@@ -1274,7 +1240,6 @@ class BytePlusVisualExecutor:
                 "visual_task_failed",
                 id=task_id,
                 msg=formatted_error,
-                raw_api_response=str(e),
             )
             raise BytePlusException(formatted_error) from e
 
@@ -1362,7 +1327,6 @@ class BytePlusVisualExecutor:
                     "visual_task_failed",
                     id=task_short_id,
                     msg=formatted_error,
-                    raw_api_response=str(e),
                 )
                 raise BytePlusException(formatted_error) from e
 

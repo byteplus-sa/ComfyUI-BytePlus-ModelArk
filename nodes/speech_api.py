@@ -21,8 +21,10 @@ from .nodes_shared import (
     BytePlusException,
     get_text,
     plain_text,
+    safe_diagnostic,
     wait_interruptible,
 )
+from .utils_download import _fetch_data_from_url_async, public_download_session
 
 
 class SeedSpeechClient:
@@ -142,6 +144,10 @@ def check_code(operation, response, code, message=None):
 
 async def _send(method, url, headers, body, timeout):
     """One HTTP request; tests replace this function."""
+    if method == "GET" and not headers and body is None:
+        async with public_download_session() as session:
+            data = await _fetch_data_from_url_async(session, url, timeout=timeout)
+        return SpeechResponse(200, {}, data)
     status, response_headers, response_body = await send_http_request(method, url, headers, body, timeout)
     return SpeechResponse(status, response_headers, response_body)
 
@@ -173,7 +179,7 @@ async def speech_post(
         get_text("speech_timeout", operation=operation, seconds=timeout),
         lambda e: get_text("speech_network_error", operation=operation, e=e),
     )
-    if response.status >= 400:
+    if not 200 <= response.status < 300:
         raise RetryableRequestError(
             str(error_handler(response) if error_handler else speech_error(operation, response)),
             retryable=is_retryable_status(response.status),
@@ -196,10 +202,10 @@ async def download_bytes(url, operation, timeout=SPEECH_REQUEST_TIMEOUT_SECONDS)
         response = await wait_interruptible(_send("GET", url, {}, None, timeout))
     except asyncio.TimeoutError:
         raise BytePlusException(get_text("speech_timeout", operation=operation, seconds=timeout)) from None
-    except aiohttp.ClientError as e:
-        raise BytePlusException(get_text("speech_network_error", operation=operation, e=e)) from e
-    if response.status >= 400:
-        raise speech_error(operation, response, code=response.status, message=response.text()[:300])
+    except (aiohttp.ClientError, ValueError) as e:
+        raise BytePlusException(get_text("speech_network_error", operation=operation, e=safe_diagnostic(e))) from None
+    if not 200 <= response.status < 300:
+        raise speech_error(operation, response, code=response.status)
     return response.body
 
 

@@ -263,10 +263,33 @@ PRO_EXTRA_PRESETS = [
     "(1.5K) 1152x2048 (9:16)", "(1.5K) 1248x1872 (2:3)",
     "(1.5K) 1872x1248 (3:2)", "(1.5K) 2352x1008 (21:9)",
 ]
-# BytePlus 5.5 high-resolution update supplied 2026-11-27, beyond core's presets.
-V55_EXTRA_PRESETS = [
+# Core f781e421 labels these direct-API resolution tiers "Auto". The pack keeps
+# the existing adaptive labels, their placement and the existing defaults.
+CORE_AUTO_SIZES = {
+    PRO: (["(1K) Auto", "(2K) Auto"], "(1K) Auto"),
+    FLASH: (["(1K) Auto", "(1.5K) Auto", "(2K) Auto"], "(1K) Auto"),
+    V55: (["(1K) Auto", "(1.5K) Auto", "(2K) Auto"], "(2K) Auto"),
+}
+CORE_SIZE_TOOLTIP = "Pick a recommended size. Select Custom to use the width and height below."
+CORE_AUTO_SIZE_HELP = (
+    " Auto lets the model choose the aspect ratio: it usually keeps the shape of a single reference image, "
+    "otherwise it picks one that fits the prompt."
+)
+BYTEPLUS_ADAPTIVE_SIZE_HELP = (
+    " With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt."
+)
+
+# Core 75cfc2c8 added this exact set to master after v0.47.0. Accept that set
+# or the earlier empty core tier, then require all eight locally.
+V55_UHD_PRESETS = [
+    ("(4K) 2880x2880 (1:1)", 2880, 2880),
+    ("(4K) 2448x3264 (3:4)", 2448, 3264),
+    ("(4K) 3264x2448 (4:3)", 3264, 2448),
     ("(4K) 3840x2160 (16:9)", 3840, 2160),
     ("(4K) 2160x3840 (9:16)", 2160, 3840),
+    ("(4K) 2336x3504 (2:3)", 2336, 3504),
+    ("(4K) 3504x2336 (3:2)", 3504, 2336),
+    ("(4K) 4368x1872 (21:9)", 4368, 1872),
 ]
 
 
@@ -404,7 +427,7 @@ class SeedreamSchemaTests(unittest.TestCase):
         for size in ("1K (adaptive)", "1.5K (adaptive)", "2K (adaptive)", "Custom",
                      "(1K) 1360x768 (16:9)", "(2K) 2368x1776 (4:3)"):
             self.assertIn(size, inputs["size_preset"].options)
-        for label, _, _ in V55_EXTRA_PRESETS:
+        for label, _, _ in V55_UHD_PRESETS:
             self.assertIn(label, inputs["size_preset"].options)
         self.assertNotIn("4K (adaptive)", inputs["size_preset"].options)
         for side in ("width", "height"):
@@ -510,11 +533,28 @@ class SeedreamSchemaTests(unittest.TestCase):
             if core_item.id == "size_preset":
                 options = list(expected["options"])
                 self.assertEqual(options[-1], "Custom")
+                if options[0].endswith(" Auto"):
+                    self.assertIn(model, CORE_AUTO_SIZES)
+                    auto_options, core_default = CORE_AUTO_SIZES[model]
+                    self.assertEqual(options[: len(auto_options)], auto_options)
+                    self.assertEqual(core_item.default, core_default)
+                    self.assertEqual(core_item.tooltip, CORE_SIZE_TOOLTIP + CORE_AUTO_SIZE_HELP)
+                    options = options[len(auto_options):]
+                    if model in (PRO, FLASH):
+                        expected["default"] = options[0]
+                else:
+                    self.assertEqual(core_item.tooltip, CORE_SIZE_TOOLTIP)
+                    if model == V55:
+                        self.assertEqual(core_item.default, "(2K) 2048x2048 (1:1)")
                 if model == PRO:
                     options[8:8] = PRO_EXTRA_PRESETS
                 elif model == V55:
-                    options[-1:-1] = [label for label, _, _ in V55_EXTRA_PRESETS]
+                    uhd_labels = [label for label, _, _ in V55_UHD_PRESETS]
+                    first_uhd = next((i for i, label in enumerate(options) if label.startswith("(4K) ")), len(options) - 1)
+                    self.assertIn(options[first_uhd:-1], ([], uhd_labels))
+                    options[first_uhd:-1] = uhd_labels
                 expected["options"] = options[:-1] + ADAPTIVE_PRESETS[model] + options[-1:]
+                expected["tooltip"] = CORE_SIZE_TOOLTIP + BYTEPLUS_ADAPTIVE_SIZE_HELP
             if core_item.id == "images" and model in (V45, V40):
                 expected["template"]["names"] = [f"image_{index}" for index in range(1, 15)]
         self.assertEqual(
@@ -655,9 +695,13 @@ class SeedreamSchemaTests(unittest.TestCase):
             with self.subTest(node=our_node.__name__), self.assertRaises(AssertionError):
                 self.assert_schema_matches_core(changed, our_node.define_schema())
 
-    def test_55_fixed_presets_match_core_plus_uhd_and_resolve_to_exact_pixels(self):
+    def test_55_fixed_presets_resolve_to_exact_pixels_across_core_versions(self):
         core_api = importlib.import_module("comfy_api_nodes.apis.bytedance")
-        presets = core_api.RECOMMENDED_PRESETS_SEEDREAM_5_5[:-1] + V55_EXTRA_PRESETS
+        core_presets = core_api.RECOMMENDED_PRESETS_SEEDREAM_5_5[:-1]
+        core_uhd = [preset for preset in core_presets if preset[0].startswith("(4K) ")]
+        self.assertIn(core_uhd, ([], V55_UHD_PRESETS))
+        normal_presets = core_presets[:-len(core_uhd)] if core_uhd else core_presets
+        presets = normal_presets + V55_UHD_PRESETS
         self.assertEqual(seedream_utils.SEEDREAM_PRESETS[V55], presets)
         for label, width, height in presets:
             with self.subTest(preset=label):
@@ -672,6 +716,7 @@ class SeedreamSchemaTests(unittest.TestCase):
                 ("height", "max", 9000), ("height", "step", 1),
                 ("size_preset", "default", "(2K) 2048x2048 (1:1)"),
                 ("size_preset", "options", ["Custom"]),
+                ("size_preset", "tooltip", "Unexpected guidance"),
                 ("background", "options", ["auto", "transparent", "opaque"]),
                 ("background", "options", ["auto", "opaque", "transparent", "invalid"]),
                 ("background", "default", "opaque"), ("background", "advanced", True),
@@ -1000,7 +1045,7 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_55_uhd_presets_submit_explicit_dimensions(self):
         import torch
 
-        for label, width, height in V55_EXTRA_PRESETS:
+        for label, width, height in V55_UHD_PRESETS:
             for editing in (False, True):
                 with self.subTest(preset=label, editing=editing):
                     refs = {"image_1": torch.ones((1, 16, 16, 3))} if editing else {}
@@ -1046,7 +1091,7 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_55_uhd_does_not_expand_pro_or_flash_sizes(self):
         for model in (PRO, FLASH):
             for options in (
-                {"size_preset": V55_EXTRA_PRESETS[0][0]},
+                {"size_preset": "(4K) 3840x2160 (16:9)"},
                 {"size_preset": "Custom", "width": 3840, "height": 2160},
             ):
                 with self.subTest(model=model, options=options):

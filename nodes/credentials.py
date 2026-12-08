@@ -211,7 +211,7 @@ def update_env_file(updates):
     for name, value in updates.items():
         if name not in WRITABLE_VARS:
             raise ValueError(f"{name} cannot be changed here")
-        if value is not None and any(c in value for c in "\r\n\0"):
+        if value is not None and any(c in value for c in "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029\0"):
             raise ValueError(f"{name} must be a single line")
 
     # A symlinked .env stays a link: the file it points to is replaced.

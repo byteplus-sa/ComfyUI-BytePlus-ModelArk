@@ -4,14 +4,40 @@
 //   await DOCS.shotNode('BytePlusSeedream', 'nodes/seedream.png', { prompt: 'A glossy 3D badge ...' });
 //   await DOCS.shotWorkflow('seedream');          // -> templates/_wf/seedream.png (convert to .webp, see README.md)
 (() => {
-  const BASE = 'http://127.0.0.1:8300';
+  const BASE = new URL(document.currentScript?.src || 'http://127.0.0.1:8300/capture.js').origin;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const DOCS = (window.DOCS = {});
+  let sessionRequest = null;
 
-  const save = async (rel, blob) => {
-    const r = await fetch(`${BASE}/save/${rel}`, { method: 'POST', body: blob });
-    if (!r.ok) throw new Error('save failed: ' + rel);
+  const getSession = () => {
+    if (!sessionRequest) {
+      sessionRequest = fetch(`${BASE}/session`, { credentials: 'omit', cache: 'no-store' })
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Capture session refused. Check the server --origin setting.');
+          const { token } = await response.json();
+          if (typeof token !== 'string' || !token) throw new Error('Invalid capture session.');
+          return token;
+        })
+        .catch((error) => {
+          sessionRequest = null;
+          throw error;
+        });
+    }
+    return sessionRequest;
   };
+  const request = async (path, options = {}) => {
+    const token = await getSession();
+    const response = await fetch(`${BASE}${path}`, {
+      ...options,
+      credentials: 'omit',
+      cache: 'no-store',
+      headers: { ...options.headers, 'X-BytePlus-Capture-Token': token },
+    });
+    if (response.status === 403) sessionRequest = null;
+    if (!response.ok) throw new Error(`Capture request failed (${response.status}): ${path}`);
+    return response;
+  };
+  const save = (rel, blob) => request(`/save/${rel}`, { method: 'POST', body: blob });
   const toBlob = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/png'));
 
   // Multi-line text boxes are DOM elements, not canvas drawing: paint them by hand.
@@ -118,7 +144,7 @@
 
   // A template from public/workflows/<slug>.json as the user sees it.
   DOCS.shotWorkflow = async (slug) => {
-    const wf = await (await fetch(`${BASE}/workflows/${slug}.json`)).json();
+    const wf = await (await request(`/workflows/${slug}.json`)).json();
     await app.loadGraphData(wf, true, true, slug); await sleep(1500);
     const out = await drawGraph(1, 40);
     await save(`templates/_wf/${slug}.png`, await toBlob(out));

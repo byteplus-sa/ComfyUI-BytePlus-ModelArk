@@ -588,8 +588,9 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             mock.patch.dict(sys.modules, {"comfy_api_nodes.util": helper}),
             mock.patch.dict(self.shared.COMFY_UPLOAD_CACHE, {}, clear=True),
         ):
-            first = await self.media.upload_video(self.nodes.BytePlusSeedAudio15, video)
-            second = await self.media.upload_video(self.nodes.BytePlusSeedAudio15, video)
+            node = types.SimpleNamespace(hidden=types.SimpleNamespace(api_key_comfy_org="dummy-storage-key"))
+            first = await self.media.upload_video(node, video)
+            second = await self.media.upload_video(node, video)
         self.assertEqual(first, second)
         helper.upload_file_to_comfyapi.assert_awaited_once()
 

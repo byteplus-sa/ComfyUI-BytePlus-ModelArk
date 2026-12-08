@@ -4,9 +4,11 @@ Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream ima
 
 Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
 
-> **Status: v0.15.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.16.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**New in v0.15.0:** Seedream 5.5 offers fixed **4K UHD** presets at `3840x2160` and `2160x3840`, plus custom sizes up to **8,294,400 pixels**. The presets send explicit dimensions using the same model ID. The 2K-adaptive default, other models and layer-separation limits stay unchanged. Restart ComfyUI and reload the browser, select `seedream 5.5`, then choose a `(4K)` size preset after updating to this version. Registry installation availability depends on the version's scan status.
+**New in v0.16.0:** Credential settings, media downloads, workflow session state, and release packaging have stronger security protections. Seedream 5.5 adds six fixed 4K size presets. Existing keys and saved workflows need no migration. If you run ComfyUI remotely or share it with other users, review the [security update notes](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#security-update-in-v0160) before updating.
+
+**Previously in v0.15.0:** Seedream 5.5 offers fixed **4K UHD** presets at `3840x2160` and `2160x3840`, plus custom sizes up to **8,294,400 pixels**. The presets send explicit dimensions using the same model ID. Restart ComfyUI and reload the browser, select `seedream 5.5`, then choose a `(4K)` size preset. Registry installation availability depends on the version's scan status.
 
 **Previously in v0.14.0:** shared media sockets stay on the left when you change modes or models on Seed Audio 1.0/1.5, Seedream, Layer Separation, Seedance Reference and BytePlus LLM. Saved canvas connections migrate automatically on load; conflicting and unsupported media is rejected before billing. Provider request formats and model limits are unchanged. The docs include refreshed node screenshots and reference-mode views in both renderers.
 
@@ -123,6 +125,8 @@ Each BytePlus product has its own key; they are not interchangeable.
 
 Open **Settings** (gear icon, or Ctrl+, / Cmd+,), search for **BytePlus**, paste a key and press **Save**.
 
+Use Settings from a local ComfyUI page in single-user mode, such as `http://127.0.0.1:8188`.
+
 - ModelArk keys are checked against BytePlus first; a wrong key is refused and nothing is saved.
 - Keys are written to `user/.env` in your ComfyUI folder and take effect immediately.
 - Settings only ever shows whether a key is set and its last four characters. The row also shows where the file is (*Saved in ~/…/user/.env*).
@@ -191,12 +195,13 @@ Change the prompt or seed between test runs: ComfyUI reuses the cached result of
 | *Invalid API Key (401)* | The key and region don't match. Pick the key's region in Settings (or set `BYTEPLUS_REGION`). |
 | *No BytePlus API key is set…* | No key is set. Save one in Settings or `.env`. |
 | *Invalid X-Api-Key* on speech nodes | You used a ModelArk key. Seed Speech needs its own key. |
-| Save says *Requests from another origin are not accepted* | ComfyUI is behind a proxy that hides the address you opened. Edit `.env` by hand. |
+| Settings says *Requests from another origin are not accepted* | Open the local ComfyUI page in single-user mode or edit the server's `user/.env`. |
 
 ### Keep your keys safe
 
 - Never commit `user/.env`. Settings creates it readable by you only.
-- ComfyUI has no login: anyone who can open your ComfyUI page (for example with `--listen` on a shared network) can use your keys and replace them in Settings. Don't expose ComfyUI to networks you don't trust.
+- Credentials are shared by the ComfyUI process. Anyone allowed to run workflows can use the server's configured BytePlus keys. Keep the ComfyUI instance private or restrict it to trusted operators.
+- For remote credential settings, use an operator-authenticated HTTPS proxy on the same host as a loopback-bound ComfyUI server in single-user mode. Set `BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN` in the ComfyUI process environment to the proxy's exact HTTPS origin, such as `https://comfy.example.com`. Configure the proxy to preserve the public `Host` header and restrict access to authorized operators. Shared installations can set keys directly on the server.
 
 ## Node Reference
 
@@ -235,14 +240,14 @@ Layer separation is generative, not lossless reconstruction, and the image count
 
 - **Reference to Video** takes up to 50 references on standard 2.5 (30 images, 10 videos, 10 audio clips), 20 on Flash (10 + 5 + 5) and 15 on 2.0 (9 + 3 + 3), connected or as `asset_N` [links or assets](#reference-links-and-assets). `task_type`: auto / reference / edit / extend on 2.5 and Flash. `auto` ignores the ratio and duration widgets and sends adaptive ratio and automatic duration. Select `reference` for a new video with the ratio and duration you set, or `extend` to continue a source video for the duration you set. Reference videos can be down- or upscaled.
 - **Batches:** with `generation_count` above 1, every video reaches the `VIDEO` output (each with its own seed; the next node runs once per video), and `last_frame` holds their last frames as one batch.
-- **Advanced:** offline inference, parallel generations, non-blocking runs.
+- **Advanced:** offline inference, parallel generations, and non-blocking runs. Non-blocking recovery requires a single-user ComfyUI server bound to loopback.
 
 ### Language (ModelArk)
 
 **BytePlus LLM** answers in text with Seed 2.0 Pro / Lite / Mini, Seed 2.1 Turbo, DeepSeek V4.1 Flash or GLM 5.3 Flash.
 
 - Context: up to 20 images and 4 videos. Seed 2.0 Lite and Mini also take up to 4 audio clips (120 minutes in total); the other models can't hear audio.
-- Temperature and system prompt. Advanced: image detail, video fps, deep thinking with effort from minimal to max, multi-turn conversations and streaming. A second output returns the raw response JSON.
+- Temperature and system prompt. Advanced: image detail, video fps, deep thinking with effort from minimal to max, multi-turn conversations and streaming. Multiple turns require a single-user ComfyUI server bound to loopback. A second output returns the raw response JSON.
 
 ### Asset Library (ModelArk)
 

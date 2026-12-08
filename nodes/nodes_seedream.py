@@ -121,7 +121,10 @@ def _seedream_model_inputs(model):
             "size_preset",
             options=seedream_size_options(model),
             default=caps.get("default_size_preset", seedream_size_options(model)[0]),
-            tooltip="Pick a recommended size. Select Custom to use the width and height below.",
+            tooltip=(
+                "Pick a recommended size. Select Custom to use the width and height below. "
+                "With an adaptive size, the model chooses the dimensions. Describe the desired aspect ratio in the prompt."
+            ),
         ),
         comfy_io.Int.Input(
             "width",

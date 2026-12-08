@@ -47,6 +47,8 @@ from .nodes_shared import (
     get_text,
     keyed_lock,
     log_msg,
+    private_sdk_logging,
+    safe_diagnostic,
     send_node_text,
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
@@ -133,11 +135,17 @@ class AssetLibrary:
         )
         try:
             api = self._create_api if action.startswith("Create") else self._api
-            result = api.do_call(info, {k: v for k, v in body.items() if v is not None})
+            try:
+                from byteplussdkcore.observability.debugger import sdk_core_logger
+            except ImportError:
+                sdk_core_logger = None
+            sdk_loggers = (sdk_core_logger,) if sdk_core_logger is not None else ()
+            with private_sdk_logging(*sdk_loggers):
+                result = api.do_call(info, {k: v for k, v in body.items() if v is not None})
         except ApiException as e:
-            raise AssetApiError(_format_asset_error(action, e), _retryable_asset_error(e)) from e
+            raise AssetApiError(_format_asset_error(action, e), _retryable_asset_error(e)) from None
         except (urllib3.exceptions.HTTPError, OSError) as e:
-            raise AssetApiError(_format_asset_error(action, e), retryable=True) from e
+            raise AssetApiError(_format_asset_error(action, e), retryable=True) from None
         return result if isinstance(result, dict) else {}
 
 
@@ -183,7 +191,7 @@ def _parse_error_payload(error):
 def _format_asset_error(action, error):
     err = _parse_error_payload(error)
     code = str(err.get("Code") or getattr(error, "status", "") or "Error")
-    message = str(err.get("Message") or getattr(error, "reason", "") or error)
+    message = safe_diagnostic(err.get("Message") or getattr(error, "reason", "") or type(error).__name__)
     hint = ""
     if code in AUTH_ERROR_CODES:
         hint = get_text("hint_asset_auth")
@@ -218,7 +226,7 @@ async def upload_image_to_comfy_storage(node_cls, image):
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
-        raise BytePlusException(get_text("err_comfy_image_upload_failed", e=e)) from e
+        raise BytePlusException(get_text("err_comfy_image_upload_failed", e=e)) from None
 
 
 async def find_or_create_group(library, name, project_name):
@@ -537,7 +545,7 @@ def check_asset_source(media, url, media_name, url_input, expected_kind):
         kind = reference_kind_from_url(url)
         if kind is not None and kind != expected_kind:
             raise BytePlusException(
-                get_text("err_reference_type_mismatch", value=url, kind=kind, expected=expected_kind)
+                get_text("err_reference_type_mismatch", value="The supplied link", kind=kind, expected=expected_kind)
             )
     return url
 

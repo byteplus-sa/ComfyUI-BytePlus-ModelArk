@@ -210,6 +210,27 @@ class DownloadLogTests(unittest.IsolatedAsyncioTestCase):
         with open(self.path, "rb") as handle:
             self.assertEqual(handle.read(), b"done")
 
+    async def test_an_oversized_result_is_not_retried_or_kept(self):
+        session = FakeSession([200])
+        with self.assertRaises(utils_download.DownloadLimitError):
+            await utils_download.download_to_file(session, SIGNED_URL, self.path, max_bytes=5)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(session.calls, 1)
+
+    async def test_buffered_fetch_supports_the_exact_limit(self):
+        with mock.patch.object(utils_download, "MAX_IMAGE_DOWNLOAD_BYTES", len(b"payload")):
+            data = await utils_download._fetch_data_from_url_async(FakeSession([200]), SIGNED_URL)
+        self.assertEqual(data, b"payload")
+
+    async def test_buffered_fetch_refuses_results_beyond_its_limit(self):
+        session = FakeSession([200])
+        with (
+            mock.patch.object(utils_download, "MAX_IMAGE_DOWNLOAD_BYTES", 5),
+            self.assertRaises(utils_download.DownloadLimitError),
+        ):
+            await utils_download._fetch_data_from_url_async(session, SIGNED_URL)
+        self.assertEqual(session.calls, 1)
+
     async def test_download_to_file_does_not_mask_the_error_when_nothing_was_written(self):
         async def fail(session, url, path, timeout=None, retries=3):
             raise RuntimeError("refused")
@@ -230,7 +251,8 @@ class DownloadLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((tensor, path), (None, None))
         output = "\n".join(logs.output)
         self.assertNotIn("top-secret-token", output)
-        self.assertIn("https://cdn.example.com/results/out.mp4", output)
+        self.assertIn("cdn.example.com", output)
+        self.assertNotIn("/results/out.mp4", output)
         self.assertIn("HTTP 403", output)
 
 

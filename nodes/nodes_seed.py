@@ -9,11 +9,10 @@ Seed 2.0 Lite and Mini also take audio clips (the other models do not hear audio
 """
 
 import asyncio
-import hashlib
 import io
 import json
 import os
-import uuid
+import tempfile
 
 from comfy_api.latest import io as comfy_io
 
@@ -42,15 +41,16 @@ from .nodes_shared import (
     get_text,
     log_msg,
     upload_file_to_ark,
+    workflow_client_id,
+    is_local_single_user,
 )
 
 FILE_EXPIRE_MIN_SECONDS = 86400
 FILE_EXPIRE_MAX_SECONDS = 2592000
 FILE_EXPIRE_DEFAULT_SECONDS = 604800
 
-# Last stored response per node, for multi-turn (previous_response_id). Keyed by
-# node id; the owner (key fingerprint, region, model) must match to continue, and
-# "turn" counts the conversation's turns so far.
+# Last stored response per workflow session and node. Provider credentials,
+# region and model must also match to continue.
 SEED_LAST_RESPONSES = {}
 SEED_LAST_RESPONSES_MAX = 256
 
@@ -196,67 +196,83 @@ def _extra_inputs():
     ]
 
 
-def _media_cache_dir():
+def _media_staging_parent():
     import folder_paths
 
-    path = os.path.join(folder_paths.get_temp_directory(), "BytePlusSeed")
-    os.makedirs(path, exist_ok=True)
-    return path
+    served_roots = {
+        os.path.normcase(os.path.realpath(path))
+        for path in (
+            folder_paths.get_temp_directory(),
+            folder_paths.get_input_directory(),
+            folder_paths.get_output_directory(),
+        )
+    }
+
+    def outside_served_roots(path):
+        path = os.path.normcase(path)
+        return not any(path == root or path.startswith(os.path.join(root, "")) for root in served_roots)
+
+    for directory in (tempfile.gettempdir(), folder_paths.get_user_directory()):
+        path = os.path.realpath(directory)
+        if os.path.isdir(path) and outside_served_roots(path):
+            return path
+    raise BytePlusException(get_text("err_seed_llm_private_staging"))
 
 
-def _content_path(digest, extension):
-    return os.path.join(_media_cache_dir(), f"byteplus_seed_{digest}{extension}")
-
-
-def image_files(image_tensors):
-    """Every image of every connected batch -> a JPEG file named by its content hash."""
+def image_files(image_tensors, directory):
+    """Stage every image in a private file for the Files API."""
     paths = []
     for tensor in image_tensors:
         for picture in _tensor2images(tensor):
             with io.BytesIO() as buffer:
                 picture.convert("RGB").save(buffer, format="JPEG", quality=95)
                 data = buffer.getvalue()
-            path = _content_path(hashlib.sha256(data).hexdigest(), ".jpg")
-            if not os.path.exists(path):
-                with open(path, "wb") as f:
-                    f.write(data)
-            paths.append(path)
+            paths.append(_stage_bytes(data, directory, ".jpg"))
     return paths
 
 
-def video_file(video):
+def video_file(video, directory):
     """
-    A VIDEO input -> an MP4 file named by its content hash. MP4 sources are
+    A VIDEO input -> a private MP4 file. MP4 sources are
     stream-copied (no re-encode); trims, crops and other containers are encoded.
     """
     from comfy_api.latest import Types
 
-    temp_path = os.path.join(_media_cache_dir(), f"byteplus_seed_{uuid.uuid4().hex}.part.mp4")
-    try:
-        video.save_to(temp_path, format=Types.VideoContainer.MP4)
-        hasher = hashlib.sha256()
-        with open(temp_path, "rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                hasher.update(chunk)
-        path = _content_path(hasher.hexdigest(), ".mp4")
-        os.replace(temp_path, path)
-        return path
-    finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+    handle, path = tempfile.mkstemp(dir=directory, suffix=".mp4")
+    os.close(handle)
+    video.save_to(path, format=Types.VideoContainer.MP4)
+    return path
 
 
-def audio_files(audios):
-    """Every AUDIO input -> a 16-bit WAV file named by its content hash."""
-    paths = []
-    for audio in audios:
-        data = audio_to_wav_bytes(audio)
-        path = _content_path(hashlib.sha256(data).hexdigest(), ".wav")
-        if not os.path.exists(path):
-            with open(path, "wb") as f:
-                f.write(data)
-        paths.append(path)
-    return paths
+def _stage_bytes(data, directory, suffix):
+    handle, path = tempfile.mkstemp(dir=directory, suffix=suffix)
+    with os.fdopen(handle, "wb") as f:
+        f.write(data)
+    return path
+
+
+def audio_files(audios, directory):
+    """Stage each audio input as a private 16-bit WAV file."""
+    return [_stage_bytes(audio_to_wav_bytes(audio), directory, ".wav") for audio in audios]
+
+
+async def _upload_seed_media(client, images, videos, audios, *, detail, fps, expire_seconds, model_id):
+    content = []
+    with tempfile.TemporaryDirectory(prefix="byteplus-seed-", dir=_media_staging_parent()) as directory:
+        for path in await asyncio.to_thread(image_files, images, directory):
+            file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
+            content.append({"type": "input_image", "file_id": file_id, "detail": detail})
+        for index, video in enumerate(videos, start=1):
+            try:
+                path = await asyncio.to_thread(video_file, video, directory)
+            except Exception as e:
+                raise BytePlusException(get_text("seed_llm_video_convert_failed", index=index, e=e)) from e
+            file_id = await upload_file_to_ark(client, path, fps=fps, expire_seconds=expire_seconds, model=model_id)
+            content.append({"type": "input_video", "file_id": file_id})
+        for path in await asyncio.to_thread(audio_files, audios, directory):
+            file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
+            content.append({"type": "input_audio", "file_id": file_id})
+    return content
 
 
 def image_count(image_tensors):
@@ -429,41 +445,42 @@ class BytePlusSeed(comfy_io.ComfyNode):
             )
 
         node_id = cls.hidden.unique_id
-        # A conversation continues only on the same account, region and model.
+        session_id = workflow_client_id()
+        conversation = (session_id, node_id) if node_id and is_local_single_user() else None
         owner = (*client_owner(client), model_id)
         turns = int(turns or 1)
+        if turns > 1 and conversation is None:
+            raise BytePlusException(get_text("err_seed_llm_session_required"))
         previous_response_id = None
         turn = 1
         if turns > 1:
-            last = SEED_LAST_RESPONSES.get(node_id)
+            last = SEED_LAST_RESPONSES.get(conversation)
             if last and last.get("owner") == owner and last.get("turn", 1) < turns:
                 previous_response_id = last["id"]
                 turn = last.get("turn", 1) + 1
         else:
-            SEED_LAST_RESPONSES.pop(node_id, None)
+            SEED_LAST_RESPONSES.pop(conversation, None)
 
         content = []
         if previous_response_id:
-            log_msg("visual_cont_conv", id=previous_response_id, turn=turn, turns=turns)
+            log_msg("visual_cont_conv", turn=turn, turns=turns)
         else:
             log_msg("visual_new_conv")
-            expire_seconds = max(
-                FILE_EXPIRE_MIN_SECONDS,
-                min(int(file_expire_seconds or FILE_EXPIRE_DEFAULT_SECONDS), FILE_EXPIRE_MAX_SECONDS),
-            )
-            for path in await asyncio.to_thread(image_files, images):
-                file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
-                content.append({"type": "input_image", "file_id": file_id, "detail": detail})
-            for index, video in enumerate(videos, start=1):
-                try:
-                    path = await asyncio.to_thread(video_file, video)
-                except Exception as e:
-                    raise BytePlusException(get_text("seed_llm_video_convert_failed", index=index, e=e)) from e
-                file_id = await upload_file_to_ark(client, path, fps=fps, expire_seconds=expire_seconds, model=model_id)
-                content.append({"type": "input_video", "file_id": file_id})
-            for path in await asyncio.to_thread(audio_files, audios):
-                file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
-                content.append({"type": "input_audio", "file_id": file_id})
+            if images or videos or audios:
+                expire_seconds = max(
+                    FILE_EXPIRE_MIN_SECONDS,
+                    min(int(file_expire_seconds or FILE_EXPIRE_DEFAULT_SECONDS), FILE_EXPIRE_MAX_SECONDS),
+                )
+                content = await _upload_seed_media(
+                    client,
+                    images,
+                    videos,
+                    audios,
+                    detail=detail,
+                    fps=fps,
+                    expire_seconds=expire_seconds,
+                    model_id=model_id,
+                )
         content.append({"type": "input_text", "text": prompt})
 
         payload = build_seed_payload(
@@ -498,11 +515,10 @@ class BytePlusSeed(comfy_io.ComfyNode):
             raise BytePlusException(get_text("seed_llm_empty_response"))
 
         if turns > 1 and isinstance(response, dict) and response.get("id"):
-            SEED_LAST_RESPONSES.pop(node_id, None)
-            SEED_LAST_RESPONSES[node_id] = {"id": response["id"], "owner": owner, "turn": turn}
+            SEED_LAST_RESPONSES.pop(conversation, None)
+            SEED_LAST_RESPONSES[conversation] = {"id": response["id"], "owner": owner, "turn": turn}
             while len(SEED_LAST_RESPONSES) > SEED_LAST_RESPONSES_MAX:
                 SEED_LAST_RESPONSES.pop(next(iter(SEED_LAST_RESPONSES)))
-            log_msg("visual_cached_id", id=response["id"])
 
         return comfy_io.NodeOutput(text, raw_json)
 

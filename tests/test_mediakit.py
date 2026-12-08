@@ -375,7 +375,8 @@ class DownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ctx.exception.__cause__)
         self.assertTrue(ctx.exception.__suppress_context__)
         message = str(ctx.exception)
-        self.assertIn("https://cdn.example/out.mp4 (HTTP 403)", message)
+        self.assertIn("cdn.example (HTTP 403)", message)
+        self.assertNotIn("/out.mp4", message)
         self.assertNotIn("secret", message)
         # Large results: no total time limit, only a stall limit.
         self.assertIsNone(seen["timeout"].total)
@@ -605,6 +606,12 @@ class NodeTests(NodeFixture):
         self.assertAlmostEqual(nodes_mediakit.sweep_position(2.0), 0.9)
         self.assertEqual(nodes_mediakit.comparison_size(3840, 2160), (1920, 1080))
         self.assertEqual(nodes_mediakit.comparison_size(640, 360), (640, 360))
+
+    def test_frame_without_timestamp_has_a_clear_comparison_error(self):
+        frame = SimpleNamespace(time=None)
+        container = SimpleNamespace(seek=lambda offset: None, decode=lambda stream: iter([frame]))
+        with self.assertRaisesRegex(nodes_mediakit.BytePlusException, "without a valid timestamp"):
+            next(nodes_mediakit._comparison_frames(container, object()))
 
 
 @requires_comfyui
@@ -1009,7 +1016,7 @@ class ImageEnhanceNodeTests(unittest.IsolatedAsyncioTestCase):
         for patcher in self._patches:
             patcher.start()
         self.node = nodes_mediakit.BytePlusImageEnhance
-        self.node.hidden = SimpleNamespace(unique_id="9", prompt={})
+        self.node.hidden = SimpleNamespace(unique_id="9", prompt={}, api_key_comfy_org="mock-storage-key")
         self.client = nodes_mediakit.MediaKitClient("test-key")
         self.fake = FakeMediaKit(
             submit=(

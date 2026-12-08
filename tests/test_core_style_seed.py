@@ -19,6 +19,7 @@ import tempfile
 import types
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -366,14 +367,16 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
             self.uploads.append({"path": path, "fps": fps, "expire": expire_seconds, "head": head, "model": model})
             return f"file-{len(self.uploads)}"
 
-        self._old = (nodes_seed.upload_file_to_ark, nodes_seed._media_cache_dir)
+        self._old = (nodes_seed.upload_file_to_ark, nodes_seed._media_staging_parent, nodes_seed.workflow_client_id)
         nodes_seed.upload_file_to_ark = fake_upload
-        nodes_seed._media_cache_dir = lambda: self.tmp.name
+        nodes_seed._media_staging_parent = lambda: self.tmp.name
+        self.session = "seed-session"
+        nodes_seed.workflow_client_id = lambda: self.session
         nodes_seed.SEED_LAST_RESPONSES.clear()
         nodes_seed.BytePlusSeed.hidden = SimpleNamespace(unique_id="7", prompt={})
 
     def tearDown(self):
-        nodes_seed.upload_file_to_ark, nodes_seed._media_cache_dir = self._old
+        nodes_seed.upload_file_to_ark, nodes_seed._media_staging_parent, nodes_seed.workflow_client_id = self._old
         nodes_seed.SEED_LAST_RESPONSES.clear()
         delattr(nodes_seed.BytePlusSeed, "hidden")
         self.tmp.cleanup()
@@ -449,6 +452,7 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.uploads[-1]["model"], "seed-2-0-lite-260428")
         self.assertEqual({u["expire"] for u in self.uploads}, {86400})
         self.assertTrue(self.uploads[3]["path"].endswith(".mp4"))
+        self.assertTrue(all(not os.path.exists(entry["path"]) for entry in self.uploads))
         from comfy_api.latest import Types
 
         self.assertEqual(video.formats, [Types.VideoContainer.MP4])
@@ -622,7 +626,7 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         # turns=1 starts over and forgets the conversation
         await self.run_node(client, "Fresh.", model, turns=1)
         self.assertNotIn("previous_response_id", responses.calls[2])
-        self.assertNotIn("7", nodes_seed.SEED_LAST_RESPONSES)
+        self.assertNotIn((self.session, "7"), nodes_seed.SEED_LAST_RESPONSES)
 
     async def test_turns_limits_the_conversation_length(self):
         client, responses = self.client(*[reply(f"R{i}", f"resp-{i}") for i in range(1, 8)])
@@ -631,7 +635,7 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         previous = [call.get("previous_response_id") for call in responses.calls]
         # Three turns per conversation, then a new one: 3 behaves differently from 2 or 10.
         self.assertEqual(previous, [None, "resp-1", "resp-2", None, "resp-4", "resp-5", None])
-        self.assertEqual(nodes_seed.SEED_LAST_RESPONSES["7"]["turn"], 1)
+        self.assertEqual(nodes_seed.SEED_LAST_RESPONSES[(self.session, "7")]["turn"], 1)
 
     async def test_raising_turns_continues_the_current_conversation(self):
         client, responses = self.client(*[reply(f"R{i}", f"resp-{i}") for i in range(1, 5)])
@@ -648,6 +652,30 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         await self.run_node(client_a, turns=2)
         await self.run_node(client_b, turns=2)
         self.assertNotIn("previous_response_id", responses_b.calls[0])
+
+    async def test_conversation_is_scoped_to_workflow_session(self):
+        client, responses = self.client(reply("A", "resp-a"), reply("B", "resp-b"), reply("A again", "resp-c"))
+        await self.run_node(client, turns=2)
+        self.session = "other-session"
+        await self.run_node(client, turns=2)
+        self.session = "seed-session"
+        await self.run_node(client, turns=2)
+        self.assertEqual([call.get("previous_response_id") for call in responses.calls], [None, None, "resp-a"])
+
+    async def test_single_user_loopback_supports_sessionless_conversations(self):
+        client, responses = self.client(reply("A", "resp-a"), reply("B", "resp-b"))
+        self.session = None
+        with mock.patch.object(nodes_seed, "is_local_single_user", return_value=True):
+            await self.run_node(client, turns=2)
+            await self.run_node(client, turns=2)
+        self.assertEqual(responses.calls[1]["previous_response_id"], "resp-a")
+
+    async def test_shared_conversations_are_rejected_before_submission_even_with_client_id(self):
+        client, responses = self.client(reply("A", "resp-a"))
+        with mock.patch.object(nodes_seed, "is_local_single_user", return_value=False):
+            with self.assertRaisesRegex(BytePlusException, "require a single-user ComfyUI server"):
+                await self.run_node(client, turns=2)
+        self.assertEqual(responses.calls, [])
 
     async def test_conversation_is_scoped_to_model(self):
         # DeepSeek and GLM share the combo with Seed: switching models starts a new conversation.

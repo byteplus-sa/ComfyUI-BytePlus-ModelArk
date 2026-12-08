@@ -125,7 +125,10 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(arguments[2]["Authorization"], "Bearer fake-vision-key")
 
     async def test_real_transport_allows_vision_host_and_rejects_untrusted_host_before_connecting(self):
-        response = SimpleNamespace(status=200, headers={}, read=mock.AsyncMock(return_value=b'{"code":10000}'))
+        async def chunks(_max_size):
+            yield b'{"code":10000}'
+
+        response = SimpleNamespace(status=200, headers={}, content=SimpleNamespace(iter_chunked=chunks))
         response_context = mock.MagicMock()
         response_context.__aenter__.return_value = response
         session = SimpleNamespace(request=mock.Mock(return_value=response_context))
