@@ -2,6 +2,12 @@
 
 Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.py` (+ `apis/bytedance.py` pydantic models). They call BytePlus **through the Comfy.org proxy** and bill Comfy credits; this pack calls ModelArk **directly** with the user's key. Core usually adds new Seedream/Seedance models quickly, so its code is a useful early signal for payload fields, limits and error codes. Read on 2026-10-18 from ComfyUI v0.41.0 (98cc0bf; last ByteDance change still 9f932548f, 2026-09-25; all parity tests pass). Deliberate gap: core's `seed-audio-1.0-multilingual` model option is not offered (the API ignores the model name, checked live 2026-10-18). Core has no BytePlus 3D nodes; the closest are its Rodin nodes (`nodes_rodin.py`, Deemos API via the Comfy.org proxy), whose File3D output convention the 3D nodes follow. Core's retired models are deleted outright; core's partner-proxy Idempotency-Key (a8686f2b3) has no ModelArk equivalent, which is why paid calls here never auto-retry (`nodes_shared.call_billed`).
 
+## Seedream size parity, December 8, 2026
+
+Compared release `v0.47.0` (`4ff9e8438fef74e5953a852e9ce22b738f0c837a`) and master `5732bd4cd573ea2760cd7d1965acf80909e0945d`. Upstream adds Auto choices on 5.5, 5.0 Pro and 5.0 Flash, then adds eight fixed 4K choices on 5.5. The Auto choices send resolution levels, so the pack keeps its existing adaptive labels, placement and defaults. Its size tooltip now explains how adaptive dimensions are selected. [Auto sizes change](https://github.com/Comfy-Org/ComfyUI/commit/f781e421b87662bbd8d4244bb335cb371f8da506) · [Fixed 4K presets change](https://github.com/Comfy-Org/ComfyUI/commit/75cfc2c852c306e832e6a23e775a37bc4dd71616)
+
+All eight fixed presets use explicit dimensions within ModelArk’s 8,294,400-pixel and 1:16–16:1 limits. The two previously shipped UHD strings are unchanged. Parity tests recognize the exact upstream Auto options and accept both the release before the new 4K presets and master with the complete 4K tier. [Seedream 5.5 size contract](https://docs.byteplus.com/en/docs/ModelArk/seedream-5-5)
+
 ## Seedream 5.5 parity refresh
 
 Read on 2026-11-23 from ComfyUI v0.45.4 at `2aa4d535a76e4b6acf6a94f263bc482430c396dd`, including upstream Seedream 5.5 change `b40cca229d23cc1d0b16f4d5946cb14a35ba88f6`.
