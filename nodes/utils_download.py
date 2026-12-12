@@ -104,7 +104,8 @@ def describe_download_error(error: BaseException) -> str:
     """A short reason without the link (aiohttp's text includes the full signed URL)."""
     if isinstance(error, aiohttp.ClientResponseError):
         return f"HTTP {error.status}"
-    if isinstance(error, asyncio.TimeoutError):
+    # asyncio.TimeoutError and the built-in exception are distinct on Python 3.10.
+    if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
         return "timed out"
     if isinstance(error, DownloadLimitError):
         return "media download exceeds the size limit"
