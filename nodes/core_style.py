@@ -215,11 +215,16 @@ def raise_if_model_unavailable_in_region(client, model_id):
         raise BytePlusException(get_text("err_model_region_unavailable", model=model_id, region=region))
 
 
-def get_output_consumers(prompt, node_id, output_index):
-    """Nodes in the queued prompt that read output `output_index` of `node_id`."""
+def get_output_consumers(hidden, output_index):
+    """Use the execution graph when available so expanded links are checked before billing."""
+    dynprompt = getattr(hidden, "dynprompt", None)
+    if dynprompt is not None:
+        nodes = ((key, dynprompt.get_node(key)) for key in dynprompt.all_node_ids())
+    else:
+        nodes = (getattr(hidden, "prompt", None) or {}).items()
     consumers = []
-    node_id = str(node_id)
-    for consumer_id, node in (prompt or {}).items():
+    node_id = str(hidden.unique_id)
+    for consumer_id, node in nodes:
         inputs = node.get("inputs") if isinstance(node, dict) else None
         if not isinstance(inputs, dict):
             continue
@@ -230,14 +235,15 @@ def get_output_consumers(prompt, node_id, output_index):
                 and str(value[0]) == node_id
                 and value[1] == output_index
             ):
-                consumers.append(f"{node.get('class_type', '?')} #{consumer_id}")
+                display_id = dynprompt.get_display_node_id(consumer_id) if dynprompt is not None else consumer_id
+                consumers.append(f"{node.get('class_type', '?')} #{display_id}")
                 break
-    return consumers
+    return sorted(consumers)
 
 
 def raise_if_output_linked(cls, output_index, reason):
-    """Core's validate_output_unlinked, using the queued prompt."""
-    consumers = get_output_consumers(getattr(cls.hidden, "prompt", None), cls.hidden.unique_id, output_index)
+    """Core's validate_output_unlinked."""
+    consumers = get_output_consumers(cls.hidden, output_index)
     if consumers:
         raise BytePlusException(get_text("err_output_linked", reason=reason, consumers=", ".join(consumers)))
 
@@ -303,7 +309,7 @@ async def _host_is_public(host):
     """False for hosts that resolve to a private, loopback or link-local address (or not at all)."""
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None)
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return bool(infos) and all(_is_global_address(info[4][0]) for info in infos)
 

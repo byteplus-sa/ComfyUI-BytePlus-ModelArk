@@ -6459,8 +6459,8 @@
     "type": "integer",
     "required": true,
     "advanced": false,
-    "tooltip": "Local rerun control only; not sent to the API.",
-    "default": 0,
+    "tooltip": "Seed controls whether the node should re-run; results are non-deterministic regardless of seed.",
+    "default": 42,
     "min": 0,
     "max": 18446744073709551615
    },

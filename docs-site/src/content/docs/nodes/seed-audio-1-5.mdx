@@ -59,7 +59,7 @@ The supplied guide describes restricted early-test access and a planned December
 
 **Reference and output options**
 
-- **Voice references:** fill slots 1-6 in order without gaps. Each slot accepts one connected audio clip or its URL, not both. Use `@audio1` through `@audio6` in your prompt to identify voices. Speaker IDs and Files API IDs are not exposed by this node.
+- **Voice references:** fill slots 1-6 in order without gaps. Each slot accepts one connected audio clip or its URL, not both. Voice tags are optional for a single clip. With multiple clips, use at least one tag in your prompt. Each tag must match a filled slot. Use `@audio1` for the first clip, up to `@audio6` for the sixth. Speaker IDs and Files API IDs are not exposed by this node.
 - **Video-guided audio:** use your prompt to describe the exact script, delivery and timing. The video provides visual rhythm; reference audio can provide the voice. This mode uses `reference_video`, not the translation role.
 - **Translation:** use one Chinese or English source video and choose the target language. API-format workflows must supply `mode.target_language`; an absent or invalid target is rejected, never silently changed to English. Use `auto` for source-language detection. No text prompt is sent. A glossary accepts up to 20 source/target pairs. A custom target-language SRT URL skips machine translation; do not combine it with `glossaries`.
 - **Separation:** describe the tracks you need in the prompt. A public WAV/MP3 URL avoids the Base64 overhead of connected audio, especially for long sources.

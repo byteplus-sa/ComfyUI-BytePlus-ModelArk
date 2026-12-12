@@ -69,6 +69,7 @@ class RequestTests(unittest.TestCase):
             "file:///etc/passwd",
             "http://localhost/x",
             "https://127.0.0.1/x",
+            "https://224.0.0.1/x",
             "https://[::1]/x",
             "https://user:private-password@example.com/x",
             "https://example.com/\n",
@@ -463,12 +464,41 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_download_failure_blocks_video_and_keeps_recovery_id_without_signed_url(self):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v?Signature=private"}}
-        with mock.patch.object(media, "download_to_file", side_effect=OSError("private")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(media, "download_to_file", side_effect=OSError("private")) as download,
+        ):
             video, complete = await media.collect_video(task, "test-task")
+            download.assert_awaited_once()
+            self.assertFalse(os.path.exists(download.call_args.args[2]))
         self.assertFalse(complete)
         self.assertIsInstance(video, ExecutionBlocker)
         self.assertIn("test-task", str(video.message))
         self.assertNotIn("private", str(video.message))
+
+    async def test_cleanup_error_does_not_hide_paid_task_id(self):
+        task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(media, "download_to_file", side_effect=TimeoutError),
+            mock.patch.object(media.os, "unlink", side_effect=PermissionError),
+        ):
+            video, complete = await media.collect_video(task, "saved-id")
+        self.assertFalse(complete)
+        self.assertIsInstance(video, ExecutionBlocker)
+        self.assertIn("saved-id", video.message)
+        self.assertIn("timed out", video.message)
+
+    async def test_unwritable_temp_directory_keeps_paid_task_recoverable(self):
+        task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
+        with mock.patch.object(media.os, "makedirs", side_effect=PermissionError("private directory")):
+            video, complete = await media.collect_video(task, "saved-id")
+        self.assertFalse(complete)
+        self.assertIsInstance(video, ExecutionBlocker)
+        self.assertIn("saved-id", video.message)
+        self.assertNotIn("private directory", video.message)
 
 
 @requires_comfyui

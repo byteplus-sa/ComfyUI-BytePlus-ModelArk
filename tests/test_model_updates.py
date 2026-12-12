@@ -679,6 +679,54 @@ class BilledCallTests(unittest.IsolatedAsyncioTestCase):
             nodes_shared.call_billed(limited)
         self.assertEqual(len(calls), 3)
 
+    def test_stop_during_rate_limit_backoff_prevents_next_paid_attempt(self):
+        import comfy.model_management as mm
+
+        self.addCleanup(mm.interrupt_current_processing, False)
+        create = mock.Mock(side_effect=[self._status_error("ArkRateLimitError", 429), "unwanted-task"])
+        with (
+            mock.patch.object(nodes_shared.time, "sleep", side_effect=lambda _: mm.interrupt_current_processing(True)),
+            self.assertRaises(mm.InterruptProcessingException),
+        ):
+            nodes_shared.call_billed(create)
+        create.assert_called_once()
+
+    async def test_interrupted_llm_wait_cannot_leave_a_paid_retry_in_the_worker(self):
+        import threading
+        import comfy.model_management as mm
+
+        release = threading.Event()
+        finished = threading.Event()
+        self.addCleanup(mm.interrupt_current_processing, False)
+        create = mock.Mock(side_effect=[self._status_error("ArkRateLimitError", 429), SimpleNamespace(id="unexpected")])
+        client = SimpleNamespace(
+            ark=None, billed_ark=SimpleNamespace(responses=SimpleNamespace(create=create)), api_key=None
+        )
+        runner = executor.BytePlusVisualExecutor(client)
+        billed = nodes_shared.call_billed
+
+        def observe_worker(*args, **kwargs):
+            try:
+                return billed(*args, **kwargs)
+            finally:
+                finished.set()
+
+        def pause_backoff(_seconds):
+            mm.interrupt_current_processing(True)
+            release.wait(5)
+
+        with (
+            mock.patch.object(nodes_shared.time, "sleep", side_effect=pause_backoff),
+            mock.patch.object(nodes_shared, "call_billed", side_effect=observe_worker),
+        ):
+            try:
+                with self.assertRaises(mm.InterruptProcessingException):
+                    await runner.create_response_task({"model": "m", "input": "hi"})
+            finally:
+                release.set()
+                self.assertTrue(await asyncio.to_thread(finished.wait, 5))
+        create.assert_called_once()
+
     async def test_llm_request_can_be_interrupted(self):
         import threading
         import time as _time

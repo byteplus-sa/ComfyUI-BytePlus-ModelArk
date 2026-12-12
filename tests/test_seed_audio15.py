@@ -288,6 +288,11 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             {"mode": "audio reference", "text_prompt": "Hello"},
             {
                 "mode": "audio reference",
+                "text_prompt": "@audio01 says hello",
+                "ref_audio_1_url": "https://media.example.com/one.wav",
+            },
+            {
+                "mode": "audio reference",
                 "text_prompt": "@audio2",
                 "ref_audio_2_url": "https://media.example.com/two.wav",
             },

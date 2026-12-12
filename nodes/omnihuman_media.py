@@ -2,6 +2,7 @@ import asyncio
 import io
 import os
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 
 import aiohttp
@@ -14,10 +15,9 @@ from comfy_api.input_impl import VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_to_wav_bytes
-from .core_style import PublicOnlyResolver
 from .nodes_shared import BytePlusException, get_text, upload_bytes_to_comfy_storage, wait_interruptible
 from .omnihuman_api import invalid, validate_url
-from .utils_download import describe_download_error, download_to_file
+from .utils_download import describe_download_error, download_to_file, public_download_session
 
 IMAGE_MAX_BYTES = 30_000_000
 AUDIO_MAX_BYTES = 15_000_000
@@ -128,27 +128,28 @@ async def collect_video(task, task_id):
         return ExecutionBlocker(get_text("omnihuman_waiting", task_id=task_id, status=status)), False
     if status != "done":
         raise BytePlusException(get_text("err_omnihuman_task", task_id=task_id, detail=f"Task is {status}."))
-    directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", "OmniHuman")
     path = None
+    complete = False
     try:
         url = validate_url(data.get("video_url"))
+        directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", "OmniHuman")
         os.makedirs(directory, exist_ok=True)
         descriptor, path = tempfile.mkstemp(suffix=".mp4", dir=directory)
         os.close(descriptor)
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=120)
-        connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver())
-        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        async with public_download_session(timeout=timeout) as session:
             await download_to_file(session, url, path, timeout=timeout)
         video = VideoFromFile(path)
         await wait_interruptible(asyncio.to_thread(video.get_dimensions))
+        complete = True
         return video, True
     except comfy.model_management.InterruptProcessingException:
-        if path and os.path.exists(path):
-            os.unlink(path)
         raise
     except Exception as error:
-        if path and os.path.exists(path):
-            os.unlink(path)
         return ExecutionBlocker(
             get_text("err_omnihuman_download", task_id=task_id, reason=describe_download_error(error))
         ), False
+    finally:
+        if path and not complete:
+            with suppress(OSError):
+                os.unlink(path)

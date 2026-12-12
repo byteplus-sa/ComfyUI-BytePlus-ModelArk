@@ -888,6 +888,12 @@ class SeedAudioSchemaTests(unittest.TestCase):
         core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
         theirs = core.ByteDanceSeedAudioNode.GET_NODE_INFO_V1()
         ours = nodes_speech.BytePlusSeedAudio.GET_NODE_INFO_V1()
+        self.assertEqual(ours["input_order"]["required"], theirs["input_order"]["required"])
+        # The pack keeps the reference sockets visible across mode changes.
+        for schema in (ours, theirs):
+            self.assertEqual(schema["input"]["required"]["text_prompt"][0], "STRING")
+        modes = [schema["input"]["required"]["reference_mode"][1]["options"] for schema in (ours, theirs)]
+        self.assertEqual([o["key"] for o in modes[0]], [o["key"] for o in modes[1]])
         for name in ("sample_rate", "speech_rate", "loudness_rate", "pitch_rate", "seed"):
             self.assertEqual(ours["input"]["required"][name], theirs["input"]["required"][name], name)
         self.assertEqual(ours["output"][:1], theirs["output"])
@@ -1069,6 +1075,8 @@ class SeedAudioRequestTests(unittest.IsolatedAsyncioTestCase):
         cases = [
             ({"reference_mode": "text only"}, "Hi @Audio1", "text only"),
             (audio_mode, "Hi", "requires at least one"),
+            ({**audio_mode, "ref_audio_1_source": "https://user:private@example.com/a.wav"}, "Hi", "public HTTP"),
+            ({"reference_mode": "image reference", "ref_image_url": "http://localhost/image"}, "Hi", "public HTTP"),
             ({**audio_mode, "reference_audio_2": sine_audio()}, "Hi", "without gaps"),
             ({**audio_mode, "ref_audio_1_source": "voice", "ref_audio_3_source": "voice"}, "Hi", "without gaps"),
             ({**audio_mode, "ref_audio_1_source": "voice"}, "@Audio1 and @Audio2", "only 1 reference"),

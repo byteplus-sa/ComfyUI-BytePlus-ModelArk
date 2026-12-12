@@ -93,6 +93,7 @@ from .core_style import (
     core_search_aliases,
     sniff_audio_format,
 )
+from .utils_download import validate_public_url
 from .seed_speech_voices import DEFAULT_TTS_VOICE, TTS_2_VOICE_IDS, TTS_2_VOICES
 from .speech_api import (
     SeedSpeechClient,
@@ -120,15 +121,16 @@ USER_ID = "comfyui"
 SPEECH_MAX_SEED = 0xFFFFFFFFFFFFFFFF
 
 
-def _is_url(value, schemes=("http://", "https://")):
-    return value.lower().startswith(schemes)
-
-
-def _validated_url(value, field, schemes=("http://", "https://")):
-    value = (value or "").strip()
-    if value and not _is_url(value, schemes):
+def _validated_url(value, field):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
         raise BytePlusException(get_text("speech_bad_url", field=field))
-    return value
+    value = value.strip()
+    try:
+        return validate_public_url(value) if value else ""
+    except ValueError:
+        raise BytePlusException(get_text("speech_bad_url", field=field)) from None
 
 
 def _size_mb(num_bytes):

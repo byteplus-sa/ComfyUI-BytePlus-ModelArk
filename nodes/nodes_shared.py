@@ -398,10 +398,10 @@ def _upload_account(client):
 
 
 def _retrieve_error_is_transient(error):
-    """Network errors, timeouts and 5xx say nothing about the file; a 4xx means it is gone or not ours."""
+    """A timeout, throttle, network failure or server error cannot establish that the file is gone."""
     status = getattr(error, "status_code", None)
     if isinstance(status, int):
-        return status >= 500 or status == 408
+        return status >= 500 or status in (408, 429)
     return isinstance(error, (ArkAPIConnectionError, asyncio.TimeoutError, TimeoutError, ConnectionError))
 
 
@@ -456,12 +456,11 @@ async def upload_file_to_ark(client, file_path, fps=None, expire_seconds=604800,
     expire_seconds = _normalize_expire_seconds(expire_seconds)
     if fps is None:
         model = None
-        try:
-            file_identity = f"sha256:{await asyncio.to_thread(_compute_file_sha256, file_path)}"
-        except OSError:
-            file_identity = file_path
-    else:
-        file_identity = file_path
+    # Videos, like images and audio, are staged under a fresh random path on every run.
+    try:
+        file_identity = f"sha256:{await asyncio.to_thread(_compute_file_sha256, file_path)}"
+    except OSError as error:
+        raise BytePlusException(get_text("err_file_upload_failed", e=type(error).__name__)) from None
     if model:
         # Preprocessing depends on the model, so the upload is cached per model.
         file_identity = f"{file_identity}|model={model}"
@@ -513,17 +512,17 @@ async def upload_file_to_ark(client, file_path, fps=None, expire_seconds=604800,
     except BytePlusException:
         raise
     except Exception as e:
-        logger.error(f"Upload failed for {file_path}: {e}")
+        logger.error("Upload failed: %s", type(e).__name__)
         raise BytePlusException(
             get_text("err_file_upload_failed", e=format_api_error(e).replace(LOG_PREFIX, "", 1))
-        ) from e
+        ) from None
 
 
 async def _delete_file_quietly(client, file_id):
     try:
         await asyncio.to_thread(client.ark.files.delete, file_id=file_id)
     except Exception as e:
-        logger.warning(f"Could not delete file {file_id}: {e}")
+        logger.warning("Could not delete file %s: %s", safe_diagnostic(file_id), type(e).__name__)
 
 
 FILE_ACTIVE_POLL_SECONDS = 1
@@ -546,9 +545,9 @@ async def wait_for_file_active(client, file_id, max_wait_seconds=FILE_ACTIVE_MAX
             file_info = await asyncio.to_thread(client.ark.files.retrieve, file_id=file_id)
         except Exception as e:
             retrieve_errors += 1
-            logger.error(f"Error checking file status: {e}")
+            logger.error("Error checking file status: %s", type(e).__name__)
             if retrieve_errors >= FILE_ACTIVE_MAX_RETRIEVE_ERRORS:
-                raise BytePlusException(get_text("err_file_status_check", id=file_id, e=format_api_error(e))) from e
+                raise BytePlusException(get_text("err_file_status_check", id=file_id, e=format_api_error(e))) from None
         else:
             retrieve_errors = 0
             status = getattr(file_info, "status", "unknown")
@@ -692,7 +691,8 @@ async def wait_interruptible(awaitable, poll_seconds=0.5):
                 return task.result()
             comfy.model_management.throw_exception_if_processing_interrupted()
     except BaseException:
-        task.cancel()
+        if task.cancel():
+            await asyncio.gather(task, return_exceptions=True)
         raise
 
 
@@ -915,29 +915,27 @@ def _make_ark_client(api_key, base_url, **options):
 
 def get_client():
     """BytePlusClients for the saved ModelArk key; raises when none is set."""
-    api_key = credentials.get_setting(credentials.MODELARK_KEY_ENV)
+    # Use a single file snapshot even if Settings rotates credentials during this call.
+    file_values = credentials.read_env_file()
+    api_key = credentials.get_setting(credentials.MODELARK_KEY_ENV, file_values=file_values)
     if not api_key:
         raise BytePlusException(get_text("err_no_api_key", path=credentials.env_file_path()))
     if not credentials.valid_api_key(api_key):
         raise BytePlusException(get_text("err_invalid_modelark_key"))
-    asset_credentials = credentials.get_asset_credentials()
-    region = credentials.get_default_region()
-    stamp = (api_key, region)
+    asset_credentials = credentials.get_asset_credentials(file_values)
+    region = credentials.get_default_region(file_values)
     cached = _CLIENT_CACHE.get("client")
-    if cached is not None and _CLIENT_CACHE.get("stamp") == stamp:
-        cached.asset_credentials = asset_credentials
-        return cached
-
-    base_url = REGION_BASE_URLS[region]
-    client = BytePlusClients(
-        _make_ark_client(api_key, base_url),
-        api_key,
-        region,
-        asset_credentials,
-        billed_ark=_make_ark_client(api_key, base_url, max_retries=0),
-    )
-    _CLIENT_CACHE.clear()
-    _CLIENT_CACHE.update(stamp=stamp, client=client)
+    if cached is not None and (cached.api_key, cached.region) == (api_key, region):
+        if cached.asset_credentials == asset_credentials:
+            return cached
+        # Keep the SDK connection pools, but leave in-flight nodes' IAM identity alone.
+        ark, billed = cached.ark, cached.billed_ark
+    else:
+        base_url = REGION_BASE_URLS[region]
+        ark = _make_ark_client(api_key, base_url)
+        billed = _make_ark_client(api_key, base_url, max_retries=0)
+    client = BytePlusClients(ark, api_key, region, asset_credentials, billed_ark=billed)
+    _CLIENT_CACHE["client"] = client
     return client
 
 
@@ -992,7 +990,24 @@ def billed_ark(client):
     return getattr(client, "billed_ark", None) or client.ark
 
 
-def call_billed(create, /, **kwargs):
+_RETRY_INTERRUPT_LOCK = threading.Lock()
+
+
+def _check_billed_retry(stop):
+    # ComfyUI clears Stop when the first worker observes it. Propagate it to
+    # the batch before another worker can check and retry a paid operation.
+    with _RETRY_INTERRUPT_LOCK:
+        if stop is not None and stop.is_set():
+            raise comfy.model_management.InterruptProcessingException()
+        try:
+            comfy.model_management.throw_exception_if_processing_interrupted()
+        except comfy.model_management.InterruptProcessingException:
+            if stop is not None:
+                stop.set()
+            raise
+
+
+def call_billed(create, /, *, _stop=None, **kwargs):
     """
     Run a call that starts paid work (blocking; call it in a worker thread).
     Only rate limits are retried, after 1 s and 2 s.
@@ -1003,8 +1018,20 @@ def call_billed(create, /, **kwargs):
         except ArkRateLimitError:
             if attempt >= BILLED_RATE_LIMIT_RETRIES:
                 raise
-            comfy.model_management.throw_exception_if_processing_interrupted()
+            _check_billed_retry(_stop)
             time.sleep(2**attempt)
+            _check_billed_retry(_stop)
+
+
+async def call_billed_interruptible(create, /, *, _stop=None, **kwargs):
+    """Cancel local waiting and prevent a worker in rate-limit backoff from retrying."""
+    stop = _stop if _stop is not None else threading.Event()
+    try:
+        return await wait_interruptible(asyncio.to_thread(call_billed, create, _stop=stop, **kwargs))
+    except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
+        # Cancelling asyncio.to_thread alone cannot stop a running SDK thread.
+        stop.set()
+        raise
 
 
 def api_key_fingerprint(api_key):

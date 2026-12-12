@@ -584,6 +584,23 @@ class LinkProbeRebindingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([info["host"] for info in infos], ["93.184.216.34"])
         await resolver.close()
 
+    async def test_invalid_references_are_rejected_before_typing_or_probing(self):
+        for url in (
+            "https://user:private@example.com/image.png",
+            "https://localhost/clip.mp4",
+            "https://[::1]/audio.wav",
+            "https://example.com:65536/media",
+            "https://224.0.0.1/image.png",
+        ):
+            with self.subTest(url=url), mock.patch.object(core_style, "_host_is_public") as lookup:
+                with self.assertRaises(core_style.BytePlusException) as caught:
+                    await core_style.resolve_reference_values(None, [url])
+                self.assertNotIn(url, str(caught.exception))
+                self.assertIsNone(await core_style.sniff_audio_format(url))
+                lookup.assert_not_called()
+        with self.resolve_to("224.0.0.1"):
+            self.assertFalse(await core_style._host_is_public("media.example"))
+
     async def test_probe_through_a_rebinding_host_returns_nothing(self):
         # The first lookup (_host_is_public) sees a public address; the connection's lookup gets loopback.
         with (

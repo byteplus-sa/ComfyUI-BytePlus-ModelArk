@@ -140,7 +140,7 @@ async def handle_save(request):
         return _error("cred_bad_request", 408)
     except Exception:
         return _error("cred_bad_request")
-    if not isinstance(body, dict):
+    if not isinstance(body, dict) or not isinstance(body.get("clear", False), bool):
         return _error("cred_bad_request")
 
     credential = body.get("credential")
@@ -153,7 +153,7 @@ async def handle_save(request):
         if not isinstance(endpoint, str) or endpoint not in credentials.ENDPOINT_VARS:
             return _error("cred_bad_request")
         variable = credentials.ENDPOINT_VARS[endpoint]
-        value = body.get("value", "")
+        value = body.get("value", "" if clear else None)
         if not isinstance(value, str):
             return _error("cred_bad_request")
         value = "" if clear else value.strip()
@@ -185,13 +185,20 @@ async def handle_save(request):
             if not credentials.valid_api_key(value):
                 return _error("cred_bad_request")
             if credential == "modelark":
-                region = body.get("region") or credentials.get_default_region()
+                env_region = credentials.get_default_region()
+                region = body.get("region", env_region)
                 if not isinstance(region, str) or region not in REGION_BASE_URLS:
                     return _error("cred_bad_request")
-                env_region = credentials.get_default_region()
                 if credentials.setting_source(credentials.REGION_ENV) == "environment" and region != env_region:
                     # The key would be checked against one region and used against another.
                     return _error("cred_region_env_conflict", 409, region=env_region)
+                if (
+                    region != env_region
+                    and credentials.setting_source(variable) == "environment"
+                    and value != credentials.get_setting(variable)
+                ):
+                    # Saving a shadowed file key must not reroute the active environment key.
+                    return _error("cred_key_env_conflict", 409, region=env_region)
                 # A 401 from the region endpoint; blocking, so off the event loop.
                 accepted = await asyncio.to_thread(check_api_key, value, REGION_BASE_URLS[region])
                 if accepted is False:
@@ -218,6 +225,10 @@ async def handle_save(request):
                 return _error("cred_bad_request")
             updates[credentials.CREDENTIAL_VARS["access_key"]] = access_key
             updates[credentials.CREDENTIAL_VARS["secret_key"]] = secret_key
+            # A partial process override hides the entire file pair. Do not report a
+            # successful save that would leave IAM unusable and replace a working backup.
+            if credentials.get_asset_credentials(updates) is None:
+                return _error("cred_iam_env_conflict", 409)
     else:
         return _error("cred_unknown")
 

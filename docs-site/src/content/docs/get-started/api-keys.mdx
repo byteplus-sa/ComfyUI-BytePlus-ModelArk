@@ -6,9 +6,9 @@ description: "Create your BytePlus keys and save them once in Settings, so workf
 import { Steps, Aside } from '@astrojs/starlight/components';
 import Shot from '../../../components/Shot.astro';
 
-The nodes call BytePlus with **your own keys**. You save each key once in **Settings → BytePlus**. Workflows contain no keys and no client nodes, so you can share a workflow safely.
+The nodes call BytePlus with **your own keys**. You save each key once in **Settings → BytePlus**. The pack keeps credentials out of workflows. Check prompts and media links before sharing a workflow.
 
-For the first **Seedream** workflow, you only need a **ModelArk API key**. Sign in to the [ModelArk API-key page](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey), choose your project and region, create a key and copy it privately. The link selects `ap-southeast-1`. Use the region where you plan to run the model.
+To run **Seed Prompt Writer** or **Seedream**, you only need a **ModelArk API key**. You can [open the examples](../first-run/) without a key. Sign in to the [ModelArk API-key page](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey), choose your project and region, create a key and copy it privately. The link selects `ap-southeast-1`. Use the region where you plan to run the model.
 
 ## The five key types
 
@@ -16,7 +16,7 @@ Each BytePlus product has its own key. They are not interchangeable: a ModelArk 
 
 | Key | Create it in | Used by |
 |---|---|---|
-| ModelArk API key | [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey) | Seedream, Seedance, Seed Audio 1.5, Video Query Tasks, BytePlus LLM and the asset library nodes |
+| ModelArk API key | [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey) | Seedream, Seedance, Hyper3D, Hitem3D, Seed Audio 1.5, Video Query Tasks, BytePlus LLM and the asset library nodes |
 | Seed Speech API key | [Seed Speech console](https://console.byteplus.com/voice/new/overview?projectName=default), then Settings → API Keys. Activate the services first. | Seed Audio 1.0, Seed Speech TTS, ASR and Voice Clone |
 | AI MediaKit API key | [AI MediaKit console](https://console.byteplus.com/vodpaas/region:vodpaas+ap-southeast-1/ai-mediakit/settings?tab=apiKey), then Settings → API key | vCube Video Enhance, Video Smoothness Enhance, Image Quality Enhance |
 | Vision AI API key | [Vision AI key setup guide](https://docs.byteplus.com/en/docs/byteplus-vision/api-key-usage-instructions) | OmniHuman 2.0, OmniHuman Task Result and OmniHuman Cancel Task |
@@ -28,26 +28,26 @@ You only need the keys for the nodes you use. Each node page lists them in its *
 
 <Steps>
 
-1. Close the startup template dialog if it is open. Click the **Settings** gear in the left sidebar. In the Settings navigation, scroll to **Other** and select **BytePlus**. You can also search for **BytePlus** in Settings.
+1. In your local, single-user ComfyUI editor, press **Esc** if the startup template dialog is open. Click the **Settings** gear in the left sidebar. In the Settings navigation, scroll to **Other** and select **BytePlus**. You can also search for **BytePlus** in Settings.
 2. Under **Default credentials**, find the row for your key, for example **ModelArk API key**.
-3. Paste the key. For the ModelArk API key, also pick its region.
-4. Press **Save** on that same row. The input clears. Look for **set**, the last four characters of your key, and its source. If you see **could not be checked**, the key was saved and its validity is still unknown. **Remove** deletes the saved value.
+3. Paste only the key value, without quotes or a `Bearer` prefix. For ModelArk, select the region where you created the key (`ap-southeast-1` or `eu-west-1`).
+4. Press **Save** on that same row. The input clears. Look for **set** and the source. If the source is an [environment variable](#environment-variables-win), the server uses that value. If you see **could not be checked**, the key was saved and its validity is still unknown. **Remove** deletes only the file entry.
 
 </Steps>
 
 <Shot src="guides/settings-byteplus-not-set.jpg" alt="Settings, BytePlus page: three default endpoint rows using built-in models and four empty credential rows, including ModelArk with a region drop-down" caption="Before saving: keys are not set and optional endpoints use the built-in models." />
 
-Settings checks your ModelArk key against the [Models API](https://docs.byteplus.com/en/docs/ModelArk/models-api) in the selected region before saving. This check does not generate media. A wrong key is refused and nothing is written. If BytePlus cannot be reached, the key is saved and Settings says it could not be checked. The key takes effect at once, with no restart. Seed Speech, AI MediaKit and Vision AI API keys are saved without an access check.
+Settings checks your ModelArk key against the [Models API](https://docs.byteplus.com/en/docs/ModelArk/models-api) in the selected region before saving. This check does not generate media. If BytePlus rejects the key (401 or 403), the new value is not saved. If the check is inconclusive, Settings saves the key with a warning. Paste it again and click **Save** to repeat the check. A successful check does not confirm access to any specific model. The key takes effect at once, with no restart. Seed Speech, AI MediaKit and Vision AI API keys are saved without an access check.
 
 For [OmniHuman](../../nodes/omnihuman/), use **OmniHuman Vision AI API key**, not the ModelArk row. Saving it starts no generation and does not change the ModelArk region.
 
 <Shot src="guides/settings-byteplus-key-set.jpg" alt="Settings, BytePlus page: ModelArk key set with the sample suffix abcd; other credentials are not set and three default endpoint rows use built-in models" caption="After saving: the row shows only the last four characters (here the sample value abcd) and where the key is stored." />
 
-Keys are never shown again. Settings only says whether a key is set, where it comes from and its last four characters. The key is written to `user/.env` in your ComfyUI folder and never into a workflow file.
+For keys shorter than 12 characters, Settings shows **set (saved)**. For keys of 12 or more characters it shows only the last four. The key is written to `user/.env` in your ComfyUI folder and never into a workflow file.
 
 Open the local ComfyUI page in single-user mode to manage keys in Settings. A remote browser can do this through an operator-authenticated HTTPS proxy on the same host as a loopback-bound ComfyUI server. Set `BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN` in the ComfyUI process environment to the proxy's exact HTTPS origin, such as `https://comfy.example.com`. Configure the proxy to preserve the public `Host` header and restrict access to authorized operators. In shared installations, configure keys directly on the server.
 
-Keep the IAM access key, secret key and optional STS session token together in one source. Any nonempty IAM variable in the ComfyUI process environment selects the environment for the entire set. If Settings reports an incomplete pair, set both keys there or remove all IAM environment variables to use the saved pair. Settings has no field for an STS session token. To use one, add `BYTEPLUS_SESSION_TOKEN` to `user/.env` after you save the pair, because saving or removing the pair in Settings also removes that line.
+Keep the IAM access key, secret key and optional STS session token together in one source. Any nonempty IAM variable in the ComfyUI process environment selects the environment for the entire set. If Settings reports an incomplete pair in the process environment, set both keys there or remove all IAM environment variables to use the saved pair. Restart ComfyUI after changing those variables. Settings has no field for an STS session token. To use one, add `BYTEPLUS_SESSION_TOKEN` to `user/.env` after you save the pair, because saving or removing the pair in Settings also removes that line.
 
 ## Default model endpoints
 
@@ -83,7 +83,7 @@ Pick the region where you created the ModelArk API key: `ap-southeast-1` (the de
 
 ## Environment variables win
 
-A real environment variable with the same name beats the value in `user/.env`. Settings tells you when that happens ("An environment variable overrides the value in user/.env"). If `BYTEPLUS_REGION` is set as an environment variable, the region drop-down is locked, because the variable decides.
+A real environment variable with the same name beats the value in `user/.env`. Settings tells you when that happens ("An environment variable overrides the value in user/.env"). If `BYTEPLUS_REGION` is set in the process, the region drop-down is locked. If `BYTEPLUS_API_KEY` keeps another key active, Settings can block changing the key and region together. Ask the operator to update or remove the override, then restart ComfyUI and save again.
 
 ## Keep your keys safe
 
@@ -93,7 +93,7 @@ Keys are shared by the ComfyUI process. Anyone allowed to run workflows can use 
 
 ## Check your setup
 
-To check your setup without starting a billed request, [open the Seedream example](../first-run/) and inspect its connections.
+Close and reopen **Settings → BytePlus**. Check the saved status and region, then [open Seed Prompt Writer](../first-run/#open-an-example-for-free) and inspect the connections. This checks local setup without starting a billed request.
 
 For an optional billed text test, add **BytePlus LLM**, type `Reply with OK`, choose **Seed 2.0 Mini** and connect the output to **Preview as Text** (**Preview Any** in older ComfyUI). Press **Run**. It costs a few tokens. Change the prompt or seed between runs, because ComfyUI reuses the cached result of an unchanged node.
 

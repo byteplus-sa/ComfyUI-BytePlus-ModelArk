@@ -500,33 +500,35 @@ class BytePlusVideoBase:
         frame_prefix = "BytePlus_Frame_Temp"
 
         async def _process_task(task):
-            video_url = task.content.video_url
-            last_frame_url = getattr(task.content, "last_frame_url", None)
+            content = getattr(task, "content", None)
+            video_url = getattr(content, "video_url", None)
+            last_frame_url = getattr(content, "last_frame_url", None)
             seed = getattr(task, "seed", random.randint(0, VIDEO_MAX_SEED))
 
-            v_coro = download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path)
-
-            f_coro = None
-            if last_frame_url:
-                f_coro = download_image_to_temp(session, last_frame_url, frame_prefix, seed, temp_save_path)
-
-            if f_coro:
-                v_path, (f_tensor, f_path) = await asyncio.gather(v_coro, f_coro)
+            if not video_url:
+                v_path, f_tensor = None, None
+            elif last_frame_url:
+                v_path, (f_tensor, _) = await asyncio.gather(
+                    download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path),
+                    download_image_to_temp(session, last_frame_url, frame_prefix, seed, temp_save_path),
+                )
             else:
-                v_path = await v_coro
-                f_tensor, f_path = None, None
+                v_path = await download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path)
+                f_tensor = None
 
             resp = task.model_dump()
             for k in ["created_at", "updated_at"]:
                 if k in resp and isinstance(resp[k], (int, float)):
-                    resp[k] = datetime.datetime.fromtimestamp(resp[k]).strftime("%Y-%m-%d %H:%M:%S")
+                    try:
+                        resp[k] = datetime.datetime.fromtimestamp(resp[k]).strftime("%Y-%m-%d %H:%M:%S")
+                    except (OverflowError, OSError, ValueError):
+                        # Keep the original metadata if the service sent a non-Unix timestamp.
+                        continue
 
             return {
                 "task_id": getattr(task, "id", None),
-                "seed": seed,
                 "video_path": v_path,
                 "frame_tensor": f_tensor,
-                "frame_path": f_path,
                 "response": resp,
             }
 
@@ -541,7 +543,9 @@ class BytePlusVideoBase:
                 raise res
             if isinstance(res, Exception):
                 log_msg("err_download_url", url="batch_task", e=describe_download_error(res))
-                missing.append(str(getattr(task, "id", "?")))
+                task_id = str(getattr(task, "id", "?"))
+                missing.append(task_id)
+                valid_results.append({"video_path": None, "response": {"id": task_id}})
                 continue
             if not res["video_path"]:
                 missing.append(str(res["task_id"] or "?"))
@@ -572,7 +576,7 @@ class BytePlusVideoBase:
                 continue
             f_tensor = res["frame_tensor"]
             if f_tensor is None:
-                f_tensor = extract_last_frame_tensor(v_path)
+                f_tensor = await wait_interruptible(asyncio.to_thread(extract_last_frame_tensor, v_path))
             videos.append(VideoFromFile(v_path))
             frames.append(f_tensor)
 

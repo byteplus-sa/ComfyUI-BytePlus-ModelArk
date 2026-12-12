@@ -215,6 +215,12 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(theirs["display_name"], ours["search_aliases"])
         for name in ("speed", "volume", "pitch"):
             self.assertEqual(ours["input"]["required"][name], theirs["input"]["required"][name], name)
+        # Previously saved Speech seeds may exceed the partner node's 31-bit range.
+        seed = ours["input"]["required"]["seed"][1]
+        partner_seed = theirs["input"]["required"]["seed"][1]
+        self.assertEqual(seed["max"], 0xFFFFFFFFFFFFFFFF)
+        for key in ("default", "min", "control_after_generate", "tooltip"):
+            self.assertEqual(seed[key], partner_seed[key], key)
         # The named SRT output follows the native alignment JSON in existing workflows.
         self.assertEqual([ours["output"][0], ours["output"][ours["output_name"].index("srt")]], theirs["output"])
 

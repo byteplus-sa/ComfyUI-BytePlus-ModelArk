@@ -78,7 +78,8 @@ class AssetApiError(RetryableRequestError):
 
 def resolve_asset_credentials(client):
     """The IAM AK/SK saved in Settings > BytePlus (BYTEPLUS_ACCESS_KEY / BYTEPLUS_SECRET_KEY)."""
-    found = getattr(client, "asset_credentials", None) or credentials.get_asset_credentials()
+    # A client created without IAM must not acquire a different account mid-run.
+    found = client.asset_credentials if hasattr(client, "asset_credentials") else credentials.get_asset_credentials()
     if not found:
         raise BytePlusException(get_text("err_asset_credentials_missing"))
     return found

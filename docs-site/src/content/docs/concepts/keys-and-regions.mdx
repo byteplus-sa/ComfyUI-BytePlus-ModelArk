@@ -11,10 +11,11 @@ Every node page has a **Keys needed** row. This page explains how those keys rel
 
 | Nodes | Key | Region |
 |---|---|---|
-| Seedream, Seedance, Video Query Tasks, BytePlus LLM | ModelArk API key | `ap-southeast-1` or `eu-west-1` |
+| Seedream, Seedance, Hyper3D, Hitem3D, Video Query Tasks, BytePlus LLM | ModelArk API key | `ap-southeast-1` or `eu-west-1` |
 | [Seed Audio 1.5](../../nodes/seed-audio-1-5/) | ModelArk API key | `ap-southeast-1` only in this integration |
 | Create Image, Video and Audio Asset, Asset Library | ModelArk API key and IAM access key and secret key | Follows the ModelArk region |
 | Seed Audio 1.0, Seed Speech TTS, Seed Speech TTS 3, ASR, Voice Clone | Seed Speech API key | `ap-southeast-1` only |
+| OmniHuman generation, task lookup and cancellation | Vision AI API key | Fixed Vision AI endpoint, independent of the ModelArk region |
 | vCube Video Enhance, Video Smoothness Enhance, Image Quality Enhance | AI MediaKit API key | `ap-southeast-1` only |
 
 The keys belong to separate products and are not interchangeable. Seed Audio **1.5** uses ModelArk; Seed Audio **1.0** uses Seed Speech. Using a ModelArk key on a Seed Speech node gives an *Invalid Seed Speech API key* error. How to create and save each key: [API keys](../../get-started/api-keys/).
@@ -54,4 +55,4 @@ ComfyUI caches a node's result by its input values. The key is not an input. If 
 
 ## Where the key is stored
 
-Keys live in `user/.env` in your ComfyUI folder, written so that, where your system supports it, only you can read it. They are not in workflows, node outputs or logs. Settings can only show whether a key is set and its last four characters.
+Keys live in `user/.env` in your ComfyUI folder, written so that, where your system supports it, only you can read it. They are not in workflows, node outputs or logs. Settings shows the source and **set (saved)** for keys shorter than 12 characters. For longer keys it shows only the last four characters.
