@@ -22,7 +22,9 @@ Available in node-pack version **0.13.0 and later**, this node uses your **Model
 
 <Shot src="nodes/seed-audio-1-5.png" alt="Seed Audio 1.5 in text-to-audio mode with source media sockets on the left and generated outputs on the right" caption="The default mode uses your prompt; the visible media sockets are for reference and separation modes." />
 
-Connect source media to the sockets on the **left**; generated audio, video and subtitles leave on the **right**. Media sockets stay visible when you change modes, while prompts, URLs and translation controls follow the selected mode. Disconnect media that does not belong to that mode.
+Connect source media to the sockets on the **left**; generated audio, video and subtitles leave on the **right**. The four official partner tasks are available here under the **mode** menu. Choose **video to audio**, **video translation**, or **stem separation** for those tasks. Use **text to audio**, **audio reference**, or **image reference** for prompt-based generation.
+
+Media sockets stay visible when you change modes, while prompts, URLs and translation controls follow the selected mode. Disconnect media that does not belong to that mode.
 
 <Shot src="nodes/seed-audio-1-5-video-reference.png" alt="Seed Audio 1.5 in video-to-audio mode on Classic Canvas, with left-side video and voice inputs and video output enabled" caption="Classic Canvas: connect your source to video on the left and optional voice clips to reference_audio_1 through reference_audio_6." />
 
@@ -49,7 +51,7 @@ The supplied guide describes restricted early-test access and a planned December
 **Choose a mode**
 
 - **Text to audio:** describe the voices, exact dialogue, delivery, music and effects in the prompt.
-- **Audio reference:** connect authorized voice clips in slots 1-6, or use each slot's URL. Name the voices with `@audio1` through `@audio6`.
+- **Audio reference:** connect authorized voice clips in slots 1-6, or use each slot's URL. In a multi-voice prompt, identify the speakers with tags such as `@audio1` and `@audio2`, in slot order.
 - **Image reference:** connect one character image or use `ref_image_url`, then describe the voice and lines in the prompt.
 - **Video to audio:** connect `video` or set `video_url`, describe the script and timing, and optionally add reference voices. Enable `include_video` to request the video with generated audio.
 - **Video translation:** provide one Chinese or English video and choose `target_language`, such as `fr`. There is no prompt. Enable `include_video`, `include_subtitles` and, when needed, `include_source_subtitles`.
@@ -59,7 +61,7 @@ The supplied guide describes restricted early-test access and a planned December
 
 - **Voice references:** fill slots 1-6 in order without gaps. Each slot accepts one connected audio clip or its URL, not both. Use `@audio1` through `@audio6` in your prompt to identify voices. Speaker IDs and Files API IDs are not exposed by this node.
 - **Video-guided audio:** use your prompt to describe the exact script, delivery and timing. The video provides visual rhythm; reference audio can provide the voice. This mode uses `reference_video`, not the translation role.
-- **Translation:** use one Chinese or English source video and choose the target language. API-format workflows must supply `mode.target_language`; an absent or invalid target is rejected, never silently changed to English. Use `auto` for source-language detection. No text prompt is sent. A custom target-language SRT URL skips machine translation; do not combine it with `glossaries`.
+- **Translation:** use one Chinese or English source video and choose the target language. API-format workflows must supply `mode.target_language`; an absent or invalid target is rejected, never silently changed to English. Use `auto` for source-language detection. No text prompt is sent. A glossary accepts up to 20 source/target pairs. A custom target-language SRT URL skips machine translation; do not combine it with `glossaries`.
 - **Separation:** describe the tracks you need in the prompt. A public WAV/MP3 URL avoids the Base64 overhead of connected audio, especially for long sources.
 - **Output options:** enable video output only in a video mode. Source subtitle output is translation-only. Set Ogg Opus to 48000 Hz; keep speed, loudness and pitch at zero for translation and separation.
 

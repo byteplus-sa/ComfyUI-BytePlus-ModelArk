@@ -146,6 +146,7 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
             {"text": None},
             {"text": []},
             {"text": "a" * 10001},
+            {"text": "[laughs] [whispering]!"},
             {"ssml": "<speak>Hello</speak>"},
             {"voice": ""},
             {"voice": "unknown"},
@@ -190,6 +191,32 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(subtitles)["segments"][0]["start_ms"], 100)
         self.assertEqual(session_id, "test-session")
         send.assert_awaited_once()
+
+    async def test_incomplete_subtitle_timing_preserves_audio_and_raw_alignment(self):
+        # One cue ends at 0.4 s in an eight-second clip.
+        response = complete_stream(bytes(2 * 8000 * 8))
+        for silence, expected_srt in ((0, False), (3000, True)):
+            with (
+                self.subTest(silence=silence),
+                mock.patch.object(speech, "_send", new_callable=mock.AsyncMock, return_value=response),
+            ):
+                audio, subtitles, srt, _session = (
+                    await self.run_node(sample_rate="8000", enable_subtitle=True, silence_duration=silence)
+                ).result
+                self.assertEqual(audio["waveform"].shape[-1], 8000 * 8)
+                self.assertTrue(json.loads(subtitles)["raw"])
+                self.assertEqual(bool(srt), expected_srt)
+
+    def test_shared_tts_controls_match_official_partner_node(self):
+        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        theirs = core.ByteDanceSeedTTS3Node.GET_NODE_INFO_V1()
+        ours = self.nodes.BytePlusSeedTTS3.GET_NODE_INFO_V1()
+        self.assertEqual(ours["output_node"], theirs["output_node"])
+        self.assertIn(theirs["display_name"], ours["search_aliases"])
+        for name in ("speed", "volume", "pitch"):
+            self.assertEqual(ours["input"]["required"][name], theirs["input"]["required"][name], name)
+        # The named SRT output follows the native alignment JSON in existing workflows.
+        self.assertEqual([ours["output"][0], ours["output"][ours["output_name"].index("srt")]], theirs["output"])
 
     async def test_empty_malformed_or_incomplete_stream_is_not_returned(self):
         ready = {"event": "ready", "session_id": "test"}

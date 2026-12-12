@@ -3,9 +3,10 @@ The BytePlus keys and region: saved from Settings > BytePlus into the ``.env``
 file in ComfyUI's user folder, or set as environment variables. Workflows never
 contain a key.
 
-Lookup order for every variable: the process environment first, then the
+Lookup order: the process environment first, then the
 ``.env`` file (like dotenv, a real environment variable wins). The file is
-read on every use, so a key saved from the Settings dialog works at once.
+checked on each use, so a key saved from the Settings dialog works at once.
+The IAM pair and its optional STS token are resolved together from one source.
 
 This module has no dependency on torch or the node classes, so the routes and
 tests can import it on its own.
@@ -148,19 +149,21 @@ def read_env_file():
     return dict(values)
 
 
+def _first_value(settings, names):
+    for name in names:
+        value = settings.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _find_setting(names):
-    """(value, source) for the first non-empty name in the process environment,
-    else the first in the .env file; ("", None) when none is set."""
-    for name in names:
-        value = (os.environ.get(name) or "").strip()
-        if value:
-            return value, "environment"
-    file_values = read_env_file()
-    for name in names:
-        value = (file_values.get(name) or "").strip()
-        if value:
-            return value, "file"
-    return "", None
+    """(value, source) from the environment or file, in that order."""
+    env_value = _first_value(os.environ, names)
+    if env_value:
+        return env_value, "environment"
+    file_value = _first_value(read_env_file(), names)
+    return file_value, "file" if file_value else None
 
 
 def get_setting(*names):
@@ -182,17 +185,27 @@ def get_default_region():
     return region if region in REGION_BASE_URLS else DEFAULT_REGION
 
 
-def get_asset_credentials():
-    """IAM AK/SK (+ session token) from the environment or .env, else None."""
-    access_key = get_setting(*ACCESS_KEY_ENVS)
-    secret_key = get_setting(*SECRET_KEY_ENVS)
-    if access_key and secret_key:
+def _asset_settings():
+    """Choose a complete IAM source before resolving aliases or the optional STS token."""
+
+    def fields(settings):
         return {
-            "access_key": access_key,
-            "secret_key": secret_key,
-            "session_token": get_setting(SESSION_TOKEN_ENV),
+            "access_key": _first_value(settings, ACCESS_KEY_ENVS),
+            "secret_key": _first_value(settings, SECRET_KEY_ENVS),
+            "session_token": _first_value(settings, (SESSION_TOKEN_ENV,)),
         }
-    return None
+
+    file_values = fields(read_env_file())
+    env_values = fields(os.environ)
+    if any(env_values.values()):
+        return env_values, "environment", file_values
+    return file_values, "file" if any(file_values.values()) else None, file_values
+
+
+def get_asset_credentials():
+    """IAM AK/SK and optional session token from one source, or None for an incomplete pair."""
+    values, _, _ = _asset_settings()
+    return values if values["access_key"] and values["secret_key"] else None
 
 
 def _format_value(value):
@@ -290,12 +303,13 @@ def credential_status():
     """
     path = env_file_path()
     status = {"env_file": path, "env_file_display": display_path(path), "credentials": {}}
+    iam, iam_source, iam_file = _asset_settings()
     for credential, variable in CREDENTIAL_VARS.items():
-        names = {"access_key": ACCESS_KEY_ENVS, "secret_key": SECRET_KEY_ENVS}.get(credential, (variable,))
-        value = get_setting(*names)
-        source = setting_source(*names)
-        file_values = read_env_file()
-        file_value = next((file_values[name].strip() for name in names if (file_values.get(name) or "").strip()), "")
+        if credential in iam:
+            value, source, file_value = iam[credential], iam_source, iam_file[credential]
+        else:
+            value, source = _find_setting((variable,))
+            file_value = read_env_file().get(variable, "").strip()
         status["credentials"][credential] = {
             "configured": bool(value),
             "source": source,
@@ -309,10 +323,11 @@ def credential_status():
     # The asset library credentials work as a pair.
     status["credentials"]["iam"] = {
         "configured": access["configured"] and secret["configured"],
-        "source": access["source"] if secret["source"] == access["source"] else (access["source"] or secret["source"]),
+        "source": iam_source,
         "hint": access["hint"],
-        "in_file": access["in_file"] or secret["in_file"],
-        "shadowed": access["shadowed"] or secret["shadowed"],
+        "incomplete": bool(iam_source) and not (access["configured"] and secret["configured"]),
+        "in_file": any(iam_file.values()),
+        "shadowed": iam_source == "environment" and any(iam_file.values()) and iam_file != iam,
     }
     status["region"] = get_default_region()
     # An environment variable fixes the region: the one picked in Settings would be ignored.

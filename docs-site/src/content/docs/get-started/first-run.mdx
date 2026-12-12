@@ -1,30 +1,31 @@
 ---
 title: "Run your first template"
-description: "Open the Seedream template, run it with your ModelArk API key and find the saved image."
+description: "Load the Seedream example, check the reference and its connections, and optionally run it with your ModelArk API key."
 ---
 
 import { Steps, Aside } from '@astrojs/starlight/components';
+import { base } from '../../../components/lib';
 
-Templates are ready-made workflows. The quickest way to test your setup is the **Seedream** template: it needs only a ModelArk API key and makes one image.
+**Opening the example is free.** You can check the installation and graph before sending a prompt. A generation uses the ModelArk key you [saved in Settings](../api-keys/) and bills your BytePlus account.
 
-## Before you start
-
-- The pack is installed ([Install](../install/)).
-- Your ModelArk API key is saved in **Settings → BytePlus** ([API keys](../api-keys/)).
-- The Seedream model is activated in the ModelArk console for the region of your key.
-
-## Run the template
+## Load the Seedream example
 
 <Steps>
 
-1. Open the **Templates** browser in ComfyUI.
-2. Choose the BytePlus templates and pick **Seedream**.
-3. Press **Run**.
-4. Wait for the Seedream node to finish. The picture appears in **Save Image**.
+1. After [installing the pack](../install/), open **Templates** in the editor’s left sidebar. A new installation may already show **Get Started with a Template**.
+2. In the template browser’s left column, scroll to **Extensions** and choose **ComfyUI-BytePlus-ModelArk**. In that group, click the card named **Seedream**.
+3. Check that the canvas shows **Load Image** connected to **BytePlus Seedream** and **BytePlus Seedream** connected to **Save Image**. If any node is missing, restart ComfyUI, reload the browser and [check the installation](../install/#check-that-it-worked).
+4. If **Media input missing** appears, close the notification. Download the <a href={`${base}/course/comfyui_logo.png`} download>sample logo (PNG)</a>. In **Load Image**, click **choose file to upload** and select the downloaded `comfyui_logo.png`, or a PNG or JPEG of your own. Confirm that the picture appears in the node.
 
 </Steps>
 
-The steps and the settings worth changing are on the [Seedream template page](../../templates/seedream/).
+If the template browser does not show the pack, open the [Seedream template page](../../templates/seedream/), download **Seedream.json** from **Workflow file**, and drag the downloaded JSON onto the ComfyUI canvas. Check the same three nodes and the input preview.
+
+**You can stop here.** Your example is loaded and connected.
+
+## Generate an image (optional)
+
+Activate the model shown in the Seedream node in the ModelArk console for your key’s region. With the shipped template settings, clicking **Run** requests one billed image. When the node finishes, the result appears in **Save Image**.
 
 ## Save Image and Save Video
 

@@ -128,12 +128,13 @@ async def collect_video(task, task_id):
         return ExecutionBlocker(get_text("omnihuman_waiting", task_id=task_id, status=status)), False
     if status != "done":
         raise BytePlusException(get_text("err_omnihuman_task", task_id=task_id, detail=f"Task is {status}."))
-    url = validate_url(data.get("video_url"))
     directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", "OmniHuman")
-    os.makedirs(directory, exist_ok=True)
-    descriptor, path = tempfile.mkstemp(suffix=".mp4", dir=directory)
-    os.close(descriptor)
+    path = None
     try:
+        url = validate_url(data.get("video_url"))
+        os.makedirs(directory, exist_ok=True)
+        descriptor, path = tempfile.mkstemp(suffix=".mp4", dir=directory)
+        os.close(descriptor)
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=120)
         connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver())
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
@@ -142,11 +143,11 @@ async def collect_video(task, task_id):
         await wait_interruptible(asyncio.to_thread(video.get_dimensions))
         return video, True
     except comfy.model_management.InterruptProcessingException:
-        if os.path.exists(path):
+        if path and os.path.exists(path):
             os.unlink(path)
         raise
     except Exception as error:
-        if os.path.exists(path):
+        if path and os.path.exists(path):
             os.unlink(path)
         return ExecutionBlocker(
             get_text("err_omnihuman_download", task_id=task_id, reason=describe_download_error(error))

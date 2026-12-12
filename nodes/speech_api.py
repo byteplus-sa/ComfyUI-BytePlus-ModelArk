@@ -50,7 +50,8 @@ class SpeechResponse:
 
     @property
     def logid(self):
-        return self.headers.get("x-tt-logid", "")
+        value = self.headers.get("x-tt-logid", "")
+        return value if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) else ""
 
     @property
     def status_code(self):
@@ -115,7 +116,7 @@ def speech_error(operation, response=None, code=None, message=None):
         if code is None:
             code = response.status_code
         if message is None:
-            message = response.headers.get("x-api-message") or response.text()[:300]
+            message = response.headers.get("x-api-message")
     logid = response.logid if response is not None else ""
     return BytePlusException(
         get_text(
@@ -123,7 +124,7 @@ def speech_error(operation, response=None, code=None, message=None):
             operation=operation,
             status=status,
             code=code if code is not None else "-",
-            message=describe_speech_error(code, message, status),
+            message=describe_speech_error(code, message if isinstance(message, str) else "", status),
             logid=f" (log ID: {logid})" if logid else "",
         )
     )

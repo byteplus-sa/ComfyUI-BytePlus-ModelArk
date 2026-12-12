@@ -86,7 +86,13 @@ from .nodes_shared import (
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
 )
-from .core_style import core_search_aliases, seed_input, sniff_audio_format
+from .core_style import (
+    SEED_MAX,
+    SEEDANCE_SEED_TOOLTIP,
+    checked_generation_count,
+    core_search_aliases,
+    sniff_audio_format,
+)
 from .seed_speech_voices import DEFAULT_TTS_VOICE, TTS_2_VOICE_IDS, TTS_2_VOICES
 from .speech_api import (
     SeedSpeechClient,
@@ -542,7 +548,14 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
                     max=12,
                     tooltip="Pitch shift in semitones (-12 to 12).",
                 ),
-                seed_input(default=42),
+                comfy_io.Int.Input(
+                    "seed",
+                    default=42,
+                    min=0,
+                    max=SEED_MAX,
+                    control_after_generate=True,
+                    tooltip=SEEDANCE_SEED_TOOLTIP,
+                ),
                 comfy_io.Combo.Input(
                     "model",
                     options=SEED_AUDIO_MODELS,
@@ -664,6 +677,7 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
         reference_audio_3=None,
         reference_image=None,
     ) -> comfy_io.NodeOutput:
+        count = checked_generation_count(generation_count)
         reference_mode = merge_media_inputs(
             reference_mode or {},
             reference_audio_1=reference_audio_1,
@@ -711,7 +725,6 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
             content_propagator,
             propagate_id,
         )
-        count = max(1, int(generation_count or 1))
         if count > 1:
             log_msg("batch_submit_start", count=count, model=model or SEED_AUDIO_MODELS[0])
         # An interrupt cancels the other requests; other failures are collected below.
@@ -742,7 +755,7 @@ async def _seed_audio_once(speech_client, body, audio_format, sample_rate):
     response = await speech_post(speech_client, SEED_AUDIO_PATH, body, operation=operation)
     result = response.json()
     if not isinstance(result, dict):
-        raise speech_error(operation, response, message=response.text()[:300])
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
     check_code(operation, response, result.get("code"), result.get("message"))
 
     url = result.get("url") or ""
@@ -1301,18 +1314,21 @@ def _first_dict(value):
 
 def _asr_outputs(operation, response, with_labels):
     result_body = response.json()
-    if not isinstance(result_body, dict):
-        raise BytePlusException(get_text("speech_unexpected_response", operation=operation, body=response.text()[:200]))
-    if "result" not in result_body:
-        raise BytePlusException(
-            get_text("speech_unexpected_response", operation=operation, body=response.text()[:200] or "(empty)")
-        )
-    result = _first_dict(result_body.get("result"))
+    result = result_body.get("result") if isinstance(result_body, dict) else None
+    if isinstance(result, list) and result:
+        result = result[0]
+    if not isinstance(result, dict):
+        # Some service errors carry the status in a JSON header instead of HTTP headers.
+        if isinstance(result_body, dict) and any(
+            field in result_body for field in ("error", "message", "code", "status_code", "header")
+        ):
+            raise speech_error(operation, response)
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
     utterances = result.get("utterances") or []
     segments = subtitle_segments(utterances)
     duration_ms = (
         _first_dict(result_body.get("audio_info")).get("duration")
-        or (result.get("additions") or {}).get("duration")
+        or _first_dict(result.get("additions")).get("duration")
         or 0
     )
     try:
@@ -1572,8 +1588,6 @@ async def _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
         if status == SPEECH_ASR_SILENT_AUDIO_CODE:
             return _silent_outputs()
         check_code(operation, response, status)
-        if status is None and not isinstance((response.json() or {}).get("result"), (dict, list)):
-            raise speech_error(operation, response)
         return _asr_outputs(operation, response, labels)
 
 

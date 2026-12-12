@@ -78,7 +78,7 @@ EXPECTED_OPTION_INPUTS = {
     ],
     V55: [
         "size_preset", "width", "height", "background", "images", "seed", "watermark",
-        "prompt_optimization", "generation_count", "output_format", "safety_identifier",
+        "generation_count", "output_format", "prompt_optimization", "safety_identifier",
     ],
 }
 EXPECTED_OPTION_INPUTS[V45] = EXPECTED_OPTION_INPUTS[LITE]
@@ -96,7 +96,7 @@ LAYER_OPTION_INPUTS = {
     ],
     V55: [
         "image", "prompt", "size", "max_images", "seed", "watermark", "crop_layers",
-        "prompt_optimization", "output_format", "save_layers", "filename_prefix", "text_recognition",
+        "output_format", "save_layers", "filename_prefix", "prompt_optimization", "text_recognition",
         "safety_identifier",
     ],
 }
@@ -627,6 +627,8 @@ class SeedreamSchemaTests(unittest.TestCase):
                 extra_ids = [item.id for item in our_option.inputs[len(core_ids):]]
                 self.assertEqual(set(extra_ids), extras)
                 self.assertEqual(len(extra_ids), len(extras))
+                for item in our_option.inputs[len(core_ids):]:
+                    self.assertTrue(item.optional and item.advanced, item.id)
                 for core_item, our_item in zip(core_children, our_option.inputs, strict=False):
                     self.assert_shared_input_matches_core(
                         core_item, our_item, our_schema.node_id, core_option.key
@@ -1112,6 +1114,16 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         fake, _, _ = await self.run_node(V55, safety_identifier="")
         self.assertNotIn("safety_identifier", fake.calls[0]["extra_body"])
 
+    def test_omitted_byteplus_widgets_use_the_same_defaults_as_a_core_image_prompt(self):
+        for model in (PRO, FLASH, V55, LITE):
+            with self.subTest(model=model):
+                build = nodes_seedream.build_seedream_plan
+                options = {"model": model}
+                empty = {"output_format": None, "generation_count": None}
+                if model in (PRO, FLASH):
+                    empty["background"] = None
+                self.assertEqual(build({**options, **empty}, "a cat"), build(options, "a cat"))
+
     async def test_55_omitted_optional_identifier_accepts_comfyui_none(self):
         fake, _, result = await self.run_node(V55, safety_identifier=None)
         self.assertNotIn("safety_identifier", fake.calls[0]["extra_body"])
@@ -1283,6 +1295,13 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Exception, "between 1:16 and 16:1"):
             await self.run_node(PRO, **{"images": {"image_1": torch.zeros((1, 170, 10, 3))}})
         await self.run_node(PRO, **{"images": {"image_1": torch.zeros((1, 160, 10, 3))}})
+
+    async def test_out_of_range_generation_count_stops_before_billing(self):
+        fake = FakeImages()
+        for value in (0, 17):
+            with self.subTest(value=value), self.assertRaisesRegex(nodes_seedream.BytePlusException, "generation_count"):
+                await self.run_node(PRO, generation_count=value, fake=fake)
+        self.assertFalse(fake.calls)
 
     async def test_generation_count_runs_parallel_with_seed_offsets(self):
         fake, client, result = await self.run_node(
@@ -1709,6 +1728,20 @@ class LayerSeparationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(os.path.exists(os.path.join(tmp, item["file"])))
             self.assertTrue(info[0]["file"].endswith("_base.png"))
             self.assertTrue(info[1]["file"].endswith("_layer01.png"))
+
+    async def test_optional_layer_controls_preserve_save_opt_in_and_default_prefix(self):
+        leaf = self.layer_item((4, 4), (0, 255, 0, 128), 1, [2, 2, 6, 6])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            seedream_utils.folder_paths, "get_output_directory", return_value=tmp
+        ):
+            await self.run_node([self.base_item(), leaf], output_format=None, save_layers=None, filename_prefix=None)
+            self.assertEqual(os.listdir(tmp), [])
+            _, _, result = await self.run_node(
+                [self.base_item(), leaf], output_format=None, save_layers=True, filename_prefix=None
+            )
+            files = [item["file"] for item in json.loads(result[6])["layers"]]
+            self.assertTrue(all(name.startswith("BytePlus/Layers/Seedream") for name in files))
+            self.assertTrue(all(os.path.isfile(os.path.join(tmp, name)) for name in files))
 
     async def test_saved_layers_without_z_index_do_not_overwrite_each_other(self):
         first = self.layer_item((4, 4), (0, 255, 0, 255), None, [0, 0, 4, 4], name="first")

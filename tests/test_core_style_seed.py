@@ -884,6 +884,15 @@ class SeedAudioSchemaTests(unittest.TestCase):
         # The official list has no name for this voice; the label falls back to the ID.
         self.assertEqual(voice_map["Shane (Male, Korean)"], "ko_male_shane_uranus_bigtts")
 
+    def test_shared_seed_audio_controls_match_official_partner_node(self):
+        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        theirs = core.ByteDanceSeedAudioNode.GET_NODE_INFO_V1()
+        ours = nodes_speech.BytePlusSeedAudio.GET_NODE_INFO_V1()
+        for name in ("sample_rate", "speech_rate", "loudness_rate", "pitch_rate", "seed"):
+            self.assertEqual(ours["input"]["required"][name], theirs["input"]["required"][name], name)
+        self.assertEqual(ours["output"][:1], theirs["output"])
+        self.assertEqual(ours["output_node"], theirs["output_node"])
+
     def test_core_widgets(self):
         sample_rate = self.inputs["sample_rate"]
         self.assertEqual(sample_rate.options, ["8000", "16000", "24000", "32000", "44100", "48000"])

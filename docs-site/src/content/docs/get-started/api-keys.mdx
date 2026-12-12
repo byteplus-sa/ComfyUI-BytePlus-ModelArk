@@ -8,6 +8,8 @@ import Shot from '../../../components/Shot.astro';
 
 The nodes call BytePlus with **your own keys**. You save each key once in **Settings → BytePlus**. Workflows contain no keys and no client nodes, so you can share a workflow safely.
 
+For the first **Seedream** workflow, you only need a **ModelArk API key**. Sign in to the [ModelArk API-key page](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey), choose your project and region, create a key and copy it privately. The link selects `ap-southeast-1`. Use the region where you plan to run the model.
+
 ## The five key types
 
 Each BytePlus product has its own key. They are not interchangeable: a ModelArk API key does not work on a Seed Speech node.
@@ -26,16 +28,16 @@ You only need the keys for the nodes you use. Each node page lists them in its *
 
 <Steps>
 
-1. Open **Settings** (the gear icon, or Ctrl+, / Cmd+,) and search for **BytePlus**.
+1. Close the startup template dialog if it is open. Click the **Settings** gear in the left sidebar. In the Settings navigation, scroll to **Other** and select **BytePlus**. You can also search for **BytePlus** in Settings.
 2. Under **Default credentials**, find the row for your key, for example **ModelArk API key**.
 3. Paste the key. For the ModelArk API key, also pick its region.
-4. Press **Save**. **Remove** deletes the saved value again.
+4. Press **Save** on that same row. The input clears. Look for **set**, the last four characters of your key, and its source. If you see **could not be checked**, the key was saved and its validity is still unknown. **Remove** deletes the saved value.
 
 </Steps>
 
 <Shot src="guides/settings-byteplus-not-set.jpg" alt="Settings, BytePlus page: three default endpoint rows using built-in models and four empty credential rows, including ModelArk with a region drop-down" caption="Before saving: keys are not set and optional endpoints use the built-in models." />
 
-ModelArk API keys are checked with BytePlus before they are saved. A wrong key is refused and nothing is written. If BytePlus cannot be reached, the key is saved and Settings says it could not be checked. The key takes effect at once, with no restart. Seed Speech, AI MediaKit and Vision AI API keys are saved without an access check.
+Settings checks your ModelArk key against the [Models API](https://docs.byteplus.com/en/docs/ModelArk/models-api) in the selected region before saving. This check does not generate media. A wrong key is refused and nothing is written. If BytePlus cannot be reached, the key is saved and Settings says it could not be checked. The key takes effect at once, with no restart. Seed Speech, AI MediaKit and Vision AI API keys are saved without an access check.
 
 For [OmniHuman](../../nodes/omnihuman/), use **OmniHuman Vision AI API key**, not the ModelArk row. Saving it starts no generation and does not change the ModelArk region.
 
@@ -45,7 +47,7 @@ Keys are never shown again. Settings only says whether a key is set, where it co
 
 Open the local ComfyUI page in single-user mode to manage keys in Settings. A remote browser can do this through an operator-authenticated HTTPS proxy on the same host as a loopback-bound ComfyUI server. Set `BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN` in the ComfyUI process environment to the proxy's exact HTTPS origin, such as `https://comfy.example.com`. Configure the proxy to preserve the public `Host` header and restrict access to authorized operators. In shared installations, configure keys directly on the server.
 
-The IAM access key and secret key go together: fill in both. Settings has no field for an STS session token. To use one, add `BYTEPLUS_SESSION_TOKEN` to `user/.env` after you save the pair, because saving or removing the pair in Settings also removes that line.
+Keep the IAM access key, secret key and optional STS session token together in one source. Any nonempty IAM variable in the ComfyUI process environment selects the environment for the entire set. If Settings reports an incomplete pair, set both keys there or remove all IAM environment variables to use the saved pair. Settings has no field for an STS session token. To use one, add `BYTEPLUS_SESSION_TOKEN` to `user/.env` after you save the pair, because saving or removing the pair in Settings also removes that line.
 
 ## Default model endpoints
 
@@ -89,9 +91,11 @@ A real environment variable with the same name beats the value in `user/.env`. S
 Keys are shared by the ComfyUI process. Anyone allowed to run workflows can use the server's configured keys. Keep the instance private or restrict it to trusted operators. Never commit `user/.env`.
 </Aside>
 
-## Check that it works
+## Check your setup
 
-Add **BytePlus LLM**, type `Reply with OK`, choose **Seed 2.0 Mini** and connect the output to **Preview as Text** (**Preview Any** in older ComfyUI). Press **Run**. It costs a few tokens. Change the prompt or seed between runs, because ComfyUI reuses the cached result of an unchanged node.
+To check your setup without starting a billed request, [open the Seedream example](../first-run/) and inspect its connections.
+
+For an optional billed text test, add **BytePlus LLM**, type `Reply with OK`, choose **Seed 2.0 Mini** and connect the output to **Preview as Text** (**Preview Any** in older ComfyUI). Press **Run**. It costs a few tokens. Change the prompt or seed between runs, because ComfyUI reuses the cached result of an unchanged node.
 
 <Shot src="guides/workflow-without-client-node.jpg" alt="A BytePlus LLM node set to Seed 2.0 Mini with the prompt Reply with OK, connected to an empty Preview as Text node. There is no key field and no client node on the canvas." caption="The whole workflow: no key and no client node. The answer appears in Preview as Text after you press Run." />
 

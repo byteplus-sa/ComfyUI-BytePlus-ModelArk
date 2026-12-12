@@ -18,7 +18,7 @@ CANCEL_PATH = "/api/common/v3/cancel_task"
 POLL_SECONDS = 5
 MAX_POLL_ERRORS = 5
 REQUEST_TIMEOUT = 60
-TASK_STATES = frozenset(("in_queue", "generating", "done", "canceled", "expired", "not_found"))
+TASK_STATES = frozenset(("in_queue", "generating", "done", "failed", "canceled", "expired", "not_found"))
 _URL_PATTERN = re.compile(r"(?:https?|tos)://[^\s<>\"']+", re.IGNORECASE)
 _SECRET_PATTERN = re.compile(r"key|secret|authorization|password|token|signature|credential", re.IGNORECASE)
 
@@ -190,8 +190,8 @@ async def poll_task(client, task_id):
     data = response.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("status"), str) or data["status"] not in TASK_STATES:
         raise BytePlusException(get_text("err_omnihuman_protocol", detail="Missing or unknown task status."))
-    if data["status"] == "done":
-        validate_url(data.get("video_url"))
+    if "task_id" in data and data["task_id"] != task_id:
+        raise BytePlusException(get_text("err_omnihuman_protocol", detail="Result task ID differs from the request."))
     return response
 
 
