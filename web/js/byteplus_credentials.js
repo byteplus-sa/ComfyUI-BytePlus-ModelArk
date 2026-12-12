@@ -42,9 +42,12 @@ async function request(method, body) {
 let statusRequest = null;
 function loadStatus() {
     if (!statusRequest) {
-        statusRequest = request("GET");
-        const reset = () => setTimeout(() => { statusRequest = null; }, 1000);
-        statusRequest.then(reset, reset);
+        const pending = request("GET");
+        statusRequest = pending;
+        const reset = () => setTimeout(() => {
+            if (statusRequest === pending) statusRequest = null;
+        }, 1000);
+        pending.then(reset, reset);
     }
     return statusRequest;
 }
@@ -79,7 +82,7 @@ const BUTTON_STYLE = {
 /**
  * A row of fields with Save / Remove buttons and a status line. `fields` are
  * {name, placeholder, type?} (password inputs by default); `select` an optional
- * {name, options} dropdown. `payload(values)` builds the POST body.
+ * region dropdown.
  */
 function credentialEditor({ credential, endpoint, fields, select, label, showFile = false, guideUrl }) {
     const root = element("div", {}, {
@@ -112,7 +115,8 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     // A region the user picked but has not saved yet survives re-renders.
     let regionTouched = false;
     if (select) {
-        regionSelect = element("select", {}, { ...INPUT_STYLE, flex: "0 0 auto" });
+        regionSelect = element("select", { name: select.name }, { ...INPUT_STYLE, flex: "0 0 auto" });
+        regionSelect.setAttribute("aria-label", "ModelArk region");
         regionSelect.addEventListener("change", () => { regionTouched = true; });
         row.append(regionSelect);
     }
@@ -120,6 +124,7 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     const remove = element("button", { type: "button", textContent: "Remove" }, BUTTON_STYLE);
     row.append(save, remove);
     const status = element("div", {}, { fontSize: "0.8rem", opacity: "0.8", minHeight: "1.1rem" });
+    status.setAttribute("role", "status");
     root.append(row, status);
     // Where the keys are saved, so the file can be found and edited by hand.
     const fileLine = element("div", {}, { fontSize: "0.75rem", opacity: "0.6", wordBreak: "break-all" });
@@ -137,16 +142,25 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
         status.textContent = text;
         status.style.color = isError ? "var(--error-text, #ff6b6b)" : "";
     };
+    const clearInputs = () => {
+        for (const input of Object.values(inputs)) input.value = "";
+    };
 
     let canManage = false;
     let removable = false;
+    let saving = false;
+    let regionLocked = false;
     const syncButtons = () => {
-        save.disabled = !canManage;
-        remove.disabled = !canManage || !removable;
-        for (const input of Object.values(inputs)) input.disabled = !canManage;
+        const disabled = !canManage || saving;
+        save.disabled = disabled;
+        remove.disabled = disabled || !removable;
+        for (const input of Object.values(inputs)) input.disabled = disabled;
+        if (regionSelect) regionSelect.disabled = disabled || regionLocked;
     };
 
     const render = (data) => {
+        // Another row's save can finish while this one is still being checked.
+        if (saving) return;
         canManage = true;
         if (showFile && data.env_file) {
             fileLine.textContent = `Saved in ${data.env_file_display || data.env_file}`;
@@ -158,12 +172,11 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
         }
         if (regionSelect) {
             // BYTEPLUS_REGION in the environment overrides whatever is picked here.
-            const locked = data.region_source === "environment";
-            regionSelect.disabled = locked;
-            regionSelect.title = locked
+            regionLocked = data.region_source === "environment";
+            regionSelect.title = regionLocked
                 ? "Set by the BYTEPLUS_REGION environment variable; change it there."
                 : "";
-            if (data.region && (locked || !regionTouched)) regionSelect.value = data.region;
+            if (data.region && (regionLocked || !regionTouched)) regionSelect.value = data.region;
         }
         if (credential === "iam" && info?.incomplete) {
             const advice = info.source === "environment"
@@ -193,28 +206,43 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     };
 
     const refresh = async () => {
+        if (saving) return;
+        // Reopening a detached editor must not restore a previous unsaved key or region.
+        if (!root.isConnected) {
+            clearInputs();
+            regionTouched = false;
+        }
+        const pending = loadStatus();
         try {
-            render(await loadStatus());
+            const data = await pending;
+            // A successful save invalidates any older status request.
+            if (pending === statusRequest) render(data);
         } catch (error) {
+            if (saving || pending !== statusRequest) return;
             canManage = false;
-            for (const input of Object.values(inputs)) input.value = "";
-            if (regionSelect) regionSelect.disabled = true;
+            clearInputs();
             syncButtons();
             show(`Could not read the credential status: ${error.message}`, true);
         }
     };
 
     const send = async (body) => {
-        save.disabled = remove.disabled = true;
+        saving = true;
+        syncButtons();
+        show(body.clear ? "Removing…" : "Saving…");
+        // Cached editors outlive the dialog. Do not retain rejected secrets in the DOM.
+        if (!endpoint) clearInputs();
         try {
             const data = await request("POST", { credential, ...(endpoint ? { endpoint } : {}), ...body });
             statusRequest = null;
-            for (const input of Object.values(inputs)) input.value = "";
+            saving = false;
+            if (endpoint) clearInputs();
             regionTouched = false;
-            // The answer is the full status: update every row, not only this one.
-            for (const editor of editors.values()) editor.render?.(data);
+            // A save changes this row only. Preserve other rows' validation feedback.
+            render(data);
             if (data.message) status.textContent += ` ${data.message}`;
         } catch (error) {
+            saving = false;
             show(error.message, true);
             syncButtons();
         }
@@ -234,11 +262,9 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     remove.addEventListener("click", () => send({ clear: true }));
 
     syncButtons();
-    if (regionSelect) regionSelect.disabled = true;
     refresh();
     // Re-read when the Settings dialog shows this row again (another tab may have changed the file).
     root.refresh = refresh;
-    root.render = render;
     return root;
 }
 
@@ -274,7 +300,7 @@ app.registerExtension({
         setting(
             "ModelArk",
             "ModelArk API key",
-            "Used by the Seedream, Seedance, LLM and asset nodes. Saved to user/.env as BYTEPLUS_API_KEY.",
+            "Used by Seedream, Seedance, Seed Audio 1.5, LLM, 3D and asset nodes. Saved to user/.env as BYTEPLUS_API_KEY.",
             {
                 credential: "modelark",
                 showFile: true,
@@ -286,7 +312,7 @@ app.registerExtension({
         setting(
             "SeedSpeech",
             "Seed Speech API key",
-            "Separate from the ModelArk key. Used by the Seed Audio, TTS, ASR and Voice Clone nodes. Saved as BYTEPLUS_SEED_SPEECH_API_KEY.",
+            "Separate from the ModelArk key. Used by Seed Audio 1.0, TTS, ASR and Voice Clone nodes. Saved as BYTEPLUS_SEED_SPEECH_API_KEY.",
             {
                 credential: "speech",
                 label: "Seed Speech API key",

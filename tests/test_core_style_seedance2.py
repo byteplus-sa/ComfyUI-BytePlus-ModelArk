@@ -50,6 +50,7 @@ if COMFY_ROOT:
     nodes_seedance2 = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_seedance2")
     core_style = importlib.import_module(f"{PACKAGE_NAME}.nodes.core_style")
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+    from comfy_execution.graph import DynamicPrompt  # noqa: E402
     from comfy_execution.graph_utils import ExecutionBlocker  # noqa: E402
 
 
@@ -771,11 +772,23 @@ class SchemaTests(unittest.TestCase):
         ):
             core_info = core_cls.GET_NODE_INFO_V1()
             info = ours_cls.GET_NODE_INFO_V1()
+            self.assertEqual(info["output"][:2], core_info["output"])
             self.assertEqual(info["output_name"][:2], core_info["output_name"])
             self.assertEqual(info["output_node"], core_info["output_node"], ours_cls.NODE_ID)
             core_inputs = [i.id for i in core_cls.define_schema().inputs]
             our_inputs = [i.id for i in ours_cls.define_schema().inputs]
             self.assertEqual(our_inputs[: len(core_inputs)], core_inputs)
+            for name, core_input in core_info["input"]["required"].items():
+                # Our URL alternative makes the media socket optional, and IAM
+                # replaces the proxy's browser verification and tooltip.
+                section = "required" if name == "group_id" else "optional"
+                our_input = info["input"][section][name]
+                self.assertEqual(our_input[0], core_input[0])
+                self.assertEqual(
+                    {k: v for k, v in our_input[1].items() if k != "tooltip"},
+                    {k: v for k, v in core_input[1].items() if k != "tooltip"},
+                    name,
+                )
 
 
 @requires_comfyui
@@ -1146,6 +1159,27 @@ class TextToVideoTests(_ExecutorHarness):
         nodes_video.NON_BLOCKING_TASK_CACHE.clear()
         await self.run_node(self.T2V, model=self.model("Seedance 2.5 Draft", resolution="480p"), seed=1, prompt=prompt)
         self.assertEqual(len(self.submitted), 2)
+
+    async def test_expanded_graph_draft_link_is_checked_before_submitting(self):
+        graph = DynamicPrompt({})
+        graph.add_ephemeral_node(
+            "7.expanded",
+            {"class_type": "BytePlusSeedanceDraftToFinal", "inputs": {"draft_task_id": ["5", 1]}},
+            parent_id="7",
+            display_id="9",
+        )
+        for node_cls in (
+            self.T2V,
+            nodes_seedance2.BytePlusSeedance2FirstLastFrame,
+            nodes_seedance2.BytePlusSeedance2Reference,
+        ):
+            with self.subTest(node=node_cls.NODE_ID):
+                self.set_hidden(node_cls)
+                self.assertIn("dynprompt", node_cls.GET_NODE_INFO_V1()["input"]["hidden"])
+                node_cls.hidden.dynprompt = graph
+                with self.assertRaisesRegex(nodes_shared.BytePlusException, "BytePlusSeedanceDraftToFinal #9"):
+                    await node_cls.execute(self.client, model=self.model(), seed=1, non_blocking=True)
+        self.assertEqual(self.submitted, [])
 
     async def test_blocking_run_outputs_successful_task_ids(self):
         tasks = {}
@@ -2399,12 +2433,12 @@ class CreateAssetTests(unittest.IsolatedAsyncioTestCase):
     async def test_url_goes_straight_to_create_asset(self):
         await self.create(
             nodes_assets.BytePlusCreateImageAsset,
-            image_url=" https://cdn.example/portrait.jpg ",
+            image_url=" https://cdn.example/portrait.jpg?signature=example%2Bvalue ",
             group_id="g1",
             wait_until_active=False,
         )
         self.assertEqual(self.uploads, [])
-        self.assertEqual(self.created()["URL"], "https://cdn.example/portrait.jpg")
+        self.assertEqual(self.created()["URL"], "https://cdn.example/portrait.jpg?signature=example%2Bvalue")
         self.assertNotIn("GetAsset", self.actions())
 
     async def test_source_rules(self):
@@ -2417,6 +2451,12 @@ class CreateAssetTests(unittest.IsolatedAsyncioTestCase):
             ),
             (nodes_assets.BytePlusCreateImageAsset, {"image_url": "http://x/a.png?signature=private-example"}, "HTTPS"),
             (nodes_assets.BytePlusCreateImageAsset, {"image_url": "https://"}, "image_url"),
+            (
+                nodes_assets.BytePlusCreateImageAsset,
+                {"image_url": "https://user:private-example@cdn.example/a.jpg"},
+                "image_url",
+            ),
+            (nodes_assets.BytePlusCreateVideoAsset, {"video_url": "https://127.0.0.1/a.mp4"}, "video_url"),
             (
                 nodes_assets.BytePlusCreateVideoAsset,
                 {"video_url": "https://x:wrong/a.mp4?token=private-example"},

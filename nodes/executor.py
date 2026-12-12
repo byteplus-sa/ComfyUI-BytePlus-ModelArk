@@ -27,6 +27,7 @@ from .nodes_shared import (
     BytePlusException,
     billed_ark,
     call_billed,
+    call_billed_interruptible,
     client_owner,
     format_api_error,
     plain_text,
@@ -604,9 +605,15 @@ class BytePlusGenerationExecutor:
         if extra_api_params and extra_api_params.get("draft"):
             est_resolution = "480p"
 
-        estimated_single_task_time, method_key = await _get_api_estimated_time_async(
-            ark_client, model_name, estimation_duration, est_resolution, content=content
-        )
+        try:
+            estimated_single_task_time, method_key = await wait_interruptible(
+                _get_api_estimated_time_async(
+                    ark_client, model_name, estimation_duration, est_resolution, content=content
+                )
+            )
+        except comfy.model_management.InterruptProcessingException:
+            await self._cancel_tasks([task.id for task in tasks_to_poll])
+            raise
         if estimated_single_task_time <= 0:
             estimated_single_task_time = 1
 
@@ -644,9 +651,14 @@ class BytePlusGenerationExecutor:
         log_msg("check_status", count=len(task_ids))
         comfy.model_management.throw_exception_if_processing_interrupted()
         get_task = self.ark_client.content_generation.tasks.get
-        results = await asyncio.gather(
-            *(asyncio.to_thread(get_task, task_id=task_id) for task_id in task_ids), return_exceptions=True
+        results = await wait_interruptible(
+            asyncio.gather(
+                *(asyncio.to_thread(get_task, task_id=task_id) for task_id in task_ids), return_exceptions=True
+            )
         )
+        # A fast response may arrive before the next interrupt poll. Keep the
+        # cache intact if Stop was pressed so a requeue collects the same tasks.
+        comfy.model_management.throw_exception_if_processing_interrupted()
         successful_tasks, failures, pending = [], [], []
         for task_id, result in zip(task_ids, results, strict=True):
             if isinstance(result, comfy.model_management.InterruptProcessingException):
@@ -681,7 +693,7 @@ class BytePlusGenerationExecutor:
 
         is_multi_content = isinstance(content, list) and len(content) > 0 and isinstance(content[0], list)
 
-        create_coroutines = []
+        requests = []
         for i in range(generation_count):
             task_kwargs = request_kwargs.copy()
             # Same seed, same prompt: the tasks would be near-duplicates. Offset a
@@ -693,12 +705,15 @@ class BytePlusGenerationExecutor:
                 task_kwargs["content"] = content[i % len(content)]
             if "seedance-2-" in str(model_name).lower():
                 validate_seedance_request_size(task_kwargs)
-            create_coroutines.append(
-                asyncio.to_thread(call_billed, self.billed_ark.content_generation.tasks.create, **task_kwargs)
-            )
+            requests.append(task_kwargs)
 
         comfy.model_management.throw_exception_if_processing_interrupted()
-        results = await asyncio.gather(*create_coroutines, return_exceptions=True)
+        create = self.billed_ark.content_generation.tasks.create
+        stop = threading.Event()
+        results = await asyncio.gather(
+            *(asyncio.to_thread(call_billed, create, _stop=stop, **kwargs) for kwargs in requests),
+            return_exceptions=True,
+        )
 
         # An interrupt during a rate-limit wait stops one creation; the others may have
         # created (and started billing) tasks, which are cancelled before re-raising.
@@ -706,10 +721,16 @@ class BytePlusGenerationExecutor:
             (res for res in results if isinstance(res, BaseException) and not isinstance(res, Exception)),
             None,
         )
-        if aborted is not None:
+        try:
+            if aborted is not None:
+                raise aborted
+            # The SDK may have accepted tasks while Stop was pressed. Check
+            # before returning a non-blocking handle or starting more work.
+            comfy.model_management.throw_exception_if_processing_interrupted()
+        except BaseException:
             log_msg("interrupted")
             await self._cancel_tasks([res.id for res in results if not isinstance(res, BaseException)])
-            raise aborted
+            raise
 
         tasks_to_poll = []
         creation_errors = []
@@ -780,7 +801,7 @@ class BytePlusGenerationExecutor:
                 get_coroutines = [
                     asyncio.to_thread(ark_client.content_generation.tasks.get, task_id=tid) for tid in tasks_to_poll_ids
                 ]
-                results = await asyncio.gather(*get_coroutines, return_exceptions=True)
+                results = await wait_interruptible(asyncio.gather(*get_coroutines, return_exceptions=True))
 
                 next_poll_ids = []
                 current_running_ids = []
@@ -789,6 +810,8 @@ class BytePlusGenerationExecutor:
 
                 for i, res in enumerate(results):
                     current_task_id = tasks_to_poll_ids[i]
+                    if isinstance(res, BaseException) and not isinstance(res, Exception):
+                        raise res
                     if isinstance(res, Exception):
                         # Transient errors are retried; a permanent one (revoked key,
                         # unknown or expired task) or too many in a row end the wait,
@@ -1028,6 +1051,7 @@ class BytePlusGenerationExecutor:
         enable_group_generation,
         generation_count,
         partial_failures=None,
+        stop=None,
     ):
         """
         Handle a streaming image request and its events.
@@ -1037,12 +1061,13 @@ class BytePlusGenerationExecutor:
         queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
-        stop = threading.Event()  # set when the consumer is interrupted
+        if stop is None:
+            stop = threading.Event()
 
         def _producer_thread():
             try:
                 kwargs["stream"] = True
-                stream = call_billed(ark_client.images.generate, **kwargs)
+                stream = call_billed(ark_client.images.generate, _stop=stop, **kwargs)
 
                 for event in stream:
                     if stop.is_set():
@@ -1103,6 +1128,8 @@ class BytePlusGenerationExecutor:
                             },
                         )
 
+            except comfy.model_management.InterruptProcessingException:
+                loop.call_soon_threadsafe(queue.put_nowait, {"type": "interrupted"})
             except Exception as e:
                 loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": e})
             finally:
@@ -1126,6 +1153,8 @@ class BytePlusGenerationExecutor:
 
                 if item["type"] == "done":
                     break
+                elif item["type"] == "interrupted":
+                    raise comfy.model_management.InterruptProcessingException()
                 elif item["type"] == "error":
                     raise BytePlusException(format_api_error(item["error"]))
                 elif item["type"] == "log":
@@ -1172,7 +1201,7 @@ class BytePlusGenerationExecutor:
 
             return safe_cat_tensors(output_tensors), final_metadata
 
-        except comfy.model_management.InterruptProcessingException:
+        except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
             stop.set()
             raise
         except Exception as e:
@@ -1200,11 +1229,7 @@ class BytePlusVisualExecutor:
         task_id = "N/A"
 
         try:
-
-            def _call():
-                return call_billed(self.ark_client.responses.create, **payload)
-
-            response = await wait_interruptible(asyncio.to_thread(_call))
+            response = await call_billed_interruptible(self.ark_client.responses.create, **payload)
 
             task_id = getattr(response, "id", "N/A")
             self._results_cache[task_id] = response
@@ -1282,7 +1307,7 @@ class BytePlusVisualExecutor:
         def _run_stream():
             nonlocal full_content, final_json
             try:
-                stream = call_billed(self.ark_client.responses.create, **payload)
+                stream = call_billed(self.ark_client.responses.create, _stop=stop, **payload)
 
                 for event in stream:
                     if stop.is_set():
@@ -1332,7 +1357,7 @@ class BytePlusVisualExecutor:
 
         try:
             await wait_interruptible(asyncio.to_thread(_run_stream))
-        except comfy.model_management.InterruptProcessingException:
+        except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
             stop.set()
             raise
 

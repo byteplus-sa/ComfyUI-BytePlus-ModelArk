@@ -846,7 +846,7 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
                 *video_extra_inputs(),
             ],
             outputs=_generation_outputs(),
-            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt],
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt, comfy_io.Hidden.dynprompt],
         )
 
     @classmethod
@@ -925,7 +925,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
                 *video_extra_inputs(),
             ],
             outputs=_generation_outputs(),
-            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt],
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt, comfy_io.Hidden.dynprompt],
         )
 
     @classmethod
@@ -1046,6 +1046,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
                 comfy_io.Hidden.api_key_comfy_org,
                 comfy_io.Hidden.unique_id,
                 comfy_io.Hidden.prompt,
+                comfy_io.Hidden.dynprompt,
             ],
         )
 

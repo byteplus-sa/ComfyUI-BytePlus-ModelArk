@@ -210,6 +210,13 @@ class DownloadLogTests(unittest.IsolatedAsyncioTestCase):
         with open(self.path, "rb") as handle:
             self.assertEqual(handle.read(), b"done")
 
+    async def test_an_empty_successful_download_does_not_leave_a_video(self):
+        session = mock.Mock()
+        session.get.return_value = FakeResponse(SIGNED_URL, 204, body=b"")
+        with self.assertRaises(ValueError):
+            await utils_download.download_to_file(session, SIGNED_URL, self.path)
+        self.assertFalse(os.path.exists(self.path))
+
     async def test_an_oversized_result_is_not_retried_or_kept(self):
         session = FakeSession([200])
         with self.assertRaises(utils_download.DownloadLimitError):
@@ -268,6 +275,7 @@ class DownloadExtensionTests(unittest.IsolatedAsyncioTestCase):
             "https://cdn.example.com/a/out.mp4%2F..%2Fx": "default",
             "https://cdn.example.com/a/out.": "default",
             "https://cdn.example.com/a/out.tar.gz#frag.x": "gz",
+            "https://[invalid/frame.png": "default",
             "": "default",
         }
         for url, expected in cases.items():
@@ -394,6 +402,35 @@ class UploadCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((first, second), ("file-1", "file-1"))
         self.assertEqual(files.created, ["file-1"])
 
+    async def test_video_cache_tracks_content_and_preprocessing_across_temporary_paths(self):
+        files = FakeFiles()
+        client = self.client(files)
+
+        async def upload(path, data, fps=2, model="model-a"):
+            with open(path, "wb") as handle:
+                handle.write(data)
+            return await nodes_shared.upload_file_to_ark(client, path, fps=fps, model=model)
+
+        first = os.path.join(self.tmp.name, "first.mp4")
+        second = os.path.join(self.tmp.name, "second.mp4")
+        self.assertEqual(await upload(first, b"clip"), "file-1")
+        self.assertEqual(await upload(second, b"clip"), "file-1")
+        self.assertEqual(await upload(first, b"edit"), "file-2")
+        self.assertEqual(await upload(first, b"edit", fps=1), "file-3")
+        self.assertEqual(await upload(first, b"edit", model="model-b"), "file-4")
+        with open(self.cache_file, encoding="utf-8") as handle:
+            self.assertNotIn(self.tmp.name, handle.read())
+
+    async def test_files_api_errors_keep_credentials_and_signed_urls_out_of_diagnostics(self):
+        files = FakeFiles()
+        message = f"Upload failed at {SIGNED_URL} with headers {{'X-Api-Key': 'private-value'}}"
+        files.create = mock.Mock(side_effect=RuntimeError(message))
+        with self.assertLogs("BytePlus") as logs, self.assertRaises(nodes_shared.BytePlusException) as caught:
+            await nodes_shared.upload_file_to_ark(self.client(files), self.image)
+        diagnostics = "\n".join([*logs.output, str(caught.exception)])
+        self.assertNotIn("top-secret-token", diagnostics)
+        self.assertNotIn("private-value", diagnostics)
+
     async def test_another_key_uploads_again(self):
         files = FakeFiles()
         await self.upload(self.client(files, api_key="key-a"))
@@ -432,6 +469,7 @@ class UploadCacheTests(unittest.IsolatedAsyncioTestCase):
         files = FakeFiles()
         await self.upload(self.client(files))
         for error in (
+            StatusError(429),
             StatusError(500),
             StatusError(503),
             ArkAPIConnectionError(request=request, request_id="r"),
@@ -473,6 +511,28 @@ class LayerFileTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+
+    def test_concurrent_exports_given_the_same_counter_do_not_overwrite_a_layer_set(self):
+        # Two simultaneous runs can both observe the same next counter.
+        with mock.patch.object(
+            seedream_utils.folder_paths, "get_save_image_path", return_value=(self.tmp.name, "Layers", 1, "", "")
+        ):
+            first = self.save(2)
+            second = self.save(2)
+        self.assertTrue(set(first).isdisjoint(second))
+        self.assertEqual(set(os.listdir(self.tmp.name)), set(first + second))
+
+    def test_a_reused_counter_skips_other_base_formats_and_orphan_layers(self):
+        old = ["Layers_00001_base.jpg", "Layers_00002_layer01.png"]
+        for name in old:
+            with open(os.path.join(self.tmp.name, name), "xb") as handle:
+                handle.write(b"existing")
+        with mock.patch.object(
+            seedream_utils.folder_paths, "get_save_image_path", return_value=(self.tmp.name, "Layers", 1, "", "")
+        ):
+            saved = self.save(1)
+        self.assertEqual(saved, ["Layers_00003_base.png", "Layers_00003_layer01.png"])
+        self.assertEqual(set(os.listdir(self.tmp.name)), set(old + saved))
 
     def test_every_layer_keeps_its_own_file_and_the_base_is_not_overwritten(self):
         import PIL.Image

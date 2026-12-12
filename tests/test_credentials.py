@@ -202,6 +202,17 @@ class EnvFileTests(IsolatedCredentials):
         os.remove(self.env_path)
         self.assertEqual(credentials.get_setting("BYTEPLUS_API_KEY"), "")
 
+    def test_atomic_rotation_can_preserve_both_size_and_modification_time(self):
+        self.write_env("BYTEPLUS_API_KEY=old\n")
+        self.assertEqual(credentials.get_setting("BYTEPLUS_API_KEY"), "old")
+        original = os.stat(self.env_path)
+        replacement = self.env_path + ".new"
+        with open(replacement, "w", encoding="utf-8") as file:
+            file.write("BYTEPLUS_API_KEY=new\n")
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        os.replace(replacement, self.env_path)
+        self.assertEqual(credentials.get_setting("BYTEPLUS_API_KEY"), "new")
+
     def test_update_keeps_other_lines_and_is_private(self):
         self.write_env("# my notes\nOTHER=keep me\nexport BYTEPLUS_API_KEY=old\n")
         credentials.update_env_file({"BYTEPLUS_API_KEY": "new key", "BYTEPLUS_REGION": "eu-west-1"})
@@ -503,6 +514,21 @@ class ClientTests(IsolatedCredentials):
         self.write_env("BYTEPLUS_API_KEY=key-two\nBYTEPLUS_REGION=eu-west-1\n")
         self.assertEqual(nodes_shared.get_client().region, "eu-west-1")
 
+    def test_saving_during_client_creation_cannot_mix_a_key_with_another_region(self):
+        self.write_env("BYTEPLUS_API_KEY=first\nBYTEPLUS_REGION=eu-west-1\n")
+        read = credentials.read_env_file
+
+        def read_then_rotate():
+            snapshot = read()
+            self.write_env("BYTEPLUS_API_KEY=second\nBYTEPLUS_REGION=ap-southeast-1\n")
+            return snapshot
+
+        with mock.patch.object(credentials, "read_env_file", read_then_rotate):
+            first = nodes_shared.get_client()
+        self.assertEqual((first.api_key, first.region), ("first", "eu-west-1"))
+        second = nodes_shared.get_client()
+        self.assertEqual((second.api_key, second.region), ("second", "ap-southeast-1"))
+
     def test_no_key_names_the_places_to_set_it(self):
         with self.assertRaises(BytePlusException) as caught:
             nodes_shared.get_client()
@@ -528,9 +554,9 @@ class ClientTests(IsolatedCredentials):
         self.assertIs(core_style._asset_library(client), first)  # reused within the same pair
         self.assertEqual(first._api.api_client.configuration.ak, "AK_OLD")
         self.write_env("BYTEPLUS_API_KEY=k\nBYTEPLUS_ACCESS_KEY=AK_NEW\nBYTEPLUS_SECRET_KEY=SK_NEW\n")
-        same_client = nodes_shared.get_client()
-        self.assertIs(same_client, client)
-        second = core_style._asset_library(same_client)
+        second = core_style._asset_library(nodes_shared.get_client())
+        # A node already running must keep signing with its original credentials.
+        self.assertEqual(core_style._asset_library(client)._api.api_client.configuration.ak, "AK_OLD")
         self.assertIsNot(second, first)
         self.assertEqual(second._api.api_client.configuration.ak, "AK_NEW")
         self.assertEqual(second._create_api.api_client.configuration.sk, "SK_NEW")
@@ -539,6 +565,14 @@ class ClientTests(IsolatedCredentials):
         third = core_style._asset_library(nodes_shared.get_client())
         self.assertIsNot(third, second)
         self.assertEqual(third._api.api_client.configuration.sk, "SK_ROTATED")
+
+    def test_running_node_without_iam_cannot_gain_new_permissions(self):
+        self.write_env("BYTEPLUS_API_KEY=k\n")
+        running = nodes_shared.get_client()
+        credentials.update_env_file({"BYTEPLUS_ACCESS_KEY": "AK", "BYTEPLUS_SECRET_KEY": "SK"})
+        self.assertEqual(nodes_assets.resolve_asset_credentials(nodes_shared.get_client())["access_key"], "AK")
+        with self.assertRaises(BytePlusException):
+            nodes_assets.resolve_asset_credentials(running)
 
     def test_speech_and_mediakit_keys(self):
         with self.assertRaisesRegex(BytePlusException, "BYTEPLUS_SEED_SPEECH_API_KEY"):
@@ -843,6 +877,12 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 400)
         self.assertFalse(os.path.exists(self.env_path))
 
+    async def test_incomplete_endpoint_write_does_not_clear_a_saved_override(self):
+        self.write_env("BYTEPLUS_SEEDANCE_2_5_ENDPOINT=ep-existing\n")
+        status, _ = await self.save({"credential": "endpoint", "endpoint": "seedance_2_5"})
+        self.assertEqual(status, 400)
+        self.assertEqual(credentials.get_setting("BYTEPLUS_SEEDANCE_2_5_ENDPOINT"), "ep-existing")
+
     async def test_endpoint_environment_conflict_and_duplicate(self):
         os.environ["BYTEPLUS_SEEDANCE_2_0_ENDPOINT"] = "ep-env"
         status, _ = await self.save({"credential": "endpoint", "endpoint": "seedance_2_0", "value": "ep-other"})
@@ -919,6 +959,16 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["region_source"], "environment")
 
+    async def test_saving_a_shadowed_key_cannot_reroute_the_active_environment_key(self):
+        os.environ["BYTEPLUS_API_KEY"] = "active"
+        self.write_env("BYTEPLUS_REGION=eu-west-1\n")
+        with mock.patch.object(credentials_routes, "check_api_key", return_value=True) as validate:
+            status, body = await self.save({"credential": "modelark", "value": "different", "region": "ap-southeast-1"})
+        self.assertEqual(status, 409)
+        self.assertIn("BYTEPLUS_API_KEY", body["error"])
+        validate.assert_not_called()
+        self.assertEqual(credentials.read_env_file(), {"BYTEPLUS_REGION": "eu-west-1"})
+
     async def test_iam_pair(self):
         status, body = await self.save({"credential": "iam", "access_key": "AK"})
         self.assertEqual(status, 400)
@@ -929,6 +979,15 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(credentials.get_asset_credentials()["secret_key"], "SK")
         status, body = await self.save({"credential": "iam", "clear": True})
         self.assertIsNone(credentials.get_asset_credentials())
+
+    async def test_save_cannot_combine_a_new_pair_with_an_old_process_override(self):
+        self.write_env("BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\n")
+        for variable, value in (("BYTEPLUS_ACCESSKEY", "AK"), ("BYTEPLUS_SESSION_TOKEN", "env-token")):
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: value}):
+                status, body = await self.save({"credential": "iam", "access_key": "AK2", "secret_key": "SK2"})
+                self.assertEqual(status, 409)
+                self.assertNotIn("env-token", json.dumps(body))
+                self.assertEqual(credentials.read_env_file()["BYTEPLUS_ACCESS_KEY"], "AK")
 
     async def test_a_new_or_removed_iam_pair_drops_the_old_session_token(self):
         self.write_env("BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\nBYTEPLUS_SESSION_TOKEN=sts-token\n")

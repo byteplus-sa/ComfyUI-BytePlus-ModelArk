@@ -16,11 +16,12 @@ Use **Nodes Manager** first. It downloads the pack from the [Comfy Registry](htt
 
 <Steps>
 
-1. If the **Get Started with a Template** dialog is open, close it. In the editor, click **Extensions** or open the **top-left menu → Extensions**. Look for the **Nodes Manager** heading.
+1. If the **Get Started with a Template** dialog is open, press **Esc** to close it. In the editor, click **Extensions** or open the **top-left menu → Extensions**. Look for the **Nodes Manager** heading.
 2. Keep **Node Pack** selected and search for **byteplus**.
 3. Choose **ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit** from **byteplus-sa** (package ID: `ComfyUI-BytePlus-ModelArk`), then click **Install**. No separate ZIP download is needed.
 4. If the pack is already installed, open its card and use **Update** when a newer release is available. Do not install a second copy.
-5. Wait for installation to finish. Click **Apply Changes** if prompted, or restart ComfyUI. Reload the editor after the restart.
+5. Wait for installation to finish and close Nodes Manager. Click **Apply Changes** if prompted. Otherwise quit and reopen Desktop or restart the ComfyUI server. Reload the editor after the restart.
+6. [Check that the pack loaded](#check-that-it-worked). If it did, skip the other installation methods.
 
 </Steps>
 
@@ -91,9 +92,10 @@ For an old SDK the message starts with *BytePlus SDK … is older than the requi
 ## Check that it worked
 
 1. Double-click the canvas to open node search and type `Seedream`. The BytePlus nodes appear under the **BytePlus ModelArk** category.
-2. Open **Settings** (the gear icon, or Ctrl+, / Cmd+,) and search for **BytePlus**. You should see a **BytePlus** page with a **Default credentials** section containing five key rows and three optional default endpoint rows for Seedance 2.0, Seedance 2.5 and Seedream 5.0 Pro.
+2. Open **Settings** (the gear icon, or Ctrl+, / Cmd+,) and search for **BytePlus**. Look for **Default credentials → ModelArk API key**. Leave the other keys and optional default endpoint IDs alone.
+3. Close Settings and [open Seed Prompt Writer](../first-run/#open-an-example-for-free) to check the graph without a key, reference files or a paid run.
 
-If the Settings page is missing, [update the pack](../update/), restart ComfyUI and reload the page.
+If the Settings page is missing, check that you restarted the same installation and [look for SDK errors](#if-the-byteplus-sdk-is-missing) in its startup console. If the pack is outdated, [update it](../update/), restart ComfyUI and reload the page.
 
 ## Classic Canvas and Nodes 2.0
 

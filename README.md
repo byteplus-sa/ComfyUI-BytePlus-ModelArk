@@ -6,6 +6,8 @@ Calls go straight to BytePlus and are billed to your BytePlus account (contract 
 
 > **Status: v0.17.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
+[Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
+
 **New in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
 
 **Previously in v0.16.0:** Credential settings, media downloads, workflow session state, and release packaging have stronger security protections. Seedream 5.5 adds six fixed 4K size presets. Existing keys and saved workflows need no migration. If you run ComfyUI remotely or share it with other users, review the [security update notes](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#security-update-in-v0160) before updating.
@@ -56,9 +58,12 @@ Full documentation, with a page for every node and template: **https://byteplus-
 
 ## Quick Start
 
-**1. Install with Nodes Manager (recommended).** In the ComfyUI editor, click **Extensions** or use the **top-left menu → Extensions**. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**. Choose **ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit** from **byteplus-sa** (`ComfyUI-BytePlus-ModelArk`) and click **Install**. Manager downloads the pack and normally installs its requirements; you do not need a ZIP.
+**1. Install with Nodes Manager (recommended).** In a [local ComfyUI installation](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/tutorials/install-comfyui/), press **Esc** if the startup **Templates** dialog is open. Click **Extensions** or use the **top-left menu → Extensions**. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**. Choose **ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit** from **byteplus-sa** (`ComfyUI-BytePlus-ModelArk`) and click **Install**. For an existing installation, use **Update** on that card if available.
 
-Already installed? Open the package card and click **Update** when a newer release is available. Wait for completion, then **Apply Changes** if prompted or restart ComfyUI, and reload the editor.
+Wait for completion and close Nodes Manager. Click **Apply Changes** if prompted. Otherwise quit and reopen Desktop or restart the ComfyUI server. Reload the editor after the restart.
+
+<details>
+<summary>Other installation options, updates and Avatar Studio</summary>
 
 The OmniHuman nodes use this same pack. For the separate **BytePlus Avatar Studio** app, also install or update `ComfyUI-BytePlus-Avatar-Studio` from **byteplus-sa** in the same search results. See the [Avatar Studio setup guide](https://github.com/byteplus-sa/ComfyUI-BytePlus-Avatar-Studio#install).
 
@@ -85,9 +90,15 @@ python -m pip install -r requirements.txt
 
 Restart ComfyUI afterwards. Your saved keys stay in `user/.env`; do not remove the `user/` folder. ZIP installs may not be recognized by Manager because they lack its `.tracking` metadata. If **Install** fails with **Install path already exists**, back up the affected extension outside `custom_nodes` with ComfyUI closed, then install through Manager. See the illustrated [Install](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/install/) and [Update](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/) guides.
 
-**2. Add your key.** Create a key in the [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey) and activate the models you want (keys and models are per region). Close any startup dialog. Click the **Settings** gear in the editor’s left sidebar and select **Other → BytePlus**. Paste the key in **ModelArk API key**, select its region and click **Save** on that row. The field clears and the status shows the key’s last four characters. A **could not be checked** message means the key was saved with its validity unknown.
+</details>
 
-**3. Load the example.** Click **Templates** in the left sidebar, then **Extensions → ComfyUI-BytePlus-ModelArk → Seedream**. Check the connections from **Load Image** through **BytePlus Seedream** to **Save Image**. If **Media input missing** appears, close the notification. In **Load Image**, click **choose file to upload** and select the [sample logo](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/course/comfyui_logo.png) or an image you own. Check its preview. Opening the template is free. Click **Run** only when you want to generate a billed image. See [Run your first template](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/first-run/) for the downloadable workflow.
+**2. Add your key.** You can skip to step 3 to inspect the example without a key. Choose your project and region in the [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey), create a key and copy it privately. Close any startup dialog. In the local single-user editor, click the **Settings** gear in the editor’s left sidebar and select **Other → BytePlus**. Paste only the key in **ModelArk API key**, select its region (`ap-southeast-1` for Singapore or `eu-west-1` for Europe) and click **Save** on that row. Leave other credentials and endpoints alone. The field clears and the status shows **set** and the source. A **could not be checked** message means the key was saved with its validity unknown.
+
+**3. Open an example for free.** Close Settings. Click **Templates** in the left sidebar, then scroll to **Extensions → ComfyUI-BytePlus-ModelArk → Seed Prompt Writer**. Look for the bookshop prompt in **BytePlus LLM**, connected to **Prompt written by Seed** and **BytePlus Seedream**, with **Save Image** on the right. No input files are needed. If the group is missing, drag [Seed Prompt Writer.json](./example_workflows/Seed%20Prompt%20Writer.json) from the installed pack's `example_workflows` folder onto the canvas.
+
+**Stop here to avoid charges.** Opening a workflow checks that the nodes load. Before pressing **Run**, activate both selected models in your key’s region. Seed Prompt Writer bills for one language request and one image.
+
+**For image editing**, open **Seedream** in the same group. Check the connections from **Load Image** through **BytePlus Seedream** to **Save Image**. If **Media input missing** appears, close the notification. In **Load Image**, click **choose file to upload** or the folder icon in Nodes 2.0 and select the [sample logo](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/course/comfyui_logo.png) or an image you own. Check its preview. Opening the template is free. Click **Run** only when you want to generate a billed image. See [Run your first template](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/first-run/) for the downloadable workflow.
 
 ## What's Included
 
@@ -103,7 +114,7 @@ Restart ComfyUI afterwards. Your saved keys stay in `user/.env`; do not remove t
 | **AI MediaKit** | vCube Video Enhance, Video Smoothness Enhance, Image Quality Enhance | AI MediaKit API key |
 | **Vision AI** | OmniHuman 2.0, OmniHuman Task Result, OmniHuman Cancel Task | Vision AI API key |
 
-The image, video, LLM and asset nodes match ComfyUI's built-in ByteDance nodes input for input, but use BytePlus model IDs. This pack's extras (parallel generations, non-blocking runs and so on) sit under each node's advanced inputs.
+The image, video, LLM and asset nodes follow ComfyUI's built-in ByteDance nodes, with BytePlus model IDs, service limits and credentials. Shared media sockets stay in place when you switch models. Find options such as parallel generations and non-blocking runs under advanced inputs.
 
 **Good to know**
 
@@ -118,7 +129,7 @@ Each BytePlus product has its own key; they are not interchangeable.
 
 | Key | Where to create it | Used by | `.env` variable |
 |---|---|---|---|
-| ModelArk API key | [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey) | Image, video, Seed Audio 1.5, LLM and asset nodes | `BYTEPLUS_API_KEY` (+ `BYTEPLUS_REGION`) |
+| ModelArk API key | [ModelArk console](https://ai.byteplus.com/ark/region:ap-southeast-1/apikey) | Seedream, Seedance, Hyper3D, Hitem3D, Seed Audio 1.5, Video Query Tasks, BytePlus LLM and asset nodes | `BYTEPLUS_API_KEY` (+ `BYTEPLUS_REGION`) |
 | Seed Speech API key | [Seed Speech console](https://console.byteplus.com/voice/new/overview?projectName=default) → Settings → API Keys (activate the services first) | Speech nodes | `BYTEPLUS_SEED_SPEECH_API_KEY` |
 | AI MediaKit API key | [AI MediaKit console](https://console.byteplus.com/vodpaas/region:vodpaas+ap-southeast-1/ai-mediakit/settings?tab=apiKey) → Settings → API key | Enhancement nodes | `BYTEPLUS_VOD_MEDIAKIT_API_KEY` |
 | Vision AI API key | [Vision AI key setup guide](https://docs.byteplus.com/en/docs/byteplus-vision/api-key-usage-instructions) | OmniHuman nodes | `BYTEPLUS_CV_API_KEY` |
@@ -130,9 +141,9 @@ Open **Settings** (gear icon, or Ctrl+, / Cmd+,), search for **BytePlus**, paste
 
 Use Settings from a local ComfyUI page in single-user mode, such as `http://127.0.0.1:8188`.
 
-- ModelArk keys are checked against BytePlus first; a wrong key is refused and nothing is saved.
+- Settings checks the key with the regional Models API without generating media. If BytePlus rejects it, the new value is not saved. If the check is inconclusive, the key is saved with a warning. Paste it again and click **Save** to repeat the check. A successful check does not confirm access to any specific model.
 - Keys are written to `user/.env` in your ComfyUI folder and take effect immediately.
-- Settings only ever shows whether a key is set and its last four characters. The row also shows where the file is (*Saved in ~/…/user/.env*).
+- Settings shows **set (saved)** for keys shorter than 12 characters. For keys of 12 or more characters it shows only the last four. The row also shows where the file is (*Saved in ~/…/user/.env*).
 - Save OmniHuman's key in **OmniHuman Vision AI API key**. Saving does not check Vision AI access, start generation or change the ModelArk region.
 
 ![Settings → BytePlus with no key yet](https://raw.githubusercontent.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/main/docs/images/settings-byteplus-not-set.jpg)
@@ -184,7 +195,9 @@ The file doesn't exist until you save a key.
 
 ### Check that it works
 
-Add **BytePlus LLM**, type `Reply with OK`, pick **Seed 2.0 Mini**, connect its output to **Preview as Text** (*Preview Any* in older ComfyUI) and press **Run**. It costs a few tokens.
+For a free check, reopen Settings to confirm the saved status and region, then [load the example](#quick-start).
+
+For an optional paid check, add **BytePlus LLM**, type `Reply with OK`, pick **Seed 2.0 Mini**, connect its output to **Preview as Text** (*Preview Any* in older ComfyUI) and press **Run**. It costs a few tokens.
 
 ![A BytePlus LLM node connected to Preview as Text: no key and no client node on the canvas](https://raw.githubusercontent.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/main/docs/images/workflow-without-client-node.jpg)
 
@@ -195,7 +208,7 @@ Change the prompt or seed between test runs: ComfyUI reuses the cached result of
 | Symptom | Fix |
 |---|---|
 | No BytePlus page in Settings | Open the top-left dropdown > Extensions > Nodes Manager, search `byteplus`, open the pack and choose Update. Restart ComfyUI and reload the page. |
-| *Invalid API Key (401)* | The key and region don't match. Pick the key's region in Settings (or set `BYTEPLUS_REGION`). |
+| *Invalid API Key (401)* | In **Settings → BytePlus**, paste the ModelArk key again, choose the region where you created it and click **Save**. If the region is locked, check the server's `BYTEPLUS_REGION` override. |
 | *No BytePlus API key is set…* | No key is set. Save one in Settings or `.env`. |
 | *Invalid X-Api-Key* on speech nodes | You used a ModelArk key. Seed Speech needs its own key. |
 | Settings says *Requests from another origin are not accepted* | Open the local ComfyUI page in single-user mode or edit the server's `user/.env`. |

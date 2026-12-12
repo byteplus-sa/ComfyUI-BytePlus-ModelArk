@@ -10,7 +10,7 @@ from comfy_api.latest import io as comfy_io
 
 from .audio_utils import build_srt, pcm16_to_audio, subtitle_segments
 from .constants import SEED_TTS_SAMPLE_RATES
-from .core_style import core_search_aliases
+from .core_style import SEEDANCE_SEED_TOOLTIP, core_search_aliases
 from .models_config import SEED_TTS_3_MODEL
 from .nodes_shared import BytePlusException, get_text, with_client
 from .nodes_speech import SPEECH_CATEGORY, SPEECH_MAX_SEED, get_speech_client
@@ -299,11 +299,12 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
                 ),
                 comfy_io.Int.Input(
                     "seed",
-                    default=0,
+                    default=42,
                     min=0,
+                    # Keep the range of saved Speech workflows, including randomized seeds.
                     max=SPEECH_MAX_SEED,
                     control_after_generate=True,
-                    tooltip="Local rerun control only; not sent to the API.",
+                    tooltip=SEEDANCE_SEED_TOOLTIP,
                 ),
             ],
             outputs=[
@@ -335,7 +336,7 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
         silence_duration=0,
         session_id="",
         ssml="",
-        seed=0,
+        seed=42,
     ) -> comfy_io.NodeOutput:
         path, body = build_tts3_request(
             text,

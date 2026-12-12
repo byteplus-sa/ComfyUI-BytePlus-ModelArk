@@ -879,6 +879,22 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(omitted.calls[0]["size"], size)
                 self.assertEqual(explicit.calls[0]["size"], size)
 
+    async def test_core_controls_alone_bind_with_v3_and_submit_one_generation(self):
+        io_api = importlib.import_module("comfy_api.latest._io")
+        node = nodes_seedream.BytePlusSeedream
+        for model, output_format in ((PRO, "jpeg"), (FLASH, "jpeg"), (V55, "png"), (LITE, None)):
+            with self.subTest(model=model):
+                live = {"model": model, "prompt": "a red apple"}
+                finalized, _, v3_data = io_api.get_finalized_class_inputs(node.INPUT_TYPES(), live)
+                for name, spec in finalized["required"].items():
+                    if name not in live:
+                        live[name] = spec[1]["default"]
+                bound = io_api.build_nested_inputs(live, v3_data)
+                fake = FakeImages()
+                await node.execute(FakeClient(fake), **bound)
+                self.assertEqual(len(fake.calls), 1)
+                self.assertEqual(fake.calls[0].get("output_format"), output_format)
+
     async def test_pro_text_to_image_request(self):
         fake, client, result = await self.run_node(
             PRO, size_preset="(2K) 2848x1600 (16:9)", seed=42, watermark=True
@@ -1198,6 +1214,28 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
 
         fake, _c, _r = await self.run_node(LITE, **{"images": {"image_1": torch.ones((1, 8, 8, 3))}})
         self.assertTrue(fake.calls[0]["image"].startswith("data:image/jpeg;base64,"))
+
+    async def test_stop_during_parallel_image_backoff_prevents_all_retries(self):
+        import threading
+        shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+        mm = comfy.model_management
+        self.addCleanup(mm.interrupt_current_processing, False)
+
+        class Throttled(Exception):
+            pass
+
+        for model in (PRO, LITE):  # URL results and streamed images
+            fake = FakeImages()
+            fake.generate = mock.Mock(side_effect=[Throttled(), Throttled(), AssertionError("unexpected retry")])
+            waiting = threading.Barrier(2, action=mm.interrupt_current_processing)
+            with (
+                self.subTest(model=model),
+                mock.patch.object(shared, "ArkRateLimitError", Throttled),
+                mock.patch.object(shared.time, "sleep", side_effect=lambda _, barrier=waiting: barrier.wait(timeout=5)),
+                self.assertRaises(mm.InterruptProcessingException),
+            ):
+                await self.run_node(model, fake=fake, generation_count=2)
+            self.assertEqual(fake.generate.call_count, 2)
 
     async def test_lite_streams_and_batches(self):
         fake, client, result = await self.run_node(
@@ -1582,7 +1620,7 @@ class LayerSeparationTests(unittest.IsolatedAsyncioTestCase):
         ]
         for options, message in cases:
             with self.subTest(options=options):
-                with mock.patch.object(nodes_seedream, "call_billed") as paid_call:
+                with mock.patch.object(nodes_seedream, "call_billed_interruptible") as paid_call:
                     with self.assertRaisesRegex(Exception, message):
                         await self.run_node([self.base_item(), leaf], model=V55, **options)
                     paid_call.assert_not_called()

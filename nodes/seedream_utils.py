@@ -7,6 +7,8 @@ import asyncio
 import base64
 import io
 import os
+import threading
+from contextlib import ExitStack
 
 import comfy.model_management
 import folder_paths
@@ -20,8 +22,7 @@ from .nodes_shared import (
     get_text,
     format_api_error,
     BytePlusException,
-    call_billed,
-    wait_interruptible,
+    call_billed_interruptible,
     safe_cat_tensors,
 )
 from .utils_download import (
@@ -218,7 +219,7 @@ def _split_rgba(tensor):
     return tensor, torch.zeros(tensor.shape[:3], dtype=tensor.dtype)
 
 
-async def request_url_images(session, ark_client, request_kwargs, idx, model_id, transparent=False):
+async def request_url_images(session, ark_client, request_kwargs, idx, model_id, transparent=False, *, stop=None):
     """
     One Seedream request with response_format="url": download
     every returned image. transparent keeps the alpha channel (RGBA tensor).
@@ -227,9 +228,7 @@ async def request_url_images(session, ark_client, request_kwargs, idx, model_id,
     download = download_url_to_rgba_tensor_async if transparent else download_url_to_image_tensor_async
     try:
         comfy.model_management.throw_exception_if_processing_interrupted()
-        response = await wait_interruptible(
-            asyncio.to_thread(call_billed, ark_client.images.generate, **request_kwargs)
-        )
+        response = await call_billed_interruptible(ark_client.images.generate, _stop=stop, **request_kwargs)
         comfy.model_management.throw_exception_if_processing_interrupted()
 
         urls = [getattr(item, "url", None) for item in (getattr(response, "data", None) or [])]
@@ -326,6 +325,9 @@ def _bbox_dict(item):
     }
 
 
+_LAYER_NAME_LOCK = threading.Lock()
+
+
 def _save_layer_pngs(filename_prefix, base, layers, output_format):
     """
     Save the base image and the original layer PNGs; return their relative
@@ -333,17 +335,36 @@ def _save_layer_pngs(filename_prefix, base, layers, output_format):
     named by position: z_index can be missing or repeated.
     """
     output_dir = folder_paths.get_output_directory()
-    full_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
-        filename_prefix, output_dir, base.width, base.height
-    )
-    os.makedirs(full_folder, exist_ok=True)
-    stem = f"{filename}_{counter:05}"
     base_ext = "png" if output_format == "png" else "jpg"
-    base_name = f"{stem}_base.{base_ext}"
-    (base if base_ext == "png" else base.convert("RGB")).save(os.path.join(full_folder, base_name))
+    # ComfyUI suggests a counter without reserving it. Claim the base before
+    # another export (possibly with a different base format) looks it up.
+    with ExitStack() as stack:
+        with _LAYER_NAME_LOCK:
+            full_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
+                filename_prefix, output_dir, base.width, base.height
+            )
+            os.makedirs(full_folder, exist_ok=True)
+            # A prior export may have used JPEG or left only some layer files.
+            existing = os.listdir(full_folder)
+            while True:
+                stem = f"{filename}_{counter:05}"
+                if any(name.startswith((f"{stem}_base.", f"{stem}_layer")) for name in existing):
+                    counter += 1
+                    continue
+                base_name = f"{stem}_base.{base_ext}"
+                try:
+                    base_file = stack.enter_context(open(os.path.join(full_folder, base_name), "xb"))
+                    break
+                except FileExistsError:
+                    counter += 1
+        if base_ext == "png":
+            base.save(base_file, format="PNG")
+        else:
+            base.convert("RGB").save(base_file, format="JPEG")
     saved = [os.path.join(subfolder, base_name)]
     for position, layer in enumerate(layers, start=1):
         layer_name = f"{stem}_layer{position:02d}.png"
-        layer.save(os.path.join(full_folder, layer_name))
+        with open(os.path.join(full_folder, layer_name), "xb") as handle:
+            layer.save(handle, format="PNG")
         saved.append(os.path.join(subfolder, layer_name))
     return saved

@@ -1,8 +1,6 @@
 import asyncio
-import ipaddress
 import json
 import re
-from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -10,6 +8,7 @@ from . import credentials
 from .constants import OMNIHUMAN_API_KEY_ENV, OMNIHUMAN_BASE_URL, OMNIHUMAN_REQ_KEY
 from .http_requests import RetryableRequestError, retry_transient, send_http_request
 from .nodes_shared import BytePlusException, get_text, send_node_text, sleep_interruptible, wait_interruptible
+from .utils_download import validate_public_url
 
 REQ_KEY = OMNIHUMAN_REQ_KEY
 SUBMIT_PATH = "/api/common/v3/submit_task_v2"
@@ -28,31 +27,10 @@ def invalid(detail):
 
 
 def validate_url(value):
-    if (
-        not isinstance(value, str)
-        or not value
-        or any(character.isspace() or ord(character) < 32 for character in value)
-    ):
-        invalid("Media URLs must be public HTTP(S) links.")
     try:
-        parsed = urlsplit(value)
-        host, port = parsed.hostname, parsed.port
+        return validate_public_url(value)
     except ValueError:
-        invalid("Media URL is malformed.")
-    if parsed.scheme not in ("http", "https") or not host or parsed.username is not None or parsed.password is not None:
         invalid("Media URLs must be public HTTP(S) links without embedded credentials.")
-    if port is not None and not 1 <= port <= 65535:
-        invalid("Media URL port is invalid.")
-    host = host.rstrip(".").lower()
-    if host == "localhost" or host.endswith((".localhost", ".local")):
-        invalid("Media URL host must be public.")
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        address = None
-    if address is not None and not address.is_global:
-        invalid("Media URL address must be public.")
-    return value
 
 
 def validate_task_id(task_id):

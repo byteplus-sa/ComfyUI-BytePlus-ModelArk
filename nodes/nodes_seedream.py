@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import math
+import threading
 
 import numpy
 import torch
@@ -67,8 +68,7 @@ from .nodes_shared import (
     GLOBAL_CATEGORY,
     BytePlusException,
     billed_ark,
-    call_billed,
-    wait_interruptible,
+    call_billed_interruptible,
     format_api_error,
     get_node_count_in_workflow,
     get_text,
@@ -588,12 +588,13 @@ class BytePlusSeedream(EndpointDefaultsRerun, comfy_io.ComfyNode):
             client, cls.hidden.unique_id, ignore_errors=node_count > 1
         )
         partial_failures = []
+        stop = threading.Event()
 
         async def _generate_single(idx, session):
             request = build_seedream_request(plan, idx)
             if plan["is_url_model"]:
                 return await request_url_images(
-                    session, billed_ark(client), request, idx, model_id, plan["preserve_alpha"]
+                    session, billed_ark(client), request, idx, model_id, plan["preserve_alpha"], stop=stop
                 )
             return await executor.stream_generation_helper(
                 session,
@@ -603,6 +604,7 @@ class BytePlusSeedream(EndpointDefaultsRerun, comfy_io.ComfyNode):
                 batch_mode,
                 generation_count,
                 partial_failures=partial_failures,
+                stop=stop,
             )
 
         tensors, metadata = await executor.run_parallel_requests(
@@ -1181,9 +1183,7 @@ class BytePlusSeedreamLayerSeparation(EndpointDefaultsRerun, comfy_io.ComfyNode)
 
         try:
             comfy.model_management.throw_exception_if_processing_interrupted()
-            response = await wait_interruptible(
-                asyncio.to_thread(call_billed, billed_ark(client).images.generate, **request)
-            )
+            response = await call_billed_interruptible(billed_ark(client).images.generate, **request)
             comfy.model_management.throw_exception_if_processing_interrupted()
         except comfy.model_management.InterruptProcessingException:
             raise

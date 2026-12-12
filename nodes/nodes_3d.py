@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import zipfile
 from urllib.parse import urlsplit
 
@@ -256,10 +257,12 @@ async def cancel_created_task(client, creation):
 
 async def submit_task(client, request):
     extra = {key: value for key, value in request.items() if key not in ("model", "content") and value is not None}
+    stop = threading.Event()
     creation = asyncio.ensure_future(
         asyncio.to_thread(
             call_billed,
             billed_ark(client).content_generation.tasks.create,
+            _stop=stop,
             model=request["model"],
             content=request["content"],
             **extra,
@@ -267,7 +270,8 @@ async def submit_task(client, request):
     )
     try:
         task = await wait_interruptible(asyncio.shield(creation))
-    except comfy.model_management.InterruptProcessingException:
+    except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
+        stop.set()
         await cancel_created_task(client, creation)
         raise
     except Exception as error:

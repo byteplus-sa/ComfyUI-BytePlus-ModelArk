@@ -92,6 +92,8 @@ class DownloadLimitError(ValueError):
 
 def download_host(url: str) -> str:
     """A diagnostic host; a media capability may be carried anywhere else in the URL."""
+    if not isinstance(url, str):
+        return "[redacted]"
     try:
         return urllib.parse.urlsplit(url).hostname or "[redacted]"
     except (TypeError, ValueError):
@@ -111,7 +113,12 @@ def describe_download_error(error: BaseException) -> str:
 
 def url_file_extension(url: str, default: str) -> str:
     """The extension of the link's path (never its query), letters and digits only."""
-    extension = os.path.splitext(urllib.parse.urlparse(url or "").path)[1][1:]
+    if not isinstance(url, str):
+        return default
+    try:
+        extension = os.path.splitext(urllib.parse.urlparse(url).path)[1][1:]
+    except ValueError:
+        return default
     return extension if extension.isascii() and extension.isalnum() else default
 
 
@@ -265,10 +272,10 @@ async def _download_to_temp_base(
     if not url:
         return (None, None)
 
-    final_path = _temp_download_path(prefix, seed, save_path_name, file_ext)
-
+    final_path = None
     keep = False
     try:
+        final_path = _temp_download_path(prefix, seed, save_path_name, file_ext)
         data = await _fetch_data_from_url_async(session, url)
         with open(final_path, "wb") as f:
             f.write(data)
@@ -280,7 +287,7 @@ async def _download_to_temp_base(
         log_msg("err_download_url", url=download_host(url), e=describe_download_error(e))
         return (None, None)
     finally:
-        if not keep:
+        if final_path and not keep:
             with contextlib.suppress(OSError):
                 os.remove(final_path)
 
@@ -308,6 +315,8 @@ async def _download_to_file_stream_async(
                 limit = MAX_MEDIA_DOWNLOAD_BYTES if max_bytes is None else max_bytes
                 async for chunk in _bounded_chunks(response, limit):
                     f.write(chunk)
+                if not f.tell():
+                    raise ValueError("Empty media download")
         return True
 
     return await _with_download_retries(attempt_once, retries)

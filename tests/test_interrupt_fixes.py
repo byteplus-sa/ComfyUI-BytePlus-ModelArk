@@ -159,6 +159,47 @@ def run_videos(client, cache, non_blocking=True, generation_count=1, text="a cat
 
 
 class VideoCreationInterruptTests(ExecutorTestCase):
+    async def test_stop_during_submission_cancels_non_blocking_tasks_before_returning(self):
+        tasks = FakeVideoTasks()
+        cache = {}
+        create = tasks.create
+
+        def create_and_stop(**kwargs):
+            task = create(**kwargs)
+            comfy.model_management.interrupt_current_processing(True)
+            return task
+
+        tasks.create = create_and_stop
+        self.addCleanup(comfy.model_management.interrupt_current_processing, False)
+        with self.assertRaises(Interrupt):
+            await run_videos(video_client(tasks), cache)
+        self.assertEqual(tasks.deleted, ["task-1"])
+        self.assertEqual(cache, {})
+
+    async def test_parallel_rate_limit_retries_all_stop_when_one_worker_observes_stop(self):
+        tasks = FakeVideoTasks()
+        waiting = threading.Barrier(2, action=comfy.model_management.interrupt_current_processing)
+        self.addCleanup(comfy.model_management.interrupt_current_processing, False)
+
+        class Throttled(Exception):
+            pass
+
+        tasks.create = mock.Mock(side_effect=[Throttled(), Throttled(), SimpleNamespace(id="unexpected")])
+        with (
+            mock.patch.object(nodes_shared, "ArkRateLimitError", Throttled),
+            mock.patch.object(nodes_shared.time, "sleep", side_effect=lambda _: waiting.wait(timeout=5)),
+            self.assertRaises(Interrupt),
+        ):
+            await run_videos(video_client(tasks), {}, generation_count=2)
+        self.assertEqual(tasks.create.call_count, 2)
+
+    async def test_interrupt_during_status_lookup_is_propagated_and_cancels_tasks(self):
+        tasks = FakeVideoTasks()
+        tasks.get = mock.Mock(side_effect=Interrupt())
+        with self.assertRaises(Interrupt):
+            await run_videos(video_client(tasks), {}, non_blocking=False)
+        self.assertEqual(tasks.deleted, ["task-1"])
+
     async def test_interrupt_during_creation_cancels_the_created_tasks(self):
         tasks = FakeVideoTasks(create_errors={2: Interrupt()})
         with self.assertRaises(Interrupt):
@@ -231,6 +272,25 @@ class NonBlockingCacheTests(ExecutorTestCase):
         self.assertEqual(first["task_ids"], ["task-1"])
         self.assertEqual(second["task_ids"], ["task-1"])
         self.assertEqual(len(tasks.created), 1)
+
+    async def test_stop_while_collecting_keeps_the_accepted_task_for_the_next_run(self):
+        tasks = FakeVideoTasks(status="succeeded")
+        client = video_client(tasks)
+        cache = {}
+        await run_videos(client, cache)
+        get = tasks.get
+
+        def get_and_stop(task_id):
+            comfy.model_management.interrupt_current_processing(True)
+            return get(task_id)
+
+        self.addCleanup(comfy.model_management.interrupt_current_processing, False)
+        with mock.patch.object(tasks, "get", side_effect=get_and_stop), self.assertRaises(Interrupt):
+            await run_videos(client, cache)
+        completed = await run_videos(client, cache)
+        self.assertEqual([task.id for task in completed], ["task-1"])
+        self.assertEqual(len(tasks.created), 1)
+        self.assertFalse(tasks.deleted)
 
     async def test_transient_status_failure_keeps_the_accepted_task(self):
         tasks = FakeVideoTasks()

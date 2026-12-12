@@ -788,6 +788,41 @@ class Seedance1BatchOutputTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(last_frame, ExecutionBlocker)
         self.assertIn("1 of 3", last_frame.message)
 
+    async def test_failed_frame_staging_does_not_discard_a_paid_video(self):
+        downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
+        tasks = self._tasks()
+        tasks[0].content.last_frame_url = "https://example.invalid/frame.png"
+        with mock.patch.object(downloads, "_temp_download_path", side_effect=PermissionError()):
+            result = await nodes_video.BytePlusVideoBase()._handle_batch_success_async(tasks, 3, None)
+        videos, frames, response = result.args
+        self.assertEqual(len(videos), 3)
+        self.assertTrue(torch.equal(frames[:1], self.frames["/tmp/cgt-1.mp4"]))
+        self.assertEqual([item["id"] for item in json.loads(response)], list(self.SEEDS))
+
+    async def test_invalid_preview_url_or_timestamp_preserves_video_and_task(self):
+        downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
+        tasks = self._tasks()
+        tasks[0].content.last_frame_url = 17
+        tasks[1].model_dump = lambda: {"id": "cgt-2", "created_at": 1700000000000}
+        with mock.patch.object(downloads, "_temp_download_path", side_effect=PermissionError()):
+            videos, frames, response = (
+                await nodes_video.BytePlusVideoBase()._handle_batch_success_async(tasks, 3, None)
+            ).args
+        self.assertEqual(len(videos), 3)
+        self.assertTrue(torch.equal(frames[:1], self.frames["/tmp/cgt-1.mp4"]))
+        records = json.loads(response)
+        self.assertEqual([item["id"] for item in records], list(self.SEEDS))
+        self.assertEqual(records[1]["created_at"], 1700000000000)
+
+    async def test_missing_result_link_keeps_task_in_recovery_response(self):
+        tasks = self._tasks()
+        tasks[0].content = None
+        result = await nodes_video.BytePlusVideoBase()._handle_batch_success_async(tasks, 3, None)
+        videos, frames, response = result.args
+        self.assertEqual(len(videos), 2)
+        self.assertTrue(torch.equal(frames[:1], self.frames["/tmp/cgt-2.mp4"]))
+        self.assertEqual([item["id"] for item in json.loads(response)], list(self.SEEDS))
+
     async def test_no_downloaded_video_blocks_the_list_outputs(self):
         async def no_video(*_args):
             return None

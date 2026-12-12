@@ -133,12 +133,14 @@ def read_env_file():
     path = env_file_path()
     try:
         stat = os.stat(path)
-        stamp = (path, stat.st_mtime_ns, stat.st_size)
+        # Atomic replacements and switched symlink targets can keep the same size and mtime.
+        stamp = (path, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
     except OSError:
         _read_cache.update(stamp=None, values={})
         return {}
-    if _read_cache["stamp"] == stamp:
-        return dict(_read_cache["values"])
+    cached = _read_cache.copy()
+    if cached["stamp"] == stamp:
+        return dict(cached["values"])
     try:
         # utf-8-sig: editors such as Notepad start the file with a BOM.
         with open(path, encoding="utf-8-sig") as handle:
@@ -157,21 +159,21 @@ def _first_value(settings, names):
     return ""
 
 
-def _find_setting(names):
+def _find_setting(names, file_values=None):
     """(value, source) from the environment or file, in that order."""
     env_value = _first_value(os.environ, names)
     if env_value:
         return env_value, "environment"
-    file_value = _first_value(read_env_file(), names)
+    file_value = _first_value(read_env_file() if file_values is None else file_values, names)
     return file_value, "file" if file_value else None
 
 
-def get_setting(*names):
+def get_setting(*names, file_values=None):
     """
     First non-empty value among the variable names: every name in the process
     environment, then every name in the .env file. Returns "" when none is set.
     """
-    return _find_setting(names)[0]
+    return _find_setting(names, file_values)[0]
 
 
 def setting_source(*names):
@@ -179,13 +181,13 @@ def setting_source(*names):
     return _find_setting(names)[1]
 
 
-def get_default_region():
+def get_default_region(file_values=None):
     """BYTEPLUS_REGION when it names a known region, else the default region."""
-    region = get_setting(REGION_ENV)
+    region = get_setting(REGION_ENV, file_values=file_values)
     return region if region in REGION_BASE_URLS else DEFAULT_REGION
 
 
-def _asset_settings():
+def _asset_settings(file_values=None):
     """Choose a complete IAM source before resolving aliases or the optional STS token."""
 
     def fields(settings):
@@ -195,16 +197,16 @@ def _asset_settings():
             "session_token": _first_value(settings, (SESSION_TOKEN_ENV,)),
         }
 
-    file_values = fields(read_env_file())
+    file_values = fields(read_env_file() if file_values is None else file_values)
     env_values = fields(os.environ)
     if any(env_values.values()):
         return env_values, "environment", file_values
     return file_values, "file" if any(file_values.values()) else None, file_values
 
 
-def get_asset_credentials():
+def get_asset_credentials(file_values=None):
     """IAM AK/SK and optional session token from one source, or None for an incomplete pair."""
-    values, _, _ = _asset_settings()
+    values, _, _ = _asset_settings(file_values)
     return values if values["access_key"] and values["secret_key"] else None
 
 
@@ -303,13 +305,14 @@ def credential_status():
     """
     path = env_file_path()
     status = {"env_file": path, "env_file_display": display_path(path), "credentials": {}}
-    iam, iam_source, iam_file = _asset_settings()
+    file_values = read_env_file()
+    iam, iam_source, iam_file = _asset_settings(file_values)
     for credential, variable in CREDENTIAL_VARS.items():
         if credential in iam:
             value, source, file_value = iam[credential], iam_source, iam_file[credential]
         else:
-            value, source = _find_setting((variable,))
-            file_value = read_env_file().get(variable, "").strip()
+            value, source = _find_setting((variable,), file_values)
+            file_value = file_values.get(variable, "").strip()
         status["credentials"][credential] = {
             "configured": bool(value),
             "source": source,
@@ -329,14 +332,14 @@ def credential_status():
         "in_file": any(iam_file.values()),
         "shadowed": iam_source == "environment" and any(iam_file.values()) and iam_file != iam,
     }
-    status["region"] = get_default_region()
+    status["region"] = get_default_region(file_values)
     # An environment variable fixes the region: the one picked in Settings would be ignored.
-    status["region_source"] = setting_source(REGION_ENV)
+    status["region_source"] = _find_setting((REGION_ENV,), file_values)[1]
     status["regions"] = list(REGION_BASE_URLS)
     status["endpoints"] = {}
     for name, variable in ENDPOINT_VARS.items():
-        value, source = _find_setting((variable,))
-        file_value = read_env_file().get(variable, "").strip()
+        value, source = _find_setting((variable,), file_values)
+        file_value = file_values.get(variable, "").strip()
         status["endpoints"][name] = {
             "configured": bool(value),
             # Do not echo arbitrary text accidentally pasted into an endpoint variable.

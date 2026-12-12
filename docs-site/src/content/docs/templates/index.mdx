@@ -5,7 +5,7 @@ description: "Ready-made workflows for the BytePlus nodes, from one image to a d
 
 import TemplateGrid from '../../../components/TemplateGrid.astro';
 
-The templates install with the pack. To open one, use ComfyUI's template browser, pick a BytePlus workflow and press **Run**. Most templates end in a Save node that keeps the result in your `output` folder. The others only show it in a preview node, so add a Save node if you want to keep it.
+Open **Templates** in the left sidebar and scroll to **Extensions → ComfyUI-BytePlus-ModelArk**. [Try Seed Prompt Writer](../get-started/first-run/) to check your installation without supplying media or running a job. Most templates end in a Save node that keeps the result in your `output` folder. The others only show it in a preview node, so add a Save node if you want to keep it.
 
 Each template needs the keys of the services it uses. The facts box at the top of every template page lists them, and [API keys](../get-started/api-keys/) shows where to create each one. Workflows contain no keys: they come from **Settings → BytePlus**.
 
@@ -15,7 +15,7 @@ Templates show current models only. The Seedance 1.0 nodes, the older Seedream 4
 
 ## Start here
 
-One template each for images (Seedream), video (Seedance 2) and language (Seed), and one that chains an image into a video. Run these first to check that your key works.
+One template each for images (Seedream), video (Seedance 2) and language (Seed), and one that chains an image into a video. If **Load Image** shows **Media input missing**, choose an image you can share with BytePlus and check the preview before running.
 
 <TemplateGrid group="Start here" />
 

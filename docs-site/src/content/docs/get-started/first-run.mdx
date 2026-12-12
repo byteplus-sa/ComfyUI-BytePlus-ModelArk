@@ -1,12 +1,26 @@
 ---
 title: "Run your first template"
-description: "Load the Seedream example, check the reference and its connections, and optionally run it with your ModelArk API key."
+description: "Check your installation with Seed Prompt Writer, then load Seedream with a reference image and optionally run it with your ModelArk key."
 ---
 
 import { Steps, Aside } from '@astrojs/starlight/components';
 import { base } from '../../../components/lib';
 
 **Opening the example is free.** You can check the installation and graph before sending a prompt. A generation uses the ModelArk key you [saved in Settings](../api-keys/) and bills your BytePlus account.
+
+## Open an example for free
+
+<Steps>
+
+1. Close Settings. Click **Templates** in the left sidebar or use **Browse Templates** in the top-left menu.
+2. Scroll down the left column to **Extensions → ComfyUI-BytePlus-ModelArk**. Manual installs may show the pack folder's name. The **Partner Nodes** group uses a different account connection.
+3. Open **Seed Prompt Writer**. Find the bookshop prompt in **BytePlus LLM**. Its output connects to **Prompt written by Seed** and **BytePlus Seedream**. **Save Image** is already connected on the right. Empty previews are expected.
+
+</Steps>
+
+**Stop here for a free check.** This graph needs no input files or key to open. If the group is missing, <a href={`${base}/workflows/seed-prompt-writer.json`} download="Seed Prompt Writer.json">download the workflow JSON</a> and drag the file onto the canvas. If ComfyUI reports missing nodes, [check the installation](../install/#check-that-it-worked).
+
+Running [Seed Prompt Writer](../../templates/seed-prompt-writer/) bills for a language request and an image. To try a single image with your own reference, open the separate Seedream example below.
 
 ## Load the Seedream example
 
@@ -15,7 +29,7 @@ import { base } from '../../../components/lib';
 1. After [installing the pack](../install/), open **Templates** in the editor’s left sidebar. A new installation may already show **Get Started with a Template**.
 2. In the template browser’s left column, scroll to **Extensions** and choose **ComfyUI-BytePlus-ModelArk**. In that group, click the card named **Seedream**.
 3. Check that the canvas shows **Load Image** connected to **BytePlus Seedream** and **BytePlus Seedream** connected to **Save Image**. If any node is missing, restart ComfyUI, reload the browser and [check the installation](../install/#check-that-it-worked).
-4. If **Media input missing** appears, close the notification. Download the <a href={`${base}/course/comfyui_logo.png`} download>sample logo (PNG)</a>. In **Load Image**, click **choose file to upload** and select the downloaded `comfyui_logo.png`, or a PNG or JPEG of your own. Confirm that the picture appears in the node.
+4. If **Media input missing** appears, close the notification. Download the <a href={`${base}/course/comfyui_logo.png`} download>sample logo (PNG)</a>. In **Load Image**, click **choose file to upload** in Classic Canvas or the folder icon beside **Select image…** in Nodes 2.0. Select the downloaded `comfyui_logo.png` or a PNG or JPEG you can share with BytePlus. Check that the intended picture appears and the missing media warning clears.
 
 </Steps>
 
@@ -37,7 +51,7 @@ A run sends your prompt to BytePlus and **bills your own BytePlus account**. No 
 
 ## Where results are saved
 
-**Save Image** and **Save Video** write to the `output` folder inside your ComfyUI folder, like any other ComfyUI output. Preview nodes show the result but do not keep it.
+With the default output folder, look in `ComfyUI/output/BytePlus/Image/` for a file starting with `Seedream`. The **Save Image** node’s `filename_prefix` sets this subfolder and name. Preview nodes show the result but do not keep it.
 
 ## If the key is missing
 
@@ -48,7 +62,7 @@ Without a key the node stops before it sends anything and the run fails with thi
 Save the key, then run again. You do not need to restart ComfyUI. The Seed Speech and AI MediaKit nodes give the same kind of message for their own keys. In the real message, the “…” is the path of your `.env` file.
 
 <Aside type="tip">
-Other common first errors: *Invalid API Key (401)* means the key and region do not match. *has not activated the model* means you must activate the model in the ModelArk console for that region.
+For *Invalid API Key (401)*, paste the key again, select the matching region and click **Save**. For *has not activated the model*, activate the model in the ModelArk console for that region.
 </Aside>
 
 ## Next steps

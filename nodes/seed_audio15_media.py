@@ -186,10 +186,10 @@ def prepare_content(options):
             content.append({"type": "audio_url", "audio_url": {"url": url}, "role": "reference_audio"})
         if mode == "audio reference" and not reference_count:
             invalid("Connect at least one reference audio clip or set its URL.")
-    tags = [int(number) for number in re.findall(r"@audio(\d+)", text, re.IGNORECASE)]
+    tags = re.findall(r"@audio(\d+)", text, re.IGNORECASE)
     if reference_count > 1 and not tags:
         invalid("Refer to the voice clips in your prompt as @audio1, @audio2, and so on, in slot order.")
-    if tags and (min(tags) < 1 or max(tags) > reference_count):
+    if any(len(tag) != 1 or not 1 <= int(tag) <= reference_count for tag in tags):
         invalid("@audioN must refer to a filled reference audio slot (1-6).")
     if mode == "image reference":
         image = options.get("reference_image")
