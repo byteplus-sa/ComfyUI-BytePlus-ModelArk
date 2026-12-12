@@ -86,15 +86,21 @@ from .nodes_shared import (
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
 )
-from .core_style import core_search_aliases, seed_input, sniff_audio_format
+from .core_style import (
+    SEED_MAX,
+    SEEDANCE_SEED_TOOLTIP,
+    checked_generation_count,
+    core_search_aliases,
+    sniff_audio_format,
+)
 from .seed_speech_voices import DEFAULT_TTS_VOICE, TTS_2_VOICE_IDS, TTS_2_VOICES
 from .speech_api import (
     SeedSpeechClient,
     b64decode_audio,
     check_code,
+    describe_speech_error,
     download_bytes,
     iter_json_objects,
-    speech_error,
     speech_poll,
     speech_post,
 )
@@ -542,7 +548,14 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
                     max=12,
                     tooltip="Pitch shift in semitones (-12 to 12).",
                 ),
-                seed_input(default=42),
+                comfy_io.Int.Input(
+                    "seed",
+                    default=42,
+                    min=0,
+                    max=SEED_MAX,
+                    control_after_generate=True,
+                    tooltip=SEEDANCE_SEED_TOOLTIP,
+                ),
                 comfy_io.Combo.Input(
                     "model",
                     options=SEED_AUDIO_MODELS,
@@ -664,6 +677,7 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
         reference_audio_3=None,
         reference_image=None,
     ) -> comfy_io.NodeOutput:
+        count = checked_generation_count(generation_count)
         reference_mode = merge_media_inputs(
             reference_mode or {},
             reference_audio_1=reference_audio_1,
@@ -711,7 +725,6 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
             content_propagator,
             propagate_id,
         )
-        count = max(1, int(generation_count or 1))
         if count > 1:
             log_msg("batch_submit_start", count=count, model=model or SEED_AUDIO_MODELS[0])
         # An interrupt cancels the other requests; other failures are collected below.
@@ -742,7 +755,7 @@ async def _seed_audio_once(speech_client, body, audio_format, sample_rate):
     response = await speech_post(speech_client, SEED_AUDIO_PATH, body, operation=operation)
     result = response.json()
     if not isinstance(result, dict):
-        raise speech_error(operation, response, message=response.text()[:300])
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
     check_code(operation, response, result.get("code"), result.get("message"))
 
     url = result.get("url") or ""
@@ -1299,20 +1312,17 @@ def _first_dict(value):
     return value if isinstance(value, dict) else {}
 
 
-def _asr_outputs(operation, response, with_labels):
-    result_body = response.json()
-    if not isinstance(result_body, dict):
-        raise BytePlusException(get_text("speech_unexpected_response", operation=operation, body=response.text()[:200]))
-    if "result" not in result_body:
-        raise BytePlusException(
-            get_text("speech_unexpected_response", operation=operation, body=response.text()[:200] or "(empty)")
-        )
-    result = _first_dict(result_body.get("result"))
+def _asr_outputs(operation, result_body, with_labels):
+    result = result_body.get("result") if isinstance(result_body, dict) else None
+    if isinstance(result, list) and result:
+        result = result[0]
+    if not isinstance(result, dict):
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
     utterances = result.get("utterances") or []
     segments = subtitle_segments(utterances)
     duration_ms = (
         _first_dict(result_body.get("audio_info")).get("duration")
-        or (result.get("additions") or {}).get("duration")
+        or _first_dict(result.get("additions")).get("duration")
         or 0
     )
     try:
@@ -1500,15 +1510,17 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
         operation = "ASR"
         if mode == "fast":
             response = await speech_post(speech_client, SEED_ASR_FAST_PATH, body, operation=operation, headers=headers)
-            if response.status_code == SPEECH_ASR_SILENT_AUDIO_CODE:
+            result_body = response.json()
+            status = response.asr_status(result_body)
+            if status == SPEECH_ASR_SILENT_AUDIO_CODE:
                 return _silent_outputs()
-            check_code(operation, response, response.status_code)
-            return _asr_outputs(operation, response, labels)
+            check_code(operation, response, status)
+            return _asr_outputs(operation, result_body, labels)
 
         task_id = str(uuid.uuid4())
         headers = {**headers, "X-Api-Request-Id": task_id}
         response = await speech_post(speech_client, SEED_ASR_SUBMIT_PATH, body, operation=operation, headers=headers)
-        check_code(operation, response, response.status_code)
+        check_code(operation, response, response.asr_status(response.json()))
         log_msg("asr_task_submitted", task_id=task_id)
         return await _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
 
@@ -1566,15 +1578,14 @@ async def _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
             headers=headers,
             poll_seconds=SPEECH_ASR_POLL_SECONDS,
         )
-        status = response.status_code
+        result_body = response.json()
+        status = response.asr_status(result_body)
         if status in SPEECH_ASR_PENDING_CODES:
             continue
         if status == SPEECH_ASR_SILENT_AUDIO_CODE:
             return _silent_outputs()
         check_code(operation, response, status)
-        if status is None and not isinstance((response.json() or {}).get("result"), (dict, list)):
-            raise speech_error(operation, response)
-        return _asr_outputs(operation, response, labels)
+        return _asr_outputs(operation, result_body, labels)
 
 
 # Voice cloning (Voice Replication 2.0)
@@ -1726,7 +1737,11 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
             status = result.get("status")
             if status == SEED_VOICE_FAILED_STATUS:
                 raise BytePlusException(
-                    get_text("voice_clone_failed", speaker=speaker, message=result.get("message") or "training failed")
+                    get_text(
+                        "voice_clone_failed",
+                        speaker=speaker,
+                        message=describe_speech_error(None, result.get("message")),
+                    )
                 )
             if status == SEED_VOICE_NOT_FOUND_STATUS and waited:
                 raise BytePlusException(get_text("voice_clone_not_found", speaker=speaker))

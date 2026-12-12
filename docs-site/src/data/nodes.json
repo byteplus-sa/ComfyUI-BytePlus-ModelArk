@@ -146,7 +146,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
         "default": 1,
@@ -156,7 +156,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "File format of the generated image. A transparent background needs png.",
         "default": "jpeg",
@@ -168,7 +168,7 @@
        {
         "name": "background",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "transparent: edit one reference image that has an alpha channel (connect its mask to reference_mask) and return a PNG with transparency, also as the mask output. Needs output_format png.",
         "default": "opaque",
@@ -264,7 +264,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
         "default": 1,
@@ -274,7 +274,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "File format of the generated image. A transparent background needs png.",
         "default": "jpeg",
@@ -286,7 +286,7 @@
        {
         "name": "background",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "transparent: edit one reference image that has an alpha channel (connect its mask to reference_mask) and return a PNG with transparency, also as the mask output. Needs output_format png.",
         "default": "opaque",
@@ -409,7 +409,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
         "default": 1,
@@ -521,7 +521,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
         "default": 1,
@@ -642,7 +642,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
         "default": 1,
@@ -757,7 +757,7 @@
        {
         "name": "generation_count",
         "type": "integer",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Number of separate generations to run in parallel.",
         "default": 1,
@@ -767,7 +767,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "File format of the generated image. A transparent background needs png.",
         "default": "png",
@@ -956,7 +956,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Format of the base image. Layers are always PNG.",
         "default": "png",
@@ -968,7 +968,7 @@
        {
         "name": "save_layers",
         "type": "on/off",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Also save the base image and the original layer PNGs to the output folder.",
         "default": false
@@ -976,7 +976,7 @@
        {
         "name": "filename_prefix",
         "type": "text",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Output folder prefix for the files written when save_layers is on.",
         "default": "BytePlus/Layers/Seedream"
@@ -1039,7 +1039,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Format of the base image. Layers are always PNG.",
         "default": "png",
@@ -1051,7 +1051,7 @@
        {
         "name": "save_layers",
         "type": "on/off",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Also save the base image and the original layer PNGs to the output folder.",
         "default": false
@@ -1059,7 +1059,7 @@
        {
         "name": "filename_prefix",
         "type": "text",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Output folder prefix for the files written when save_layers is on.",
         "default": "BytePlus/Layers/Seedream"
@@ -1133,7 +1133,7 @@
        {
         "name": "output_format",
         "type": "choice",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Format of the base image. Layers are always PNG.",
         "default": "png",
@@ -1145,7 +1145,7 @@
        {
         "name": "save_layers",
         "type": "on/off",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Also save the base image and the original layer PNGs to the output folder.",
         "default": false
@@ -1153,7 +1153,7 @@
        {
         "name": "filename_prefix",
         "type": "text",
-        "required": true,
+        "required": false,
         "advanced": true,
         "tooltip": "Output folder prefix for the files written when save_layers is on.",
         "default": "BytePlus/Layers/Seedream"
@@ -1704,7 +1704,7 @@
    {
     "name": "generation_count",
     "type": "integer",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
     "default": 1,
@@ -1714,7 +1714,7 @@
    {
     "name": "non_blocking",
     "type": "on/off",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
@@ -3060,24 +3060,6 @@
     "default": false
    },
    {
-    "name": "generation_count",
-    "type": "integer",
-    "required": true,
-    "advanced": true,
-    "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
-    "default": 1,
-    "min": 1,
-    "max": 16
-   },
-   {
-    "name": "non_blocking",
-    "type": "on/off",
-    "required": true,
-    "advanced": true,
-    "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
-    "default": false
-   },
-   {
     "name": "reference_images",
     "type": "group of inputs",
     "required": false,
@@ -3159,6 +3141,24 @@
      "audio_10"
     ],
     "min": 0
+   },
+   {
+    "name": "generation_count",
+    "type": "integer",
+    "required": false,
+    "advanced": true,
+    "tooltip": "Number of separate generations to run in parallel. With several, generation N uses seed + N so the results differ.",
+    "default": 1,
+    "min": 1,
+    "max": 16
+   },
+   {
+    "name": "non_blocking",
+    "type": "on/off",
+    "required": false,
+    "advanced": true,
+    "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
+    "default": false
    }
   ],
   "outputs": [
@@ -3222,7 +3222,7 @@
    {
     "name": "generation_count",
     "type": "integer",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Number of separate generations to run in parallel.",
     "default": 1,
@@ -3232,7 +3232,7 @@
    {
     "name": "non_blocking",
     "type": "on/off",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
@@ -4180,6 +4180,10 @@
   "category": "BytePlus ModelArk/Audio",
   "description": "Generate full-scene audio, clone up to six reference voices, create audio for a video, translate Chinese or English video into 30 target languages, or separate audio tracks. Uses the ModelArk API key, not the Seed Speech key. Each run submits one billed synchronous request. Cancel stops local waiting only; accepted work may continue and be billed. Use only authorized media.",
   "search_aliases": [
+   "ByteDance Seed Audio 1.5",
+   "ByteDance Seed Audio 1.5 Video to Audio",
+   "ByteDance Seed Audio 1.5 Video Translation",
+   "ByteDance Seed Audio 1.5 Stem Separation",
    "Seed Audio 1.5",
    "audio generation",
    "video dubbing",
@@ -4213,7 +4217,7 @@
         "type": "text",
         "required": true,
         "advanced": false,
-        "tooltip": "Describe voices, language, delivery, music and effects, including the exact lines to speak. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
+        "tooltip": "Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
         "default": "",
         "multiline": true
        }
@@ -4227,7 +4231,7 @@
         "type": "text",
         "required": true,
         "advanced": false,
-        "tooltip": "Describe voices, language, delivery, music and effects, including the exact lines to speak. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
+        "tooltip": "Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
         "default": "",
         "multiline": true
        },
@@ -4289,7 +4293,7 @@
         "type": "text",
         "required": true,
         "advanced": false,
-        "tooltip": "Describe voices, language, delivery, music and effects, including the exact lines to speak. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
+        "tooltip": "Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
         "default": "",
         "multiline": true
        },
@@ -4311,7 +4315,7 @@
         "type": "text",
         "required": true,
         "advanced": false,
-        "tooltip": "Describe voices, language, delivery, music and effects, including the exact lines to speak. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
+        "tooltip": "Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
         "default": "",
         "multiline": true
        },
@@ -4478,7 +4482,7 @@
         "type": "text",
         "required": true,
         "advanced": false,
-        "tooltip": "Describe voices, language, delivery, music and effects, including the exact lines to speak. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
+        "tooltip": "Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
         "default": "Separate this audio into three tracks: all vocals, background music, and sound effects.",
         "multiline": true
        },
@@ -5069,8 +5073,7 @@
     "tooltip": "Seed controls whether the node should re-run; results are non-deterministic regardless of seed.",
     "default": 42,
     "min": 0,
-    "max": 2147483647,
-    "step": 1
+    "max": 2147483647
    },
    {
     "name": "reference_audio_1",
@@ -5700,7 +5703,9 @@
   "display_name": "BytePlus Seed Speech TTS 3",
   "category": "BytePlus ModelArk/Speech",
   "description": "Generate speech with dola-seed-tts-3.0, TTS 3 preset or authorized cloned voices, and optional subtitles.",
-  "search_aliases": [],
+  "search_aliases": [
+   "ByteDance Seed TTS 3.0"
+  ],
   "keys": [
    "Seed Speech API key"
   ],
@@ -5711,7 +5716,7 @@
     "type": "text",
     "required": true,
     "advanced": false,
-    "tooltip": "Up to 10000 characters. Leave empty when using ssml.",
+    "tooltip": "Up to 10000 characters. Write words to speak outside delivery tags such as [laughs]. Leave empty when using ssml.",
     "default": "",
     "multiline": true
    },
@@ -6419,7 +6424,7 @@
     "type": "integer",
     "required": true,
     "advanced": false,
-    "tooltip": "",
+    "tooltip": "Pitch shift in semitones.",
     "default": 0,
     "min": -12,
     "max": 12
@@ -7487,7 +7492,14 @@
   "display_name": "BytePlus OmniHuman 2.0",
   "category": "BytePlus ModelArk/OmniHuman",
   "description": "Generate an avatar video from one image and speech audio using OmniHuman 2.0. Requires a separate Vision AI key. Paid work; use only authorized media. Connected media needs Comfy.org storage. Interruption stops local waiting, not remote processing.",
-  "search_aliases": [],
+  "search_aliases": [
+   "ByteDance Talking Avatar",
+   "OmniHuman",
+   "lip sync",
+   "talking head",
+   "talking photo",
+   "avatar"
+  ],
   "keys": [
    "Vision AI API key"
   ],
@@ -7976,9 +7988,16 @@
     "default": ""
    },
    {
+    "name": "image",
+    "type": "IMAGE",
+    "required": false,
+    "advanced": false,
+    "tooltip": "Image to register as a personal asset. Leave unconnected to use image_url instead."
+   },
+   {
     "name": "image_url",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Public HTTPS URL of the image, used instead of the image input: sent straight to CreateAsset without a Comfy.org upload.",
     "default": ""
@@ -7986,7 +8005,7 @@
    {
     "name": "group_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Used when group_id is empty: the virtual portrait (AIGC) group, matched by exact name and created if missing. Use one group per person.",
     "default": "ComfyUI Virtual Portraits"
@@ -7994,7 +8013,7 @@
    {
     "name": "asset_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Name of the new asset.",
     "default": "ComfyUI portrait"
@@ -8002,7 +8021,7 @@
    {
     "name": "project_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "ModelArk project that holds the asset library.",
     "default": "default"
@@ -8010,17 +8029,10 @@
    {
     "name": "wait_until_active",
     "type": "on/off",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Wait (up to 10 min) until the asset is Active and can be used in Seedance.",
     "default": true
-   },
-   {
-    "name": "image",
-    "type": "IMAGE",
-    "required": false,
-    "advanced": false,
-    "tooltip": "Image to register as a personal asset. Leave unconnected to use image_url instead."
    }
   ],
   "outputs": [
@@ -8075,9 +8087,16 @@
     "default": ""
    },
    {
+    "name": "video",
+    "type": "VIDEO",
+    "required": false,
+    "advanced": false,
+    "tooltip": "Video to register as a personal asset. Leave unconnected to use video_url instead."
+   },
+   {
     "name": "video_url",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Public HTTPS URL of the video (mp4/mov), used instead of the video input: sent straight to CreateAsset without a Comfy.org upload.",
     "default": ""
@@ -8085,7 +8104,7 @@
    {
     "name": "group_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Used when group_id is empty: the virtual portrait (AIGC) group, matched by exact name and created if missing. Use one group per person.",
     "default": "ComfyUI Virtual Portraits"
@@ -8093,7 +8112,7 @@
    {
     "name": "asset_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Name of the new asset.",
     "default": "ComfyUI video"
@@ -8101,7 +8120,7 @@
    {
     "name": "project_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "ModelArk project that holds the asset library.",
     "default": "default"
@@ -8109,17 +8128,10 @@
    {
     "name": "wait_until_active",
     "type": "on/off",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Wait (up to 10 min) until the asset is Active and can be used in Seedance.",
     "default": true
-   },
-   {
-    "name": "video",
-    "type": "VIDEO",
-    "required": false,
-    "advanced": false,
-    "tooltip": "Video to register as a personal asset. Leave unconnected to use video_url instead."
    }
   ],
   "outputs": [
@@ -8172,9 +8184,16 @@
     "default": ""
    },
    {
+    "name": "audio",
+    "type": "AUDIO",
+    "required": false,
+    "advanced": false,
+    "tooltip": "Audio to register as a personal asset (2-30 s). Leave unconnected to use audio_url instead."
+   },
+   {
     "name": "audio_url",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Public HTTPS URL of a .wav or .mp3 file, used instead of the audio input: sent straight to CreateAsset without a Comfy.org upload.",
     "default": ""
@@ -8182,7 +8201,7 @@
    {
     "name": "group_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Used when group_id is empty: the virtual portrait (AIGC) group, matched by exact name and created if missing. Use one group per person.",
     "default": "ComfyUI Virtual Portraits"
@@ -8190,7 +8209,7 @@
    {
     "name": "asset_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Name of the new asset.",
     "default": "ComfyUI audio"
@@ -8198,7 +8217,7 @@
    {
     "name": "project_name",
     "type": "text",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "ModelArk project that holds the asset library.",
     "default": "default"
@@ -8206,17 +8225,10 @@
    {
     "name": "wait_until_active",
     "type": "on/off",
-    "required": true,
+    "required": false,
     "advanced": true,
     "tooltip": "Wait (up to 10 min) until the asset is Active and can be used in Seedance.",
     "default": true
-   },
-   {
-    "name": "audio",
-    "type": "AUDIO",
-    "required": false,
-    "advanced": false,
-    "tooltip": "Audio to register as a personal asset (2-30 s). Leave unconnected to use audio_url instead."
    }
   ],
   "outputs": [

@@ -326,18 +326,18 @@ class SchemaTests(unittest.TestCase):
         # Core's inputs, then our extras
         # (the FLF extras are optional so they follow core's optional frame inputs in the UI too).
         cases = {
-            nodes_seedance2.BytePlusSeedance2TextToVideo: (["model", "seed", "watermark", *EXTRAS], []),
+            nodes_seedance2.BytePlusSeedance2TextToVideo: (["model", "seed", "watermark"], EXTRAS),
             nodes_seedance2.BytePlusSeedance2FirstLastFrame: (
                 ["model", "seed", "watermark"],
                 ["first_frame", "last_frame", "first_frame_asset_id", "last_frame_asset_id", *EXTRAS],
             ),
             nodes_seedance2.BytePlusSeedance2Reference: (
-                ["model", "seed", "watermark", *EXTRAS],
-                ["reference_images", "reference_videos", "reference_audios"],
+                ["model", "seed", "watermark"],
+                ["reference_images", "reference_videos", "reference_audios", *EXTRAS],
             ),
             nodes_seedance2.BytePlusSeedanceDraftToFinal: (
-                ["draft_task_id", "watermark", *EXTRAS],
-                ["resolution"],
+                ["draft_task_id", "watermark"],
+                [*EXTRAS, "resolution"],
             ),
         }
         for node_cls, (required, optional) in cases.items():
@@ -465,14 +465,13 @@ class SchemaTests(unittest.TestCase):
         ):
             with self.subTest(node=node_cls.NODE_ID):
                 _info, req, opt = v1_inputs(node_cls)
+                self.assertEqual(list(req), ["group_id"])
                 self.assertEqual(
-                    list(req),
-                    ["group_id", url_input, "group_name", "asset_name", "project_name", "wait_until_active"],
+                    list(opt), [media, url_input, "group_name", "asset_name", "project_name", "wait_until_active"]
                 )
-                self.assertEqual(list(opt), [media])
                 self.assertFalse(req["group_id"][1].get("advanced", False))
                 for name in (url_input, "group_name", "asset_name", "project_name", "wait_until_active"):
-                    self.assertTrue(req[name][1]["advanced"], name)
+                    self.assertTrue(opt[name][1]["advanced"], name)
                 schema = node_cls.define_schema()
                 self.assertEqual([i.id for i in schema.inputs][:2], [media, "group_id"])
 
@@ -484,12 +483,13 @@ class SchemaTests(unittest.TestCase):
         except Exception as e:  # pragma: no cover - depends on the ComfyUI checkout
             self.skipTest(f"core ByteDance nodes unavailable: {e}")
         core_names = set()
-        for module in (core, core_llm):
-            for name in dir(module):
-                obj = getattr(module, name)
-                if isinstance(obj, type) and name.startswith("ByteDance") and hasattr(obj, "define_schema"):
-                    schema = obj.define_schema()
-                    core_names.add(schema.display_name)
+        current_names = set()
+        for extension in (core.ByteDanceExtension(), core_llm.ByteDanceLLMExtension()):
+            for node in asyncio.run(extension.get_node_list()):
+                schema = node.define_schema()
+                core_names.add(schema.display_name)
+                if not schema.is_deprecated:
+                    current_names.add(schema.display_name)
         ours = {}
         for module_name in (
             "nodes_seedream",
@@ -499,12 +499,18 @@ class SchemaTests(unittest.TestCase):
             "nodes_seed",
             "nodes_speech",
             "nodes_mediakit",
+            "nodes_seed_tts3",
+            "nodes_seed_audio15",
+            "nodes_omnihuman",
         ):
             module = importlib.import_module(f"{PACKAGE_NAME}.nodes.{module_name}")
             for node in getattr(module, "NODES", []):
                 ours[node.define_schema().node_id] = node.define_schema()
         speech = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_speech")
         ours["BytePlusSeedAudio"] = speech.BytePlusSeedAudio.define_schema()
+        # Detect newly registered upstream nodes even when no local mapping exists yet.
+        aliases = {alias for schema in ours.values() for alias in schema.search_aliases or []}
+        self.assertFalse(current_names - aliases, f"Missing partner node aliases: {current_names - aliases}")
         core_style = importlib.import_module(f"{PACKAGE_NAME}.nodes.core_style")
         for node_id, core_name in core_style.CORE_DISPLAY_NAMES.items():
             with self.subTest(node=node_id):
@@ -2189,6 +2195,15 @@ class DraftToFinalTests(_ExecutorHarness):
             await self.run_node(self.D2F, draft_task_id="cgt-draft-1", resolution="4k")
         self.assertEqual(self.submitted[0]["model"], "dreamina-seedance-2-5-260627")
 
+    async def test_single_draft_rejects_an_out_of_range_billed_count_before_lookup(self):
+        with (
+            mock.patch.object(nodes_seedance2, "describe_drafts") as lookup,
+            self.assertRaisesRegex(nodes_seedance2.BytePlusException, "generation_count"),
+        ):
+            await self.run_node(self.D2F, draft_task_id="cgt-draft", generation_count=17)
+        lookup.assert_not_awaited()
+        self.assertFalse(self.submitted)
+
     async def test_several_drafts_render_one_final_each(self):
         self.draft("dreamina-seedance-2-5-260628", "cgt-a")
         self.draft("dreamina-seedance-2-5-260628", "cgt-b")
@@ -2400,7 +2415,13 @@ class CreateAssetTests(unittest.IsolatedAsyncioTestCase):
                 {"image": image(640, 640), "image_url": "https://x/a.png"},
                 "not both",
             ),
-            (nodes_assets.BytePlusCreateImageAsset, {"image_url": "http://x/a.png"}, "HTTPS"),
+            (nodes_assets.BytePlusCreateImageAsset, {"image_url": "http://x/a.png?signature=private-example"}, "HTTPS"),
+            (nodes_assets.BytePlusCreateImageAsset, {"image_url": "https://"}, "image_url"),
+            (
+                nodes_assets.BytePlusCreateVideoAsset,
+                {"video_url": "https://x:wrong/a.mp4?token=private-example"},
+                "HTTPS",
+            ),
             (nodes_assets.BytePlusCreateImageAsset, {"image_url": "https://x/a.mp4"}, "needs image"),
             (nodes_assets.BytePlusCreateVideoAsset, {}, "Connect the video input or set video_url"),
             (nodes_assets.BytePlusCreateVideoAsset, {"video": FakeVideo(), "video_url": "https://x/a.mp4"}, "not both"),
@@ -2411,7 +2432,11 @@ class CreateAssetTests(unittest.IsolatedAsyncioTestCase):
                 {"audio": sine_audio(3), "audio_url": "https://x/a.mp3"},
                 "not both",
             ),
-            (nodes_assets.BytePlusCreateAudioAsset, {"audio_url": "https://x/a.ogg"}, ".wav or .mp3"),
+            (
+                nodes_assets.BytePlusCreateAudioAsset,
+                {"audio_url": "https://x/a.ogg?signature=private-example"},
+                ".wav or .mp3",
+            ),
             (nodes_assets.BytePlusCreateAudioAsset, {"audio_url": "https://x/a.mp4"}, "needs audio"),
         ]
         for node_cls, inputs, message in cases:
@@ -2419,6 +2444,7 @@ class CreateAssetTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(Exception) as ctx:
                     await self.create(node_cls, group_id="g1", **inputs)
                 self.assertIn(message, str(ctx.exception))
+                self.assertNotIn("private-example", str(ctx.exception))
         self.assertEqual(self.calls, [])
 
     async def test_image_validations(self):

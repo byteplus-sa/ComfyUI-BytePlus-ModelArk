@@ -1,6 +1,14 @@
 # ComfyUI core's ByteDance partner nodes — comparison notes
 
-Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.py` (+ `apis/bytedance.py` pydantic models). They call BytePlus **through the Comfy.org proxy** and bill Comfy credits; this pack calls ModelArk **directly** with the user's key. Core usually adds new Seedream/Seedance models quickly, so its code is a useful early signal for payload fields, limits and error codes. Read on 2026-10-18 from ComfyUI v0.41.0 (98cc0bf; last ByteDance change still 9f932548f, 2026-09-25; all parity tests pass). Deliberate gap: core's `seed-audio-1.0-multilingual` model option is not offered (the API ignores the model name, checked live 2026-10-18). Core has no BytePlus 3D nodes; the closest are its Rodin nodes (`nodes_rodin.py`, Deemos API via the Comfy.org proxy), whose File3D output convention the 3D nodes follow. Core's retired models are deleted outright; core's partner-proxy Idempotency-Key (a8686f2b3) has no ModelArk equivalent, which is why paid calls here never auto-retry (`nodes_shared.call_billed`).
+Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.py` (+ `apis/bytedance.py` pydantic models). They call BytePlus **through the Comfy.org proxy** and bill Comfy credits; this pack calls ModelArk **directly** with the user's key. Core usually adds new Seedream/Seedance models quickly, so its code is a useful early signal for payload fields, limits and error codes. Deliberate gap: core's `seed-audio-1.0-multilingual` model option is not offered (the API ignores the model name, checked live 2026-10-18). Core has no BytePlus 3D nodes; the closest are its Rodin nodes (`nodes_rodin.py`, Deemos API via the Comfy.org proxy), whose File3D output convention the 3D nodes follow. ModelArk has no equivalent of core's proxy Idempotency-Key (a8686f2b3). The pack retries a billed SDK call only when ModelArk explicitly returns a rate-limit error (`nodes_shared.call_billed`).
+
+## Partner-node comparison, December 12, 2026
+
+Read on 2026-12-12 against official [release v0.48.0](https://github.com/Comfy-Org/ComfyUI/tree/96489a738aa2b10cf8505d63348543d5d9e0595a/comfy_api_nodes) and [master](https://github.com/Comfy-Org/ComfyUI/tree/35415aed11de69d5aee991790e29648e3dabfacd/comfy_api_nodes). The live parity tests check the registered ByteDance and Seed LLM extensions. Each current partner node has a searchable BytePlus counterpart, including the four Audio 1.5 operations on the pack's mode selector. Core added Seed3D 3.0 and reverted it before the checked master revision. [Upstream revert](https://github.com/Comfy-Org/ComfyUI/commit/9cdcb79fe64a)
+
+Seedream, Layer Separation, Seedance and Create Asset accept prompts that omit BytePlus batching, output and asset-management controls. Their documented defaults still apply. The pack retains the widget positions used by saved workflows, including the resolution selector appended to Draft to Final. Current Flash options are MP4/MOV, up to 10 image, five video and five audio references, and a 720p ceiling. These supersede the historical November 16 comparison. Lifted media sockets, direct-service models, limits and extra outputs continue to follow the BytePlus contracts below.
+
+Seed TTS 3 shares core's speed, volume and pitch controls, rejects a plain-text prompt containing only delivery tags or punctuation before synthesis, and suppresses incomplete SRT when the last cue trails the audio by more than five seconds. The direct node accounts for its explicit trailing-silence control. It retains the native voice IDs and language codes, opt-in subtitles, selectable PCM rate, SSML, custom voice and session inputs, and its published output order of audio, alignment JSON, SRT and session ID. The raw alignment remains available for inspection when SRT is incomplete. [Core TTS 3 addition](https://github.com/Comfy-Org/ComfyUI/commit/c43d1de3ed96) · [Native streaming contract](https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3-0-http-streaming)
 
 ## Seedream size parity, December 8, 2026
 
@@ -89,23 +97,31 @@ gh api repos/Comfy-Org/ComfyUI/contents/comfy_api_nodes/nodes_bytedance.py --jq 
 gh api "repos/Comfy-Org/ComfyUI/commits?path=comfy_api_nodes/nodes_bytedance.py&per_page=15" --jq '.[] | "\(.commit.author.date[:10]) \(.sha[:9]) \(.commit.message|split("\n")[0])"'
 ```
 
+## Seed Audio 1.5 and Talking Avatar, December 12, 2026
+
+ComfyUI v0.48.0 and master at `35415aed1` expose four Seed Audio 1.5 nodes. Their generation, video-to-audio, translation and stem-separation names all find the shipped BytePlus node. Its six modes, fixed media sockets, direct Singapore ModelArk contract and list of tracks in provider order are documented in the [Seed Audio 1.5 guide](../../../docs-site/src/content/docs/nodes/seed-audio-1-5.mdx). Keep the BytePlus video limits, opt-in subtitles and video, and single paid submission. Do not copy the proxy's automatic generation retry or infer support for its voice presets. Shared controls include pitch, speech rate, translation languages and dialogue enhancement. Multi-voice prompts require reference tags and glossaries allow up to 20 pairs. [Upstream Audio 1.5](https://github.com/Comfy-Org/ComfyUI/commit/07ba321a6)
+
+Core's Talking Avatar maps to BytePlus OmniHuman 2.0. Image, audio, prompt and the first VIDEO output correspond. The BytePlus schema keeps flat optional media sockets for URL-only inputs, an opt-in workflow recovery path, a fixed local rerun seed, and the direct Vision AI watermark default. Task ID and redacted response follow the video. A failed task is terminal. An unusable result link blocks only video collection so the accepted ID can still be saved. [Upstream Talking Avatar](https://github.com/Comfy-Org/ComfyUI/commit/ce24002cb)
+
 ## Endpoints
 
 Core: `/proxy/byteplus/api/v3/images/generations`, `/proxy/byteplus/api/v3/contents/generations/tasks` (+ `/{id}`); Seedance 2.x status via `/proxy/byteplus-seedance2/…`. Strip `/proxy/byteplus` → native ModelArk path under `https://ark.<region>.bytepluses.com/api/v3`.
 
-## Model IDs (core, 2026-09-27) vs this pack
+## Image and video model IDs on December 12, 2026
 
 | Core | This pack (`models_config.py`) |
 |---|---|
+| `seedream-5-5-261028` | `dola-seedream-5-5-261028` |
 | `seedream-5-0-pro-260628` | `dola-seedream-5-0-pro-260628` |
-| `seedream-5-0-flash-260915` (added 2026-09-24) | — not yet |
+| `seedream-5-0-flash-260915` | `dola-seedream-5-0-flash-260915` |
 | `seedream-5-0-260128` (5.0 lite) | same |
 | `seedream-4-5-251128`, `seedream-4-0-250828` | same |
 | `dreamina-seedance-2-5-260628` (+ "Draft" variant = same ID with `draft`) | same |
-| — | `dreamina-seedance-2-5-flash-261115` |
+| `dreamina-seedance-2-5-flash-261115` | same |
 | `dreamina-seedance-2-0-260128`, `-fast-260128` | same |
 | `dreamina-seedance-2-0-mini` (undated) | `dreamina-seedance-2-0-mini-260615` |
-| `seedance-1-5-pro-251215`, `seedance-1-0-pro-250528`, `seedance-1-0-pro-fast-251015` | same |
+| `seedance-1-0-pro-250528`, `seedance-1-0-pro-fast-251015` | same |
+| `seedance-1-5-pro-251215` | retired on BytePlus, available in Video Query Tasks |
 
 Core's IDs are Comfy.org proxy aliases. The native BytePlus IDs carry BytePlus prefixes — e.g. Seedream 5.0 Pro is `dola-seedream-5-0-pro-260628` on BytePlus ("Dola" = BytePlus international prefix; Volcengine uses `doubao-`). **Never copy an ID from core; confirm it with `arkcli models list --modality image|video` (needs `arkcli auth login`) or the BytePlus model list.**
 

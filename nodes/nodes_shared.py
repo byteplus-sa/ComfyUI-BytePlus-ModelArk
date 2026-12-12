@@ -234,11 +234,11 @@ def format_api_error(e):
 
 def check_api_key(api_key: str, base_url: str):
     """
-    Ask the region's endpoint about the API key: False when it is rejected
-    (401/403), None when nothing is known about it (unreachable, redirect,
-    408, 429, 5xx), True for any other answer (the endpoint did not refuse it).
-    Checked live 2026-10-18 (ap-southeast-1 /api/v3): a valid key gets 200,
-    a malformed or missing key 401.
+    Check the key with the region's authenticated, read-only Models API.
+    A successful response confirms it, 401/403 rejects it, and other responses
+    leave it unchecked. In Singapore on 2026-12-12 the same valid key returned
+    200 for /models and 404 for the bare API root.
+    https://docs.byteplus.com/en/docs/ModelArk/models-api
     """
     from .http_requests import send_http_request
 
@@ -246,15 +246,13 @@ def check_api_key(api_key: str, base_url: str):
         return None
     try:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        status, _, _ = asyncio.run(send_http_request("GET", base_url, headers, None, 10))
+        status, _, _ = asyncio.run(send_http_request("GET", f"{base_url}/models", headers, None, 10))
     except Exception as e:
         logger.error("API key validation error: %s", type(e).__name__)
         return None
     if status in (401, 403):
         return False
-    if 300 <= status < 400 or status in (408, 429) or status >= 500:
-        return None
-    return True
+    return True if 200 <= status < 300 else None
 
 
 def _normalize_expire_seconds(expire_seconds):

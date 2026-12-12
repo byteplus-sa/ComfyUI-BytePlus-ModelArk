@@ -50,12 +50,26 @@ class SpeechResponse:
 
     @property
     def logid(self):
-        return self.headers.get("x-tt-logid", "")
+        value = self.headers.get("x-tt-logid", "")
+        return value if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) else ""
 
     @property
     def status_code(self):
         """X-Api-Status-Code (ASR), as int, or None."""
         return _as_int(self.headers.get("x-api-status-code"))
+
+    def asr_status(self, body):
+        """Read the ASR status before consuming even a partially populated result."""
+        status = self.status_code
+        if status is not None and status not in SPEECH_SUCCESS_CODES:
+            return status
+        if isinstance(body, dict):
+            for source in (body.get("error"), body.get("header"), body):
+                if isinstance(source, dict):
+                    code = _as_int(source.get("code", source.get("status_code")))
+                    if code is not None and code not in SPEECH_SUCCESS_CODES:
+                        return code
+        return status
 
     def text(self):
         return self.body.decode("utf-8", errors="replace")
@@ -75,7 +89,7 @@ def _as_int(value):
 
 
 def describe_speech_error(code, message, status=None):
-    """Readable text for a Seed Speech error code/message, or the message itself."""
+    """Use provider details to select guidance without exposing free-form response text."""
     message = str(message or "").strip()
     lowered = message.lower()
     if status == 401 or code == 45000010 or ("api" in lowered and "key" in lowered and "invalid" in lowered):
@@ -89,15 +103,16 @@ def describe_speech_error(code, message, status=None):
     if code == 55000031:
         return plain_text("speech_err_busy")
     if code == 45000001:
-        return f"{plain_text('speech_err_params')}: {message}" if message else plain_text("speech_err_params")
+        return plain_text("speech_err_params")
     if code == 45000002:
         return plain_text("speech_err_empty_input_audio")
     if code == 45000151:
         return plain_text("speech_err_audio_format")
+    if code is None and "snr too low" in lowered:
+        return SPEECH_ERROR_TEXT[45001112]
     if code in SPEECH_ERROR_TEXT:
-        text = SPEECH_ERROR_TEXT[code]
-        return f"{text} ({message})" if message and message.lower() not in text.lower() else text
-    return message or "no error message"
+        return SPEECH_ERROR_TEXT[code]
+    return plain_text("speech_err_provider")
 
 
 def speech_error(operation, response=None, code=None, message=None):
@@ -115,7 +130,7 @@ def speech_error(operation, response=None, code=None, message=None):
         if code is None:
             code = response.status_code
         if message is None:
-            message = response.headers.get("x-api-message") or response.text()[:300]
+            message = response.headers.get("x-api-message")
     logid = response.logid if response is not None else ""
     return BytePlusException(
         get_text(
@@ -123,7 +138,7 @@ def speech_error(operation, response=None, code=None, message=None):
             operation=operation,
             status=status,
             code=code if code is not None else "-",
-            message=describe_speech_error(code, message, status),
+            message=describe_speech_error(code, message if isinstance(message, str) else "", status),
             logid=f" (log ID: {logid})" if logid else "",
         )
     )

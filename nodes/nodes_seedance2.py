@@ -40,6 +40,7 @@ from .constants import (
 )
 from .core_style import (
     NonBlockingRerun,
+    checked_generation_count,
     core_search_aliases,
     last_frame_batch_output,
     raise_if_output_linked,
@@ -472,7 +473,7 @@ async def _generate(cls, client, model, label, content, prompt, ratio, seed, wat
 
 def _extras(generation_count, non_blocking):
     return {
-        "generation_count": int(generation_count or 1),
+        "generation_count": checked_generation_count(generation_count),
         "non_blocking": bool(non_blocking),
     }
 
@@ -859,6 +860,7 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
         generation_count=1,
         non_blocking=False,
     ) -> comfy_io.NodeOutput:
+        extras = _extras(generation_count, non_blocking)
         label = _selected_label(model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
@@ -872,7 +874,7 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
             ratio=model.get("ratio"),
             seed=seed,
             watermark=watermark,
-            extras=_extras(generation_count, non_blocking),
+            extras=extras,
         )
 
 
@@ -883,10 +885,6 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
-        extras = video_extra_inputs()
-        for extra in extras:
-            # Optional like core's frame inputs, so the extras stay after them in the UI.
-            extra.optional = True
         return comfy_io.Schema(
             node_id=cls.NODE_ID,
             display_name="BytePlus Seedance 2.5 First-Last-Frame to Video",
@@ -924,7 +922,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
                 ),
                 seed_input(),
                 watermark_input(),
-                *extras,
+                *video_extra_inputs(),
             ],
             outputs=_generation_outputs(),
             hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt],
@@ -945,6 +943,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         generation_count=1,
         non_blocking=False,
     ) -> comfy_io.NodeOutput:
+        extras = _extras(generation_count, non_blocking)
         label = _selected_label(model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
@@ -1011,7 +1010,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
             ratio=request_ratio,
             seed=seed,
             watermark=watermark,
-            extras=_extras(generation_count, non_blocking),
+            extras=extras,
         )
 
 
@@ -1071,6 +1070,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             reference_videos=reference_videos,
             reference_audios=reference_audios,
         )
+        extras = _extras(generation_count, non_blocking)
         label = _selected_label(model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
@@ -1220,7 +1220,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             ratio=model.get("ratio"),
             seed=seed,
             watermark=watermark,
-            extras=_extras(generation_count, non_blocking),
+            extras=extras,
         )
 
 
@@ -1343,6 +1343,7 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
                     "reviewed. A draft can be rendered for 7 days after it was created.",
                 ),
                 watermark_input(),
+                # Keep the shipped widget positions when loading saved drafts.
                 *video_extra_inputs(seeded=False),
                 comfy_io.Combo.Input(
                     "resolution",
@@ -1374,10 +1375,13 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
         draft_ids = _parse_draft_task_ids(draft_task_id)
         if not draft_ids:
             raise BytePlusException(get_text("err_draft_task_id_empty"))
+        # Multiple explicit IDs each render once, independent of the count widget.
+        if len(draft_ids) == 1:
+            generation_count = checked_generation_count(generation_count)
+        content, count = build_draft_final_content(draft_ids, generation_count)
         model_key, model_id, first_task = await describe_drafts(client, draft_ids)
         resolution = draft_final_resolution(model_key, resolution)
         model_id = request_model_id(model_id)
-        content, count = build_draft_final_content(draft_ids, int(generation_count or 1))
         extra_api_params = {"resolution": resolution, "watermark": bool(watermark)}
         output_format = str(getattr(first_task, "output_format", "") or "")
         if output_format and output_format != "mp4":

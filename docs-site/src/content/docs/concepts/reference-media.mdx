@@ -13,6 +13,8 @@ Seedance 2.5 and 2.0 can follow reference images, videos and audio. There are th
 | Paste an asset ID or `asset://` link | Put it in an `asset_N` input. | The private asset library for new assets. |
 | Paste a public `https://` link | Put it in an `asset_N` input. | A link BytePlus can reach. |
 
+ComfyUI stores URLs pasted into widgets in workflow JSON and queue history. Error details can also show them under `current_inputs`. Anyone with a signed URL can use it until it expires. Use a connected media input or a private asset ID when you plan to share the workflow or its diagnostics.
+
 ## Connected images and audio
 
 Connected images and audio are sent inside the request itself. Nothing is uploaded anywhere else.

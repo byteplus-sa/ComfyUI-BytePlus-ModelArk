@@ -28,7 +28,7 @@ You use the same Seed Speech API key in **Settings > BytePlus**, and each synthe
 
 ### Notes on inputs
 
-- **Text or SSML:** enter up to 10,000 characters in `text`, or leave it empty and supply complete `ssml` in advanced inputs. Provide exactly one, never both. Supported SSML tags depend on the service version.
+- **Text or SSML:** enter up to 10,000 characters in `text`, or leave it empty and supply complete `ssml` in advanced inputs. In plain text, write the spoken words outside delivery tags such as `[laughs]`. A prompt containing only tags or punctuation stops before synthesis. Supported SSML tags depend on the service version.
 - **Voice:** choose from this node's TTS 3 presets. `custom_speaker_id` overrides `voice` when filled; use an authorized TTS 3-compatible ID enabled for your account. Browse the official [TTS 3 voice list](https://docs.byteplus.com/en/docs/byteplusvoice/voicelist-3-0).
 - **Delivery:** put one instruction per line in `instructions`, such as "Warm and natural". Each non-empty line becomes a native instruction, not spoken text or the older node's `context_text`; support depends on the voice.
 - **Speech controls:** `speed` and `volume` are multipliers from 0.5 to 2.0, with 1.0 unchanged, not the older node's `speech_rate` and `loudness_rate` percentages. `pitch` takes whole numbers from -12 to 12, with 0 unchanged.
@@ -42,7 +42,7 @@ You use the same Seed Speech API key in **Settings > BytePlus**, and each synthe
 ### Notes on outputs
 
 - The service streams newline-delimited JSON (JSONL), but this node accumulates the full response before returning ComfyUI `AUDIO`. It does not play audio chunks as they arrive and returns no partial audio from an invalid or incomplete stream.
-- `subtitles_json` contains `raw` alignments with word timings and normalized `segments`. `srt` uses those segment timings, not a separate cue for every word. Without returned timings, both lists are empty and `srt` is empty.
+- `subtitles_json` contains `raw` alignments with word timings and normalized `segments`. `srt` uses those segment timings, not a separate cue for every word. If timings stop more than five seconds before the audio ends, `srt` is empty. The node subtracts any trailing silence requested with `silence_duration` before this check. You can inspect partial timings in `subtitles_json`.
 - `session_id` comes from the service and lets you link the next request to the conversation. It is not a task ID or a way to recover failed audio.
 
 ## Limits and tips

@@ -24,6 +24,7 @@ from byteplussdkarkruntime.types.images.images import (
 
 from .constants import MIN_ASPECT_RATIO, MAX_ASPECT_RATIO
 from .core_style import (
+    checked_generation_count,
     core_search_aliases,
     SEED_MAX,
     generation_count_input,
@@ -229,8 +230,6 @@ def _seedream_model_inputs(model):
         )
 
     # This pack's extras.
-    if caps.get("prompt_modes"):
-        inputs.append(_standard_prompt_optimization_input())
     inputs.append(generation_count_input(seeded=caps.get("send_seed", True)))
     if model in URL_MODELS:
         output_formats = caps.get("output_formats", ["jpeg", "png"])
@@ -241,6 +240,7 @@ def _seedream_model_inputs(model):
                 "output_format",
                 options=output_formats,
                 default=output_formats[0],
+                optional=True,
                 tooltip="File format of the generated image. A transparent background needs png.",
                 advanced=True,
             )
@@ -250,6 +250,7 @@ def _seedream_model_inputs(model):
                 comfy_io.Combo.Input(
                     "background",
                     options=backgrounds,
+                    optional=True,
                     default=backgrounds[0],
                     tooltip=(
                         "transparent: edit one reference image that has an alpha channel "
@@ -270,6 +271,8 @@ def _seedream_model_inputs(model):
                     ),
                 )
             )
+    if caps.get("prompt_modes"):
+        inputs.append(_standard_prompt_optimization_input())
     if caps.get("safety_identifier"):
         inputs.append(_safety_identifier_input())
     return inputs
@@ -367,6 +370,12 @@ def _check_aspect_ratio(tensor, error_key, **kwargs):
         raise BytePlusException(get_text(error_key, ratio=ratio, **kwargs))
 
 
+def _optional_value(options, name, default):
+    # ComfyUI supplies None for omitted optional children of a DynamicCombo.
+    value = options.get(name)
+    return default if value is None else value
+
+
 def build_seedream_plan(model_config, prompt):
     """
     Validate the inputs of one run like core's ByteDanceSeedreamNodeV3 and
@@ -419,9 +428,11 @@ def build_seedream_plan(model_config, prompt):
             raise BytePlusException(get_text("seedream_err_ref_dimensions", index=index))
 
     output_formats = caps.get("output_formats", ["jpeg", "png"])
-    output_format = model_config.get("output_format", output_formats[0])
+    output_format = _optional_value(model_config, "output_format", output_formats[0])
     backgrounds = caps.get("backgrounds", ["opaque", "transparent"])
     background = model_config.get("background", backgrounds[0])
+    if model != SEEDREAM_5_5 and background is None:
+        background = backgrounds[0]
     if is_url_model and output_format not in output_formats:
         raise BytePlusException(get_text("seedream_err_output_format", model=model, format=output_format))
     if is_url_model and background not in backgrounds:
@@ -464,7 +475,7 @@ def build_seedream_plan(model_config, prompt):
         "seed": int(model_config.get("seed", 42)) if caps.get("send_seed", True) else None,
         "watermark": bool(model_config.get("watermark", False)),
         "fail_on_partial": bool(model_config.get("fail_on_partial", False)) and caps["batch"],
-        "generation_count": max(1, int(model_config.get("generation_count", 1))),
+        "generation_count": checked_generation_count(model_config.get("generation_count")),
         "output_format": output_format,
         "transparent": transparent,
         "preserve_alpha": is_url_model and output_format == "png" and background != "opaque",
@@ -717,8 +728,6 @@ def _layer_separation_inputs(model):
             ),
         ]
     )
-    if caps.get("prompt_modes"):
-        inputs.append(_standard_prompt_optimization_input())
     inputs.extend(
         [
             # This pack's extras.
@@ -726,23 +735,28 @@ def _layer_separation_inputs(model):
                 "output_format",
                 options=["png", "jpeg"],
                 default="png",
+                optional=True,
                 tooltip="Format of the base image. Layers are always PNG.",
                 advanced=True,
             ),
             comfy_io.Boolean.Input(
                 "save_layers",
                 default=False,
+                optional=True,
                 tooltip="Also save the base image and the original layer PNGs to the output folder.",
                 advanced=True,
             ),
             comfy_io.String.Input(
                 "filename_prefix",
                 default="BytePlus/Layers/Seedream",
+                optional=True,
                 tooltip="Output folder prefix for the files written when save_layers is on.",
                 advanced=True,
             ),
         ]
     )
+    if caps.get("prompt_modes"):
+        inputs.append(_standard_prompt_optimization_input())
     if caps.get("layer_max_images"):
         inputs.extend([
             comfy_io.Boolean.Input(
@@ -1124,7 +1138,7 @@ class BytePlusSeedreamLayerSeparation(EndpointDefaultsRerun, comfy_io.ComfyNode)
         size = model.get("size", "auto")
         if size not in SEEDREAM_LAYER_SIZES:
             raise BytePlusException(get_text("seedream_err_size_preset", model=label, preset=size))
-        output_format = model.get("output_format", "png")
+        output_format = _optional_value(model, "output_format", "png")
         if output_format not in ("png", "jpeg"):
             raise BytePlusException(get_text("seedream_err_output_format", model=label, format=output_format))
         raise_if_model_unavailable_in_region(client, model_id)
@@ -1196,7 +1210,7 @@ class BytePlusSeedreamLayerSeparation(EndpointDefaultsRerun, comfy_io.ComfyNode)
         if model.get("save_layers", False):
             saved = await asyncio.to_thread(
                 _save_layer_pngs,
-                model.get("filename_prefix", "BytePlus/Layers/Seedream"),
+                _optional_value(model, "filename_prefix", "BytePlus/Layers/Seedream"),
                 base_rgba,
                 layers_rgba,
                 output_format,

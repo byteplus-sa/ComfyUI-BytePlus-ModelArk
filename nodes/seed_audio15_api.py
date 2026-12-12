@@ -188,6 +188,8 @@ def build_request(
                 for entry in entries
             ):
                 invalid("Glossaries must be a JSON array of nonempty source/target pairs.")
+            if len(entries) > 20:
+                invalid("Use at most 20 glossary pairs.")
             config["glossaries"] = entries
         if custom_subtitle_url:
             config["custom_subtitle"] = {"format": "srt", "url": custom_subtitle_url}

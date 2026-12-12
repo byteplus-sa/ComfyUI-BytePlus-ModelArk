@@ -10,6 +10,7 @@ from comfy_api.latest import io as comfy_io
 
 from .audio_utils import build_srt, pcm16_to_audio, subtitle_segments
 from .constants import SEED_TTS_SAMPLE_RATES
+from .core_style import core_search_aliases
 from .models_config import SEED_TTS_3_MODEL
 from .nodes_shared import BytePlusException, get_text, with_client
 from .nodes_speech import SPEECH_CATEGORY, SPEECH_MAX_SEED, get_speech_client
@@ -63,6 +64,8 @@ def build_tts3_request(
     text, ssml = _text(text, "text"), _text(ssml, "ssml")
     if bool(text) == bool(ssml) or len(text) > 10000:
         raise _invalid("text / ssml", "tts3_input_text")
+    if text and not any(char.isalnum() for char in re.sub(r"\[[^\]]*\]", "", text)):
+        raise _invalid("text", "tts3_input_spoken_words")
     custom_speaker_id = _text(custom_speaker_id, "custom_speaker_id")
     voice_id = custom_speaker_id or _text(voice, "voice")
     if (
@@ -203,10 +206,14 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
             node_id="BytePlusSeedTTS3",
             display_name="BytePlus Seed Speech TTS 3",
             category=SPEECH_CATEGORY,
+            search_aliases=core_search_aliases("BytePlusSeedTTS3"),
             description="Generate speech with dola-seed-tts-3.0, TTS 3 preset or authorized cloned voices, and optional subtitles.",
             inputs=[
                 comfy_io.String.Input(
-                    "text", multiline=True, default="", tooltip="Up to 10000 characters. Leave empty when using ssml."
+                    "text",
+                    multiline=True,
+                    default="",
+                    tooltip="Up to 10000 characters. Write words to speak outside delivery tags such as [laughs]. Leave empty when using ssml.",
                 ),
                 comfy_io.Combo.Input(
                     "voice",
@@ -233,7 +240,7 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
                 ),
                 comfy_io.Float.Input("speed", default=1.0, min=0.5, max=2.0, step=0.05),
                 comfy_io.Float.Input("volume", default=1.0, min=0.5, max=2.0, step=0.05),
-                comfy_io.Int.Input("pitch", default=0, min=-12, max=12),
+                comfy_io.Int.Input("pitch", default=0, min=-12, max=12, tooltip="Pitch shift in semitones."),
                 comfy_io.Combo.Input(
                     "sample_rate",
                     options=SEED_TTS_SAMPLE_RATES,
@@ -358,10 +365,15 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
         )
         pcm, alignments, session_id = parse_tts3_stream(response, speech_client.api_key)
         segments = subtitle_segments(alignments)
+        # A final event can contain complete audio with timings for only the first part.
+        # Keep raw timings for inspection and exclude explicitly requested trailing silence.
+        speech_ms = len(pcm) * 1000 / (2 * int(sample_rate)) - body["silence_duration"]
+        last_cue_ms = max((segment["end_ms"] for segment in segments), default=0)
+        srt = build_srt(segments) if speech_ms - last_cue_ms <= 5000 else ""
         return comfy_io.NodeOutput(
             await asyncio.to_thread(pcm16_to_audio, pcm, int(sample_rate)),
             json.dumps({"raw": alignments, "segments": segments}, ensure_ascii=False),
-            build_srt(segments),
+            srt,
             session_id,
         )
 

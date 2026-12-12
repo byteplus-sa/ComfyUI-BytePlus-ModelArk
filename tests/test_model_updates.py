@@ -1372,17 +1372,25 @@ class SeedAudioTests(SpeechTestBase):
 
     async def test_error_codes_are_readable(self):
         self.serve(
-            (200, {"X-Tt-Logid": "log-7"}, {"code": 45000001, "message": "text_prompt is invalid"}),
+            (200, {"X-Tt-Logid": "log-7"}, {"code": 45000001, "message": "text_prompt is invalid: private prompt"}),
             (401, {}, {"code": 45000010, "message": "Invalid X-Api-Key"}),
         )
         with self.assertRaises(nodes_shared.BytePlusException) as ctx:
             await self._run()
         message = str(ctx.exception)
         self.assertTrue(message.startswith("[BytePlus] "))
-        self.assertIn("Invalid request parameters: text_prompt is invalid", message)
+        self.assertIn("Invalid request parameters", message)
+        self.assertIn("45000001", message)
+        self.assertNotIn("private prompt", message)
         self.assertIn("log-7", message)
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "ModelArk API keys do not work"):
             await self._run()
+
+    async def test_linked_generation_count_cannot_exceed_the_billing_limit(self):
+        fake = self.serve()
+        with self.assertRaisesRegex(self.nodes.BytePlusException, "generation_count"):
+            await self._run(generation_count=17)
+        self.assertFalse(fake.calls)
 
     async def test_generation_count_runs_parallel_requests_into_list_outputs(self):
         fake = self.serve(*[(200, {}, self._wav_payload())] * 3)
@@ -2073,11 +2081,12 @@ class SeedVoiceCloneTests(SpeechTestBase):
     async def test_training_failure_and_error_codes(self):
         self.serve(
             (200, {}, {"code": 0, "status": 1}),
-            (200, {}, {"code": 0, "status": 3, "message": "SNR too low"}),
+            (200, {}, {"code": 0, "status": 3, "message": "SNR too low: private voice transcript"}),
             (400, {"X-Tt-Logid": "L1"}, {"code": 45001123, "message": "upload quota exhausted"}),
         )
-        with self.assertRaisesRegex(nodes_shared.BytePlusException, "SNR too low"):
+        with self.assertRaisesRegex(nodes_shared.BytePlusException, "SNR check failed") as caught:
             await self._run()
+        self.assertNotIn("private voice transcript", str(caught.exception))
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "no training attempts left"):
             await self._run()
 
@@ -2098,11 +2107,73 @@ class SpeechRobustnessTests(SpeechTestBase):
                 self.client, "seed-tts-2.0", "Hi", "en_female_stokie_uranus_bigtts"
             )
 
-    async def test_asr_rejects_bodies_without_result(self):
-        self.serve((200, {}, "<html>gateway</html>"), (200, {"X-Api-Status-Code": "20000000"}, ""))
-        for _ in range(2):
-            with self.assertRaisesRegex(nodes_shared.BytePlusException, "unexpected response"):
-                await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-fast", audio_url="https://x/a.wav")
+    async def test_asr_rejects_malformed_results_without_reporting_transcript_content(self):
+        marker = "private speech content"
+        for model in ("seed-asr-fast", "seed-asr-2.0"):
+            for payload in (
+                marker,
+                [marker],
+                {"text": marker},
+                {"result": marker},
+                {"message": marker},
+                {"header": {}},
+            ):
+                with self.subTest(model=model, payload=type(payload).__name__):
+                    responses = [(200, {}, payload)]
+                    if model == "seed-asr-2.0":
+                        responses.insert(0, (200, {"X-Api-Status-Code": "20000000"}, {}))
+                    self.serve(*responses)
+                    with (
+                        mock.patch.object(self.nodes, "sleep_interruptible"),
+                        self.assertRaisesRegex(nodes_shared.BytePlusException, "unexpected response") as caught,
+                    ):
+                        await self.nodes.BytePlusSeedASR.execute(self.client, model, audio_url="https://x/a.wav")
+                    self.assertNotIn(marker, str(caught.exception))
+
+    async def test_asr_result_list_and_structured_service_error_without_http_status_header(self):
+        self.serve(
+            (200, {}, {"audio_info": [{"duration": 1000}], "result": [{"text": "Hello.", "utterances": []}]}),
+        )
+        result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-fast", audio_url="https://x/a.wav")
+        self.assertEqual(result.result, ("Hello.", "[]", "", 1.0))
+        self.serve(
+            (200, {"X-Api-Status-Code": "20000000"}, {}),
+            (200, {}, {"header": {"code": 45000151, "message": "unsupported format"}}),
+        )
+        with (
+            mock.patch.object(self.nodes, "sleep_interruptible"),
+            self.assertRaisesRegex(nodes_shared.BytePlusException, "code 45000151.*audio format"),
+        ):
+            await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.0", audio_url="https://x/a.wav")
+
+    async def test_speech_transport_keeps_unstructured_responses_out_of_errors(self):
+        self.serve((502, {"X-Tt-Logid": "https://example.org/private-trace"}, "private speech content"))
+        with self.assertRaises(nodes_shared.BytePlusException) as caught:
+            await self.api.speech_post(self.client, "/test", {}, operation="TTS")
+        self.assertIn("502", str(caught.exception))
+        self.assertNotIn("private", str(caught.exception))
+
+    async def test_asr_body_error_precedes_partial_result_and_stops_at_submission(self):
+        marker = "private transcript"
+        payload = {"error": {"status_code": 59999999, "message": marker}, "result": {"text": marker}}
+        for model in ("seed-asr-fast", "seed-asr-2.0"):
+            with self.subTest(model=model):
+                transport = self.serve((200, {"X-Api-Status-Code": "20000000"}, payload))
+                with self.assertRaisesRegex(nodes_shared.BytePlusException, "59999999") as caught:
+                    await self.nodes.BytePlusSeedASR.execute(self.client, model, audio_url="https://x/a.wav")
+                self.assertEqual(len(transport.calls), 1)
+                self.assertNotIn(marker, str(caught.exception))
+
+    async def test_asr_body_only_pending_then_silence(self):
+        transport = self.serve(
+            (200, {}, {"code": 0}),
+            (200, {}, {"header": {"code": "20000002"}}),
+            (200, {}, {"header": {"code": "20000003"}}),
+        )
+        with mock.patch.object(self.nodes, "sleep_interruptible"):
+            result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.0", audio_url="https://x/a.wav")
+        self.assertEqual(result.result, ("", "[]", "", 0.0))
+        self.assertEqual(len(transport.calls), 3)
 
     def test_asr_format_language_and_context_rules(self):
         build = self.nodes.build_asr_request

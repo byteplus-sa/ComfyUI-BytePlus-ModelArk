@@ -116,6 +116,37 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
         translation = inputs["mode"].options[4]
         self.assertNotIn("text_prompt", {item.id for item in translation.inputs})
 
+    def test_shared_controls_and_output_types_match_official_audio_nodes(self):
+        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        ours = self.nodes.BytePlusSeedAudio15.define_schema()
+        controls = {field.id: field for field in ours.inputs}
+        translation = next(option for option in controls["mode"].options if option.key == "video translation")
+        controls.update({field.id: field for field in translation.inputs})
+        outputs = {field.display_name: field.io_type for field in ours.outputs}
+        # The shipped node groups the four partner tasks by mode. Tracks retain provider order.
+        for node, output_names in (
+            (core.ByteDanceSeedAudio15Node, ["audio", "srt"]),
+            (core.ByteDanceSeedAudio15VideoToAudioNode, ["video", "audio", "srt"]),
+            (core.ByteDanceSeedAudio15VideoTranslationNode, ["video", "audio", "srt", "source_srt"]),
+            (core.ByteDanceSeedAudio15StemSeparationNode, ["audio", "audio", "audio"]),
+        ):
+            partner = node.define_schema()
+            self.assertIn(partner.display_name, ours.search_aliases)
+            self.assertEqual([outputs[name] for name in output_names], [field.io_type for field in partner.outputs])
+            for field in partner.inputs:
+                if field.id in ("speech_rate", "pitch_rate", "seed"):
+                    local = controls[field.id]
+                    self.assertEqual((local.min, local.max, local.default), (field.min, field.max, field.default))
+                elif field.id == "dialogue_enhancement":
+                    self.assertEqual(
+                        (controls[field.id].options, controls[field.id].default), (field.options, field.default)
+                    )
+                elif field.id == "target_language":
+                    self.assertEqual(
+                        set(controls[field.id].options), {core.SEED_AUDIO_15_LANGUAGES[name] for name in field.options}
+                    )
+                    self.assertEqual(controls[field.id].default, core.SEED_AUDIO_15_LANGUAGES[field.default])
+
     def test_text_request_matches_native_contract(self):
         self.assertEqual(
             self.build(),
@@ -273,6 +304,12 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
                 "custom_subtitle_url": "https://media.example.com/a.srt",
                 "glossaries": '[{"source":"a","target":"b"}]',
             },
+            {
+                "mode": "audio reference",
+                "text_prompt": "Two people say hello.",
+                "ref_audio_1_url": "https://example.com/one.wav",
+                "ref_audio_2_url": "https://example.com/two.wav",
+            },
             {"mode": "image reference", "text_prompt": "Hello"},
             {"mode": "stem separation", "text_prompt": "Separate", "audio_url": "http://127.0.0.1/a.wav"},
             {"mode": "video to audio", "text_prompt": "Hello", "video_url": "https://user:secret@example.com/a.mp4"},
@@ -309,6 +346,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             {"target_language": "xx"},
             {"source_language": "fr"},
             {"dialogue_enhancement": "max"},
+            {"glossaries": json.dumps([{"source": "a", "target": "b"}] * 21)},
             {"glossaries": "not json"},
             {"glossaries": "{}"},
             {"glossaries": '[{"source":"","target":"b"}]'},

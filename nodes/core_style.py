@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import os
 import socket
+from numbers import Integral
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -79,6 +80,17 @@ def watermark_input(tooltip="Whether to add a watermark to the video.", optional
     )
 
 
+def checked_generation_count(value):
+    """Validate connected counts before scheduling billed requests."""
+    if value is None:
+        return 1
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        count = int(value)
+        if 1 <= count <= MAX_GENERATION_COUNT:
+            return count
+    raise BytePlusException(get_text("err_generation_count", maximum=MAX_GENERATION_COUNT))
+
+
 def generation_count_input(seeded=True):
     """seeded=False for a node that sends no seed (Draft to Final): generation N then has no seed + N."""
     tooltip = "Number of separate generations to run in parallel."
@@ -90,6 +102,7 @@ def generation_count_input(seeded=True):
         min=1,
         max=MAX_GENERATION_COUNT,
         tooltip=tooltip,
+        optional=True,
         advanced=True,
     )
 
@@ -106,6 +119,7 @@ def video_extra_inputs(include_offline=False, seeded=True):
             comfy_io.Boolean.Input(
                 "enable_offline_inference",
                 default=False,
+                optional=True,
                 tooltip="Use the flex (offline) service tier: lower price, results within 48 hours.",
                 advanced=True,
             )
@@ -116,6 +130,7 @@ def video_extra_inputs(include_offline=False, seeded=True):
             comfy_io.Boolean.Input(
                 "non_blocking",
                 default=False,
+                optional=True,
                 tooltip=("Submit the task and return at once; run the node again to collect the finished video."),
                 advanced=True,
             ),
@@ -139,7 +154,10 @@ CORE_DISPLAY_NAMES = {
     "BytePlusCreateImageAsset": "ByteDance Create Image Asset",
     "BytePlusCreateVideoAsset": "ByteDance Create Video Asset",
     "BytePlusSeed": "ByteDance Seed",
+    "BytePlusSeedTTS3": "ByteDance Seed TTS 3.0",
     "BytePlusSeedAudio": "ByteDance Seed Audio 1.0",
+    "BytePlusSeedAudio15": "ByteDance Seed Audio 1.5",
+    "BytePlusOmniHuman": "ByteDance Talking Avatar",
     "BytePlusVideoEnhance": "ByteDance vCube Video Enhance",
 }
 
@@ -224,7 +242,7 @@ def raise_if_output_linked(cls, output_index, reason):
         raise BytePlusException(get_text("err_output_linked", reason=reason, consumers=", ".join(consumers)))
 
 
-def _validate_reference_url(url):
+def validate_reference_url(url, field="Reference link"):
     from .utils_download import validate_public_url
 
     try:
@@ -232,7 +250,7 @@ def _validate_reference_url(url):
         if urlparse(url).scheme != "https":
             raise aiohttp.InvalidURL("HTTPS required")
     except aiohttp.InvalidURL:
-        raise BytePlusException(get_text("err_reference_url_invalid")) from None
+        raise BytePlusException(get_text("err_reference_url_invalid", field=field)) from None
     return url
 
 
@@ -249,7 +267,7 @@ def split_reference_value(value):
         raise BytePlusException(get_text("err_reference_value_multiple", value="[redacted]"))
     lowered = text.lower()
     if lowered.startswith("https://"):
-        return ("url", _validate_reference_url(text))
+        return ("url", validate_reference_url(text))
     if lowered.startswith(ASSET_URI_PREFIX):
         asset_id = text[len(ASSET_URI_PREFIX) :]
     elif "://" in text:
@@ -326,7 +344,7 @@ async def _probe_request(session, method, url, headers=None):
 
 async def _reference_target_is_public(url):
     try:
-        _validate_reference_url(url)
+        validate_reference_url(url)
     except BytePlusException:
         return False
     return await _host_is_public(urlparse(url).hostname)

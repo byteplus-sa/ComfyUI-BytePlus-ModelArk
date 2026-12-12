@@ -508,8 +508,20 @@ class CheckApiKeyTests(unittest.TestCase):
         ):
             return nodes_shared.check_api_key("key", nodes_shared.REGION_BASE_URLS["ap-southeast-1"])
 
-    def test_any_answer_that_does_not_refuse_the_key_is_accepted(self):
-        for status in (200, 204, 404):
+    def test_validation_uses_the_authenticated_models_endpoint_in_the_selected_region(self):
+        http_requests = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
+        for base_url in nodes_shared.REGION_BASE_URLS.values():
+            with (
+                self.subTest(base_url=base_url),
+                mock.patch.object(http_requests, "send_http_request", return_value=(200, {}, b'{"data":[]}')) as send,
+            ):
+                self.assertIs(nodes_shared.check_api_key("key", base_url), True)
+                method, url, headers, body, _ = send.await_args.args
+                self.assertEqual((method, url, body), ("GET", f"{base_url}/models", None))
+                self.assertEqual(headers["Authorization"], "Bearer key")
+
+    def test_successful_responses_confirm_the_key(self):
+        for status in (200, 204):
             with self.subTest(status=status):
                 self.assertIs(self.check(status), True)
 
@@ -518,8 +530,8 @@ class CheckApiKeyTests(unittest.TestCase):
             with self.subTest(status=status):
                 self.assertIs(self.check(status), False)
 
-    def test_timeouts_rate_limits_and_server_errors_leave_the_key_unchecked(self):
-        for status in (301, 302, 307, 308, 408, 429, 500, 502, 503):
+    def test_inconclusive_responses_leave_the_key_unchecked(self):
+        for status in (301, 302, 307, 308, 400, 404, 405, 408, 429, 500, 502, 503):
             with self.subTest(status=status):
                 self.assertIsNone(self.check(status))
 

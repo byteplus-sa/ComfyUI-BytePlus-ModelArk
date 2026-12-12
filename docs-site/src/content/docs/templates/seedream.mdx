@@ -5,13 +5,14 @@ template_file: Seedream.json
 ---
 
 import TemplateFacts from '../../../components/TemplateFacts.astro';
+import { base } from '../../../components/lib';
 import Shot from '../../../components/Shot.astro';
 
 <TemplateFacts file="Seedream.json" />
 
 ## What it makes
 
-One image. The template sends a reference picture (the ComfyUI logo) and a prompt to Seedream 5.0 Pro, which turns the logo into a glossy 3D badge on a white studio background. Swap the picture and the prompt to restyle anything of your own.
+One image. The template sends your reference picture and a prompt to Seedream 5.0 Pro. The example below uses the ComfyUI logo to make a glossy 3D badge on a white studio background. Swap the picture and the prompt to restyle anything of your own.
 
 ## The workflow
 
@@ -24,8 +25,9 @@ One image. The template sends a reference picture (the ComfyUI logo) and a promp
 ## Run it
 
 1. Add your ModelArk API key in **Settings → BytePlus** if you have not yet ([API keys](../../get-started/api-keys/)).
-2. Open the template browser and choose **Seedream** under BytePlus.
-3. Press **Run**. The picture appears in **Save Image** when the model finishes.
+2. Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** and choose **Seedream**.
+3. Download the <a href={`${base}/course/comfyui_logo.png`} download>sample logo (PNG)</a> or use your own image. Click **choose file to upload** in **Load Image** and check the preview.
+4. Press **Run** to request a billed image. The picture appears in **Save Image** when the model finishes.
 
 ## Settings worth changing
 

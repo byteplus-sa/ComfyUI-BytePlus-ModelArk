@@ -21,6 +21,7 @@ from .constants import (
 )
 from .core_style import (
     NonBlockingRerun,
+    checked_generation_count,
     core_search_aliases,
     last_frame_batch_output,
     seed_input,
@@ -169,17 +170,6 @@ def _core_option_inputs():
     ]
 
 
-def _extra_inputs():
-    """This pack's extras, after core's inputs."""
-    extras = video_extra_inputs(include_offline=True)
-    # Core's seed/camera_fixed/watermark are optional, and the frontend lists
-    # required inputs before optional ones: keep the extras optional too so
-    # they stay last.
-    for item in extras:
-        item.optional = True
-    return extras
-
-
 def _outputs():
     return [
         video_list_output(),
@@ -206,7 +196,7 @@ def _schema(node_id, display_name, description, model_options, default_model, fr
             _aspect_ratio_input(ratios),
             _duration_input(),
             *_core_option_inputs(),
-            *_extra_inputs(),
+            *video_extra_inputs(include_offline=True),
         ],
         outputs=_outputs(),
         hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt],
@@ -235,6 +225,7 @@ async def generate_seedance1_video(
     Shared execute for the three nodes. `frames` is a list of (input name,
     image) for first_frame and, optionally, last_frame.
     """
+    generation_count = checked_generation_count(generation_count)
     model_id = resolve_seedance1_model(model, model_options)
     validate_seedance1_prompt(prompt)
 

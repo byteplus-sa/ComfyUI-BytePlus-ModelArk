@@ -36,7 +36,7 @@ from .constants import (
     ASSET_URI_PREFIX,
     DEFAULT_REGION,
 )
-from .core_style import _asset_library, core_search_aliases, reference_kind_from_url
+from .core_style import _asset_library, core_search_aliases, reference_kind_from_url, validate_reference_url
 from . import credentials
 from .http_requests import RetryableRequestError
 from .nodes_shared import (
@@ -483,30 +483,33 @@ GROUP_ID_TOOLTIP = (
 
 
 def _core_asset_inputs(media_input, url_input, url_tooltip, asset_name_default):
-    """client first, then core's inputs, then this pack's extras (advanced)."""
+    """Core inputs followed by optional BytePlus controls."""
     return [
         media_input,
         comfy_io.String.Input("group_id", default="", tooltip=GROUP_ID_TOOLTIP),
-        comfy_io.String.Input(url_input, default="", tooltip=url_tooltip, advanced=True),
+        comfy_io.String.Input(url_input, default="", tooltip=url_tooltip, optional=True, advanced=True),
         comfy_io.String.Input(
             "group_name",
             default=DEFAULT_GROUP_NAME,
+            optional=True,
             tooltip="Used when group_id is empty: the virtual portrait (AIGC) group, matched by exact "
             "name and created if missing. Use one group per person.",
             advanced=True,
         ),
         comfy_io.String.Input(
-            "asset_name", default=asset_name_default, tooltip="Name of the new asset.", advanced=True
+            "asset_name", default=asset_name_default, tooltip="Name of the new asset.", optional=True, advanced=True
         ),
         comfy_io.String.Input(
             "project_name",
             default="default",
             tooltip="ModelArk project that holds the asset library.",
+            optional=True,
             advanced=True,
         ),
         comfy_io.Boolean.Input(
             "wait_until_active",
             default=True,
+            optional=True,
             tooltip="Wait (up to 10 min) until the asset is Active and can be used in Seedance.",
             advanced=True,
         ),
@@ -540,8 +543,7 @@ def check_asset_source(media, url, media_name, url_input, expected_kind):
     if media is not None and url:
         raise BytePlusException(get_text("err_asset_media_and_url", media=media_name, url_input=url_input))
     if url:
-        if not url.lower().startswith("https://"):
-            raise BytePlusException(get_text("err_asset_url_not_https", url_input=url_input, url=url))
+        validate_reference_url(url, field=url_input)
         kind = reference_kind_from_url(url)
         if kind is not None and kind != expected_kind:
             raise BytePlusException(
@@ -669,7 +671,7 @@ def prepare_asset_audio(audio):
 def check_asset_audio_url(url):
     extension = os.path.splitext(urlparse(url).path)[1].lower()
     if extension not in ASSET_AUDIO_URL_EXTENSIONS:
-        raise BytePlusException(get_text("err_asset_audio_format", url=url))
+        raise BytePlusException(get_text("err_asset_audio_format"))
 
 
 async def upload_asset_video(node_cls, video):

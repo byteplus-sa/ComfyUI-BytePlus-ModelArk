@@ -165,7 +165,12 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
                 : "";
             if (data.region && (locked || !regionTouched)) regionSelect.value = data.region;
         }
-        if (!info?.configured) {
+        if (credential === "iam" && info?.incomplete) {
+            const advice = info.source === "environment"
+                ? "Set both BYTEPLUS_ACCESS_KEY and BYTEPLUS_SECRET_KEY in the process environment, or remove its IAM variables to use the saved pair."
+                : "Fill in both IAM fields and press Save.";
+            show(`Incomplete IAM credentials ${SOURCE_TEXT[info.source]}. ${advice}`, true);
+        } else if (!info?.configured) {
             show(endpoint ? "Using the built-in model. Optional: enter an ep- endpoint ID." : `${label}: not set.`);
         } else if (endpoint && !info.valid) {
             show(`Invalid endpoint ${SOURCE_TEXT[info.source] || ""}. Set an ep- ID or remove it.`, true);

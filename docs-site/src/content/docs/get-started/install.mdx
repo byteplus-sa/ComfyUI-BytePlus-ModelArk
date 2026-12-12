@@ -6,7 +6,7 @@ description: "Install BytePlus through Nodes Manager first, use the Comfy CLI as
 import { Steps, Aside } from '@astrojs/starlight/components';
 import Shot from '../../../components/Shot.astro';
 
-This pack adds BytePlus nodes to ComfyUI. It needs ComfyUI **0.31.0 or later** and works in both **Classic Canvas** and **Nodes 2.0** (Vue nodes).
+Start with a running local ComfyUI editor. If you are starting from scratch, follow [Install ComfyUI](../../tutorials/install-comfyui/) and return here once the canvas opens. The pack needs ComfyUI **0.31.0 or later** and works in both **Classic Canvas** and **Nodes 2.0** (Vue nodes).
 
 Use **Nodes Manager** first. It downloads the pack from the [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk) and normally installs its Python requirements. The **Comfy CLI** is the second option; a **release ZIP** is the last resort. To get a newer version later, see [Update](../update/).
 
@@ -16,7 +16,7 @@ Use **Nodes Manager** first. It downloads the pack from the [Comfy Registry](htt
 
 <Steps>
 
-1. In the ComfyUI editor, open the **top-left dropdown** beside the ComfyUI logo. Choose **Extensions** to open **Nodes Manager**.
+1. If the **Get Started with a Template** dialog is open, close it. In the editor, click **Extensions** or open the **top-left menu → Extensions**. Look for the **Nodes Manager** heading.
 2. Keep **Node Pack** selected and search for **byteplus**.
 3. Choose **ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit** from **byteplus-sa** (package ID: `ComfyUI-BytePlus-ModelArk`), then click **Install**. No separate ZIP download is needed.
 4. If the pack is already installed, open its card and use **Update** when a newer release is available. Do not install a second copy.
@@ -33,33 +33,36 @@ The **OmniHuman nodes** use this same pack and installation method. For the sepa
 In older ComfyUI layouts, **Manager > Custom Nodes Manager** opens the equivalent installer.
 
 <Aside type="note" title="If a release is unavailable">
-A Registry listing does not guarantee that every version is installable. If Manager reports no release for the selected option, check the package's versions and try another available release. Pending or flagged Registry versions may be unavailable; the CLI uses the same Registry and does not bypass that restriction.
+A Registry listing does not guarantee that every version is installable. If Manager reports no release for the selected option, check the package's versions and try another available release. If the version reads **unknown** or no eligible release is offered, check the [Registry versions](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk). Pending or flagged releases may be unavailable in both Manager and the CLI. For a specific published version, use the [release ZIP steps](#install-a-release-zip-last-resort) below.
 </Aside>
 
 ## Install with the Comfy CLI
 
-Use this second option if you prefer a terminal or cannot access Nodes Manager. With [comfy-cli](https://github.com/Comfy-Org/comfy-cli) configured for the **same ComfyUI installation you open**, run:
+Use this second option if you prefer a terminal or cannot access Nodes Manager. With [comfy-cli](https://github.com/Comfy-Org/comfy-cli) installed, use the commands below when `main.py` and the active `custom_nodes` folder are in the same workspace. Open a terminal there and confirm that `comfy --here which` prints that folder. If Desktop or `--base-directory` puts your custom nodes elsewhere, use Nodes Manager or the ZIP instructions below.
 
 ```bash
-comfy node install ComfyUI-BytePlus-ModelArk
+comfy --here which
+comfy --here node install ComfyUI-BytePlus-ModelArk
 ```
 
-The command installs an available Registry release and its requirements. For an existing installation, use `comfy node update ComfyUI-BytePlus-ModelArk`. Restart ComfyUI and reload the editor afterwards.
+The command installs an available Registry release and its requirements. For an existing installation, use `comfy --here node update ComfyUI-BytePlus-ModelArk` from that folder. Restart ComfyUI and reload the editor afterwards.
 
 ## Install a release ZIP (last resort)
 
-Use a ZIP only when Nodes Manager and the CLI cannot install the release you need.
+Use a ZIP when Nodes Manager and the CLI cannot install the release you need. Find the active base folder in the startup console. Desktop or Nodes Manager may label it **ComfyUI Base Folder Path**. A command-line launch with `--base-directory` prints **Setting base directory to**. For a standard source installation, use the folder containing `main.py`. Open the `custom_nodes` folder inside that base.
 
 <Steps>
 
-1. Download the ZIP for the required version from [GitHub Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/releases).
+1. Open the version you want in [GitHub Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/releases). Under **Assets**, download **Source code (zip)**.
 2. Close ComfyUI. If a copy already exists, move it to a backup **outside `custom_nodes`**. Do not overwrite it or leave a second enabled copy.
-3. Extract the pack to `ComfyUI/custom_nodes/ComfyUI-BytePlus-ModelArk/` in your active installation. The folder must directly contain `__init__.py`, `pyproject.toml` and `nodes/`, not another nested pack folder.
-4. From your ComfyUI folder, install the requirements with **the same Python that runs ComfyUI**:
+3. Unzip the download. Rename the extracted folder that contains `__init__.py`, `pyproject.toml` and `nodes/` to `ComfyUI-BytePlus-ModelArk`. Move it into your active ComfyUI installation’s `custom_nodes` folder. Check that you can open `custom_nodes/ComfyUI-BytePlus-ModelArk/__init__.py`.
+4. Open a terminal **inside the extracted pack folder** from step 3. You should see `requirements.txt` beside `__init__.py`. With the Python environment that runs ComfyUI active, install the requirements:
 
    ```bash
-   python -m pip install -r custom_nodes/ComfyUI-BytePlus-ModelArk/requirements.txt
+   python -m pip install -r requirements.txt
    ```
+
+   If the environment is not active, replace `python` with the full path to ComfyUI’s interpreter. A source installation with a virtual environment usually has `.venv/bin/python` (macOS or Linux) or `.venv\Scripts\python.exe` (Windows). Windows portable includes `python_embeded\python.exe` beside the `ComfyUI` folder. If you are unsure, start ComfyUI: a missing or outdated BytePlus SDK prints an install command with the full paths to the correct interpreter and this pack’s requirements file. You can run **that printed command from any folder**. In Windows PowerShell, prefix a quoted executable path with `& `.
 
 5. Start ComfyUI again and reload the editor. Keep your existing `user/` folder, workflows and `user/.env` credentials.
 

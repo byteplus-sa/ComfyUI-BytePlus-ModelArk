@@ -185,6 +185,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await api.wait_for_task(self.client, "test-task")
         self.assertEqual(send.await_count, 1)
 
+    async def test_poll_checks_an_echoed_task_id_before_returning_the_artifact(self):
+        data = {"task_id": "other-task", "status": "done", "video_url": "https://example.com/other-video"}
+        response = {"code": 10000, "data": data}
+        with mock.patch.object(api, "_send", return_value=(200, response)):
+            with self.assertRaises(api.BytePlusException) as caught:
+                await api.poll_task(self.client, "requested-task")
+            self.assertNotIn("other-task", str(caught.exception))
+            self.assertNotIn(data["video_url"], str(caught.exception))
+            self.assertEqual(await api.poll_task(self.client, "other-task"), response)
+
     async def test_unknown_expired_and_missing_states_fail_with_recovery_task_id(self):
         for state in ("invalid", "expired", "not_found", "canceled"):
             with mock.patch.object(api, "_send", return_value=(200, {"code": 10000, "data": {"status": state}})):
@@ -264,6 +274,17 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 await api.cancel_task(self.client, "test-task")
             self.assertEqual(send.await_count, 1)
 
+    async def test_failed_task_reports_terminal_status_and_task_id(self):
+        response = {"code": 10000, "data": {"status": "failed"}}
+        with (
+            mock.patch.object(api, "_send", return_value=(200, response)) as send,
+            self.assertRaises(api.BytePlusException) as caught,
+        ):
+            await api.wait_for_task(self.client, "test-task")
+        self.assertIn("failed", str(caught.exception))
+        self.assertIn("test-task", str(caught.exception))
+        send.assert_awaited_once()
+
     async def test_cancel_refusal_requires_integer_code_and_cancellation_mode(self):
         for status, code, cancel in ((400, "50217", True), (200, "50217", True), (400, 50217, False)):
             with (
@@ -277,8 +298,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         for response in (
             {"code": 10000, "data": []},
             {"code": 10000, "data": {"status": []}},
-            {"code": 10000, "data": {"status": "done"}},
-            {"code": 10000, "data": {"status": "done", "video_url": "http://127.0.0.1/private"}},
         ):
             with mock.patch.object(api, "_send", return_value=(200, response)):
                 with self.assertRaises(api.BytePlusException) as caught:
@@ -425,6 +444,23 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
                 torch.zeros(1, 300, 300, 3), None, "https://example.com/i", "https://example.com/a"
             )
 
+    async def test_unavailable_artifact_keeps_task_id_and_response_for_recovery(self):
+        client = api.OmniHumanClient("test-key")
+        for url in (None, "https://localhost/private?Signature=example"):
+            response = {"code": 10000, "data": {"status": "done", "video_url": url}}
+            with (
+                self.subTest(url=url),
+                mock.patch.object(api, "_send", return_value=(200, response)),
+                mock.patch.object(media, "download_to_file") as download,
+            ):
+                result = await nodes.BytePlusOmniHumanTaskResult.execute(client, "test-task", wait_for_completion=False)
+            blocked, task_id, metadata = result.result
+            self.assertIsInstance(blocked, ExecutionBlocker)
+            self.assertEqual(task_id, "test-task")
+            self.assertEqual(json.loads(metadata)["data"]["status"], "done")
+            self.assertNotIn("Signature", str(blocked.message) + metadata)
+            download.assert_not_called()
+
     async def test_download_failure_blocks_video_and_keeps_recovery_id_without_signed_url(self):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v?Signature=private"}}
         with mock.patch.object(media, "download_to_file", side_effect=OSError("private")):
@@ -459,6 +495,15 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             inputs = {**info["input"]["required"], **info["input"].get("optional", {})}
             self.assertFalse(set(inputs) & {"api_key", "client", "omnihuman_client"})
         info = nodes.BytePlusOmniHuman.GET_NODE_INFO_V1()
+        partner = importlib.import_module("comfy_api_nodes.nodes_bytedance").ByteDanceTalkingAvatarNode
+        core = partner.define_schema()
+        self.assertTrue({core.display_name, *core.search_aliases} <= set(info["search_aliases"]))
+        option = core.inputs[0].options[0]
+        self.assertEqual(option.key, "OmniHuman 2.0")
+        fields = {**info["input"]["required"], **info["input"]["optional"]}
+        for field in option.inputs:
+            self.assertEqual(fields[field.id][0], field.io_type)
+        self.assertEqual(info["output"][:1], partner.GET_NODE_INFO_V1()["output"])
         self.assertEqual(info["output_name"], ["video", "task_id", "response"])
         self.assertEqual(info["input"]["required"]["seed"][1]["control_after_generate"], "fixed")
         self.assertNotEqual(
@@ -647,9 +692,10 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             with (
                 self.subTest(task_id=task_id),
                 mock.patch.object(nodes, "wait_for_task") as poll,
-                self.assertRaises(api.BytePlusException),
+                self.assertRaises(api.BytePlusException) as caught,
             ):
                 await nodes.BytePlusOmniHuman.execute(client, existing_task_id=task_id)
+            self.assertNotIn("test-task", str(caught.exception))
             poll.assert_not_called()
             self.assertEqual(nodes._read_handle("test-node"), original)
 

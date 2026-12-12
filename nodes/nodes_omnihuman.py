@@ -8,6 +8,7 @@ from comfy_api.latest import io as comfy_io
 
 from . import credentials
 from .constants import OMNIHUMAN_API_KEY_ENV
+from .core_style import core_search_aliases
 from .nodes_shared import GLOBAL_CATEGORY, BytePlusException, get_text, keyed_lock, log_msg, send_node_text, with_client
 from .omnihuman_api import (
     build_request,
@@ -119,6 +120,9 @@ class BytePlusOmniHuman(comfy_io.ComfyNode):
         return comfy_io.Schema(
             node_id="BytePlusOmniHuman",
             display_name="BytePlus OmniHuman 2.0",
+            search_aliases=core_search_aliases(
+                "BytePlusOmniHuman", "OmniHuman", "lip sync", "talking head", "talking photo", "avatar"
+            ),
             category=_CATEGORY,
             description="Generate an avatar video from one image and speech audio using OmniHuman 2.0. Requires a separate Vision AI key. Paid work; use only authorized media. Connected media needs Comfy.org storage. Interruption stops local waiting, not remote processing.",
             inputs=[
@@ -196,12 +200,12 @@ class BytePlusOmniHuman(comfy_io.ComfyNode):
         key_hash = hashlib.sha256(omnihuman_client.api_key.encode()).hexdigest()
         async with keyed_lock(_TASK_LOCKS, node_id):
             handle = _read_handle(node_id)
+            if handle and handle["credential_hash"] != key_hash:
+                raise BytePlusException(get_text("err_omnihuman_unresolved"))
             if existing_task_id:
                 task_id = validate_task_id(existing_task_id)
-                if handle and (handle["credential_hash"] != key_hash or handle["task_id"] not in (None, task_id)):
-                    raise BytePlusException(
-                        get_text("err_omnihuman_unresolved", task_id=handle["task_id"] or "acceptance unknown")
-                    )
+                if handle and handle["task_id"] not in (None, task_id):
+                    raise BytePlusException(get_text("err_omnihuman_unresolved"))
                 handle = (
                     {**handle, "task_id": task_id}
                     if handle
@@ -222,14 +226,8 @@ class BytePlusOmniHuman(comfy_io.ComfyNode):
                     image, audio, "" if image_url is None else image_url, "" if audio_url is None else audio_url
                 )
                 request_hash = _request_hash(prepared, prompt, enable_watermark, seed)
-                if handle and (
-                    handle["credential_hash"] != key_hash
-                    or handle["request_hash"] != request_hash
-                    or not handle["task_id"]
-                ):
-                    raise BytePlusException(
-                        get_text("err_omnihuman_unresolved", task_id=handle["task_id"] or "acceptance unknown")
-                    )
+                if handle and (handle["request_hash"] != request_hash or not handle["task_id"]):
+                    raise BytePlusException(get_text("err_omnihuman_unresolved"))
                 if not handle:
                     urls = await upload_media(cls, prepared)
                     body = build_request(*urls, prompt=prompt, enable_watermark=enable_watermark)

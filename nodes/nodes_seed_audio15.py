@@ -3,7 +3,7 @@ import json
 
 from comfy_api.latest import io as comfy_io
 
-from .core_style import seed_input
+from .core_style import core_search_aliases, seed_input
 from .media_inputs import lift_media_inputs, merge_media_inputs
 from .models_config import SEED_AUDIO_15_MODEL_MAP
 from .nodes_shared import GLOBAL_CATEGORY, get_client, get_text, send_node_text, wait_interruptible, with_client
@@ -25,7 +25,7 @@ def prompt_input(default=""):
         "text_prompt",
         multiline=True,
         default=default,
-        tooltip="Describe voices, language, delivery, music and effects, including the exact lines to speak. "
+        tooltip="Put the exact words to speak or sing in quotes. Describe voices, delivery, music and effects. "
         "Use @audio1 through @audio6 for ordered references and [0.5s:3.0s] for timing.",
     )
 
@@ -155,7 +155,16 @@ class BytePlusSeedAudio15(comfy_io.ComfyNode):
             "translate Chinese or English video into 30 target languages, or separate audio tracks. "
             "Uses the ModelArk API key, not the Seed Speech key. Each run submits one billed synchronous request. "
             "Cancel stops local waiting only; accepted work may continue and be billed. Use only authorized media.",
-            search_aliases=["Seed Audio 1.5", "audio generation", "video dubbing", "stem separation"],
+            search_aliases=core_search_aliases(
+                "BytePlusSeedAudio15",
+                "ByteDance Seed Audio 1.5 Video to Audio",
+                "ByteDance Seed Audio 1.5 Video Translation",
+                "ByteDance Seed Audio 1.5 Stem Separation",
+                "Seed Audio 1.5",
+                "audio generation",
+                "video dubbing",
+                "stem separation",
+            ),
             inputs=[
                 *lift_media_inputs(
                     comfy_io.DynamicCombo.Input("mode", options=mode_options()),

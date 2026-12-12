@@ -310,6 +310,28 @@ class EnvFileTests(IsolatedCredentials):
         self.assertEqual(credentials.get_default_region(), "ap-southeast-1")  # unknown region ignored
         self.assertIsNone(credentials.get_asset_credentials())  # a pair or nothing
 
+    def test_iam_uses_one_source_for_the_pair_and_session_token(self):
+        self.write_env("BYTEPLUS_ACCESS_KEY=file-ak\nBYTEPLUS_SECRET_KEY=file-sk\nBYTEPLUS_SESSION_TOKEN=file-token\n")
+        os.environ["BYTEPLUS_ACCESSKEY"] = "env-ak"
+        self.assertIsNone(credentials.get_asset_credentials())
+        info = credentials.credential_status()["credentials"]["iam"]
+        self.assertTrue(info["incomplete"])
+        self.assertFalse(info["configured"])
+        self.assertTrue(info["in_file"])
+
+        os.environ["BYTEPLUS_SECRETKEY"] = "env-sk"
+        self.assertEqual(
+            credentials.get_asset_credentials(),
+            {"access_key": "env-ak", "secret_key": "env-sk", "session_token": ""},
+        )
+        os.environ["BYTEPLUS_SESSION_TOKEN"] = "env-token"
+        self.assertEqual(credentials.get_asset_credentials()["session_token"], "env-token")
+
+        del os.environ["BYTEPLUS_ACCESSKEY"], os.environ["BYTEPLUS_SECRETKEY"]
+        self.assertIsNone(credentials.get_asset_credentials())
+        del os.environ["BYTEPLUS_SESSION_TOKEN"]
+        self.assertEqual(credentials.get_asset_credentials()["session_token"], "file-token")
+
     def test_status_never_contains_a_key(self):
         secret = "sk-very-secret-value-9876"
         self.write_env(
@@ -871,7 +893,7 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
             (503, 200, "could not be checked"),
             (429, 200, "could not be checked"),
             (302, 200, "could not be checked"),
-            (404, 200, "Saved."),
+            (404, 200, "could not be checked"),
         )
         for endpoint_status, expected_status, message in cases:
             with self.subTest(endpoint=endpoint_status):
