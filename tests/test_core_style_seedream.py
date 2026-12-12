@@ -1296,12 +1296,27 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
             await self.run_node(PRO, **{"images": {"image_1": torch.zeros((1, 170, 10, 3))}})
         await self.run_node(PRO, **{"images": {"image_1": torch.zeros((1, 160, 10, 3))}})
 
-    async def test_out_of_range_generation_count_stops_before_billing(self):
+    async def test_invalid_generation_count_stops_before_billing(self):
+        import numpy as np
+
         fake = FakeImages()
-        for value in (0, 17):
+        for value in (0, 17, True, np.bool_(True), 2.5, "2"):
             with self.subTest(value=value), self.assertRaisesRegex(nodes_seedream.BytePlusException, "generation_count"):
                 await self.run_node(PRO, generation_count=value, fake=fake)
         self.assertFalse(fake.calls)
+
+    async def test_linked_integer_scalars_schedule_the_requested_count(self):
+        from enum import IntEnum
+
+        import numpy as np
+
+        class Count(IntEnum):
+            TWO = 2
+
+        for value in (np.int64(2), Count.TWO):
+            with self.subTest(count_type=type(value).__name__):
+                fake, _, _ = await self.run_node(PRO, generation_count=value)
+                self.assertEqual(len(fake.calls), 2)
 
     async def test_generation_count_runs_parallel_with_seed_offsets(self):
         fake, client, result = await self.run_node(

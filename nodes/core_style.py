@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import os
 import socket
+from numbers import Integral
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -83,9 +84,11 @@ def checked_generation_count(value):
     """Validate connected counts before scheduling billed requests."""
     if value is None:
         return 1
-    if type(value) is not int or not 1 <= value <= MAX_GENERATION_COUNT:
-        raise BytePlusException(get_text("err_generation_count", maximum=MAX_GENERATION_COUNT))
-    return value
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        count = int(value)
+        if 1 <= count <= MAX_GENERATION_COUNT:
+            return count
+    raise BytePlusException(get_text("err_generation_count", maximum=MAX_GENERATION_COUNT))
 
 
 def generation_count_input(seeded=True):

@@ -60,7 +60,7 @@ Already installed? Open the package card and click **Update** when a newer relea
 
 The OmniHuman nodes use this same pack. For the separate **BytePlus Avatar Studio** app, also install or update `ComfyUI-BytePlus-Avatar-Studio` from **byteplus-sa** in the same search results. See the [Avatar Studio setup guide](https://github.com/byteplus-sa/ComfyUI-BytePlus-Avatar-Studio#install).
 
-**Comfy CLI.** If you use the [Comfy CLI](https://github.com/Comfy-Org/comfy-cli), open a terminal in the ComfyUI folder containing `main.py`. Check the path and install into that folder.
+**Comfy CLI.** Use these commands when `main.py` and the active `custom_nodes` folder are in the same ComfyUI workspace. Open a terminal there and confirm that `comfy --here which` prints that folder. For a Desktop or `--base-directory` setup that stores custom nodes elsewhere, use Nodes Manager or the ZIP steps below. [Comfy CLI](https://github.com/Comfy-Org/comfy-cli)
 
 ```bash
 comfy --here which
@@ -75,10 +75,10 @@ comfy --here node update ComfyUI-BytePlus-ModelArk
 
 Restart ComfyUI and reload the editor afterwards. Manager and the CLI both use the [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk). If an update reports **No release is available for the selected update option**, check the selected option and available Registry versions; this does not necessarily mean you are up to date. Pending or flagged versions may be unavailable through either method.
 
-**Last resort: release ZIP.** Download **Assets → Source code (zip)** for the required version from [GitHub Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/releases). Close ComfyUI and move any old pack folder to a backup **outside `custom_nodes`**. Extract the new pack into `ComfyUI/custom_nodes/ComfyUI-BytePlus-ModelArk/`, with `__init__.py` directly inside it. From the ComfyUI folder, install requirements with the Python that runs ComfyUI:
+**Last resort: release ZIP.** Download **Assets → Source code (zip)** for the required version from [GitHub Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/releases). Close ComfyUI and move any old pack folder to a backup **outside `custom_nodes`**. Extract the new pack into the active base folder’s `custom_nodes/ComfyUI-BytePlus-ModelArk/`. Open a terminal **inside the extracted pack**, where `__init__.py` and `requirements.txt` are visible. With ComfyUI’s Python environment active, run the following command. If you are unsure which Python ComfyUI uses, start ComfyUI and check its console. When the BytePlus SDK is missing or out of date, it prints the install command with both full paths.
 
 ```bash
-python -m pip install -r custom_nodes/ComfyUI-BytePlus-ModelArk/requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 Restart ComfyUI afterwards. Your saved keys stay in `user/.env`; do not remove the `user/` folder. ZIP installs may not be recognized by Manager because they lack its `.tracking` metadata. If **Install** fails with **Install path already exists**, back up the affected extension outside `custom_nodes` with ComfyUI closed, then install through Manager. See the illustrated [Install](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/install/) and [Update](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/) guides.

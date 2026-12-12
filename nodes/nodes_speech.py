@@ -98,9 +98,9 @@ from .speech_api import (
     SeedSpeechClient,
     b64decode_audio,
     check_code,
+    describe_speech_error,
     download_bytes,
     iter_json_objects,
-    speech_error,
     speech_poll,
     speech_post,
 )
@@ -1312,17 +1312,11 @@ def _first_dict(value):
     return value if isinstance(value, dict) else {}
 
 
-def _asr_outputs(operation, response, with_labels):
-    result_body = response.json()
+def _asr_outputs(operation, result_body, with_labels):
     result = result_body.get("result") if isinstance(result_body, dict) else None
     if isinstance(result, list) and result:
         result = result[0]
     if not isinstance(result, dict):
-        # Some service errors carry the status in a JSON header instead of HTTP headers.
-        if isinstance(result_body, dict) and any(
-            field in result_body for field in ("error", "message", "code", "status_code", "header")
-        ):
-            raise speech_error(operation, response)
         raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
     utterances = result.get("utterances") or []
     segments = subtitle_segments(utterances)
@@ -1516,15 +1510,17 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
         operation = "ASR"
         if mode == "fast":
             response = await speech_post(speech_client, SEED_ASR_FAST_PATH, body, operation=operation, headers=headers)
-            if response.status_code == SPEECH_ASR_SILENT_AUDIO_CODE:
+            result_body = response.json()
+            status = response.asr_status(result_body)
+            if status == SPEECH_ASR_SILENT_AUDIO_CODE:
                 return _silent_outputs()
-            check_code(operation, response, response.status_code)
-            return _asr_outputs(operation, response, labels)
+            check_code(operation, response, status)
+            return _asr_outputs(operation, result_body, labels)
 
         task_id = str(uuid.uuid4())
         headers = {**headers, "X-Api-Request-Id": task_id}
         response = await speech_post(speech_client, SEED_ASR_SUBMIT_PATH, body, operation=operation, headers=headers)
-        check_code(operation, response, response.status_code)
+        check_code(operation, response, response.asr_status(response.json()))
         log_msg("asr_task_submitted", task_id=task_id)
         return await _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
 
@@ -1582,13 +1578,14 @@ async def _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
             headers=headers,
             poll_seconds=SPEECH_ASR_POLL_SECONDS,
         )
-        status = response.status_code
+        result_body = response.json()
+        status = response.asr_status(result_body)
         if status in SPEECH_ASR_PENDING_CODES:
             continue
         if status == SPEECH_ASR_SILENT_AUDIO_CODE:
             return _silent_outputs()
         check_code(operation, response, status)
-        return _asr_outputs(operation, response, labels)
+        return _asr_outputs(operation, result_body, labels)
 
 
 # Voice cloning (Voice Replication 2.0)
@@ -1740,7 +1737,11 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
             status = result.get("status")
             if status == SEED_VOICE_FAILED_STATUS:
                 raise BytePlusException(
-                    get_text("voice_clone_failed", speaker=speaker, message=result.get("message") or "training failed")
+                    get_text(
+                        "voice_clone_failed",
+                        speaker=speaker,
+                        message=describe_speech_error(None, result.get("message")),
+                    )
                 )
             if status == SEED_VOICE_NOT_FOUND_STATUS and waited:
                 raise BytePlusException(get_text("voice_clone_not_found", speaker=speaker))

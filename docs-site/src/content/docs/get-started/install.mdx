@@ -38,7 +38,7 @@ A Registry listing does not guarantee that every version is installable. If Mana
 
 ## Install with the Comfy CLI
 
-Use this second option if you prefer a terminal or cannot access Nodes Manager. With [comfy-cli](https://github.com/Comfy-Org/comfy-cli) installed, open a terminal in the ComfyUI folder that contains `main.py` and `custom_nodes`. Check the path, then install into that folder.
+Use this second option if you prefer a terminal or cannot access Nodes Manager. With [comfy-cli](https://github.com/Comfy-Org/comfy-cli) installed, use the commands below when `main.py` and the active `custom_nodes` folder are in the same workspace. Open a terminal there and confirm that `comfy --here which` prints that folder. If Desktop or `--base-directory` puts your custom nodes elsewhere, use Nodes Manager or the ZIP instructions below.
 
 ```bash
 comfy --here which
@@ -56,13 +56,13 @@ Use a ZIP when Nodes Manager and the CLI cannot install the release you need. To
 1. Open the version you want in [GitHub Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/releases). Under **Assets**, download **Source code (zip)**.
 2. Close ComfyUI. If a copy already exists, move it to a backup **outside `custom_nodes`**. Do not overwrite it or leave a second enabled copy.
 3. Unzip the download. Rename the extracted folder that contains `__init__.py`, `pyproject.toml` and `nodes/` to `ComfyUI-BytePlus-ModelArk`. Move it into your active ComfyUI installation’s `custom_nodes` folder. Check that you can open `custom_nodes/ComfyUI-BytePlus-ModelArk/__init__.py`.
-4. Open a terminal in the ComfyUI folder that contains `main.py`. With its Python environment active, install the pack’s requirements:
+4. Open a terminal **inside the extracted pack folder** from step 3. You should see `requirements.txt` beside `__init__.py`. With the Python environment that runs ComfyUI active, install the requirements:
 
    ```bash
-   python -m pip install -r custom_nodes/ComfyUI-BytePlus-ModelArk/requirements.txt
+   python -m pip install -r requirements.txt
    ```
 
-   On macOS or Linux with a `.venv` folder here, use `.venv/bin/python` in place of `python`. For the Windows portable build, use `..\python_embeded\python.exe` from this same ComfyUI folder. If ComfyUI reports a missing SDK on startup, its console prints the command with the full interpreter path.
+   If the environment is not active, replace `python` with the full path to ComfyUI’s interpreter. A source installation with a virtual environment usually has `.venv/bin/python` (macOS or Linux) or `.venv\Scripts\python.exe` (Windows). Windows portable includes `python_embeded\python.exe` beside the `ComfyUI` folder. If you are unsure, start ComfyUI: a missing or outdated BytePlus SDK prints an install command with the full paths to the correct interpreter and this pack’s requirements file. You can run **that printed command from any folder**. In Windows PowerShell, prefix a quoted executable path with `& `.
 
 5. Start ComfyUI again and reload the editor. Keep your existing `user/` folder, workflows and `user/.env` credentials.
 
