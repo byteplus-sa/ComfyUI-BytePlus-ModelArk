@@ -4,9 +4,11 @@ Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream ima
 
 Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
 
-> **Status: v0.16.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.17.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**New in v0.16.0:** Credential settings, media downloads, workflow session state, and release packaging have stronger security protections. Seedream 5.5 adds six fixed 4K size presets. Existing keys and saved workflows need no migration. If you run ComfyUI remotely or share it with other users, review the [security update notes](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#security-update-in-v0160) before updating.
+**New in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
+
+**Previously in v0.16.0:** Credential settings, media downloads, workflow session state, and release packaging have stronger security protections. Seedream 5.5 adds six fixed 4K size presets. Existing keys and saved workflows need no migration. If you run ComfyUI remotely or share it with other users, review the [security update notes](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#security-update-in-v0160) before updating.
 
 **Previously in v0.15.0:** Seedream 5.5 offers fixed **4K UHD** presets at `3840x2160` and `2160x3840`, plus custom sizes up to **8,294,400 pixels**. The presets send explicit dimensions using the same model ID. Restart ComfyUI and reload the browser, select `seedream 5.5`, then choose a `(4K)` size preset. Registry installation availability depends on the version's scan status.
 

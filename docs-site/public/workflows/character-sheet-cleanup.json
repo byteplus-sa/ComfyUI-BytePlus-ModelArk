@@ -411,7 +411,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedream",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.16.0"
+        "ver": "0.17.0"
       },
       "widgets_values": [
         "",

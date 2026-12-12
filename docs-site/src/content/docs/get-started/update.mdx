@@ -12,6 +12,13 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
+## Partner node and credential updates in v0.17.0
+
+- Seedream, Seedance and Seed Audio 1.0 check linked generation counts before submitting paid requests. Use a whole number from 1 to 16.
+- Settings checks your ModelArk key against the selected region’s Models API. For the asset library, keep the IAM access key, secret key and optional session token together in the environment or in the settings file. [API key setup](../api-keys/)
+- You can find Seed TTS 3.0, Seed Audio 1.5 and OmniHuman by their ComfyUI partner-node names. OmniHuman keeps the task ID available for recovery if collecting the video fails. Speech errors report service codes and guidance without copying private response text.
+- If ComfyUI stores your custom nodes in a separate folder, the ZIP instructions show how to install requirements with the Python interpreter that runs ComfyUI. [Installation guide](../install/)
+
 ## Security update in v0.16.0
 
 Existing keys and workflows carry over. Restart ComfyUI and reload the browser after updating.
