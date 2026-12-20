@@ -12,6 +12,13 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
+## Seedance 2.6 in v0.18.0
+
+- Collect pending Seedance results or save their task IDs before restarting ComfyUI. An interrupted task can still finish and be billed. Check [Video Query Tasks](../../nodes/video-query-tasks/) before submitting again.
+- Restart ComfyUI and reload the browser. Select **Seedance 2.6** or **Seedance 2.6 Flash** in the existing Seedance 2.5 text, first and last frame, or reference video nodes. Saved model choices stay in place. New nodes still default to 2.5.
+- Standard 2.6 offers 720p, 1080p and 4K with MP4 or MOV output. Flash offers 720p and 1080p with the service default format. Check [model availability](../../models/) before using Flash. Neither option supports Draft.
+- Settings picks up changes when you replace the credentials file. If a status check is interrupted, you can run the same non-blocking node again to collect the original task.
+
 ## Partner node and credential updates in v0.17.0
 
 - Seedream, Seedance and Seed Audio 1.0 check linked generation counts before submitting paid requests. Use a whole number from 1 to 16.
