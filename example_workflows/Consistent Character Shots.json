@@ -95,7 +95,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedream",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -223,7 +223,7 @@
       "properties": {
         "Node name for S&R": "BytePlusCreateImageAsset",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -243,7 +243,7 @@
       ],
       "size": [
         340,
-        456
+        504
       ],
       "flags": {},
       "order": 5,
@@ -309,15 +309,17 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "asset1 walks into a sunlit cafe, looks around and sits down by the window, soft natural light, gentle camera follow.",
         "720p",
         "16:9",
         5,
         true,
+        "reference",
+        "mp4",
         true,
         false,
         11,
@@ -336,7 +338,7 @@
       ],
       "size": [
         340,
-        456
+        504
       ],
       "flags": {},
       "order": 6,
@@ -402,15 +404,17 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "asset1 sips a coffee and reads a handwritten letter, then smiles quietly, warm indoor light, close-up with shallow depth of field.",
         "720p",
         "16:9",
         5,
         true,
+        "reference",
+        "mp4",
         true,
         false,
         12,
@@ -429,7 +433,7 @@
       ],
       "size": [
         340,
-        456
+        504
       ],
       "flags": {},
       "order": 7,
@@ -495,15 +499,17 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "asset1 steps out onto a lively street and waves goodbye to the camera, golden hour light, handheld tracking shot.",
         "720p",
         "16:9",
         5,
         true,
+        "reference",
+        "mp4",
         true,
         false,
         13,
@@ -665,7 +671,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Consistent character across shots\n\nDescribe a character. **Seedream** paints the portrait, **Create Image Asset** registers it in your private asset library, and three **Seedance 2.0 Reference** shots use the asset as *asset_1*: write `asset1` in each prompt and the same person appears in every shot. **Concatenate Video** joins them.\n\nThe asset can be reused in later runs: use *Asset Library* to find it, or paste its ID into *asset_1*. Needs a ModelArk key and IAM AK/SK with asset-library permission in Settings > BytePlus."
+        "## Consistent character across shots\n\nDescribe a character. **Seedream** paints the portrait, **Create Image Asset** registers it in your private asset library, and three **Seedance 2.6 Reference** shots use the asset as *asset_1*: write `asset1` in each prompt and the same person appears in every shot. **Concatenate Video** joins them.\n\nThe asset can be reused in later runs: use *Asset Library* to find it, or paste its ID into *asset_1*. Needs a ModelArk key and IAM AK/SK with asset-library permission in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"
@@ -788,12 +794,12 @@
     },
     {
       "id": 11,
-      "title": "3 · Three shots (Seedance 2.0 Reference)",
+      "title": "3 · Three shots (Seedance 2.6 Reference)",
       "bounding": [
         0,
         1462,
         1124,
-        600
+        648
       ],
       "color": "#3f789e",
       "flags": {}
@@ -805,7 +811,7 @@
         1168,
         1462,
         392,
-        600
+        648
       ],
       "color": "#3f789e",
       "flags": {}

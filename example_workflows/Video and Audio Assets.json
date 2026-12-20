@@ -13,7 +13,7 @@
       ],
       "size": [
         340,
-        388
+        412
       ],
       "flags": {},
       "order": 0,
@@ -44,19 +44,20 @@
           ]
         }
       ],
-      "title": "Sample video (Seedance 2.0 Mini)",
+      "title": "Sample video (Seedance 2.6)",
       "properties": {
         "Node name for S&R": "BytePlusSeedance2TextToVideo",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0 Mini",
+        "Seedance 2.6",
         "A calm slow pan across a quiet mountain lake at sunrise, mist over the water.",
-        "480p",
+        "720p",
         "16:9",
         4,
         false,
+        "mp4",
         1,
         "randomize",
         false,
@@ -164,7 +165,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedAudio",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "A calm narrator says: \"Welcome to the quiet mountain lake at sunrise.\"",
@@ -248,7 +249,7 @@
       "properties": {
         "Node name for S&R": "BytePlusCreateVideoAsset",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -319,7 +320,7 @@
       "properties": {
         "Node name for S&R": "BytePlusCreateAudioAsset",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -363,7 +364,7 @@
       "properties": {
         "Node name for S&R": "BytePlusAssetLibrary",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "AIGC",
@@ -417,7 +418,7 @@
       ],
       "size": [
         416.737890625,
-        504
+        524
       ],
       "flags": {},
       "order": 9,
@@ -479,16 +480,16 @@
           "links": null
         }
       ],
-      "title": "Use both assets as references (Seedance 2.5 Reference)",
+      "title": "Use both assets as references (Seedance 2.6 Reference)",
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.5 Draft",
+        "Seedance 2.6",
         "Continue the scene of Video 1 with a gentle drifting camera. The sound follows Audio 1.",
-        "480p",
+        "720p",
         "16:9",
         4,
         true,
@@ -627,7 +628,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Video and audio assets\n\nRegister a **video** and an **audio clip** in your private asset library, list the library, and reference both by their `asset://` URIs in **Seedance 2.5 Reference** (inputs *asset_1* and *asset_2*).\n\nA sample clip and a sample voice line are generated so the template runs as it is. To use your own media, paste public https links into *video_url* / *audio_url*, or connect *Load Video* / *Load Audio* to the *video* / *audio* sockets (local uploads need a Comfy.org login).\n\nNeeds a ModelArk key, a Seed Speech key and IAM AK/SK with asset-library permission in Settings > BytePlus."
+        "## Video and audio assets\n\nRegister a **video** and an **audio clip** in your private asset library, list the library, and reference both by their `asset://` URIs in **Seedance 2.6 Reference** (inputs *asset_1* and *asset_2*).\n\nA sample clip and a sample voice line are generated so the template runs as it is. To use your own media, paste public https links into *video_url* / *audio_url*, or connect *Load Video* / *Load Audio* to the *video* / *audio* sockets (local uploads need a Comfy.org login).\n\nNeeds a ModelArk key, a Seed Speech key and IAM AK/SK with asset-library permission in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"

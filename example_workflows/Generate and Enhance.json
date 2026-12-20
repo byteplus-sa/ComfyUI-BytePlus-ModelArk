@@ -149,7 +149,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedream"
       },
       "widgets_values": [
@@ -255,7 +255,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusImageEnhance"
       },
       "widgets_values": [
@@ -361,7 +361,7 @@
              ],
       "size": [
         460,
-        400
+        412
       ],
       "flags": {},
       "order": 6,
@@ -412,6 +412,14 @@
           "type": "BOOLEAN",
           "widget": {
             "name": "model.generate_audio"
+          },
+          "link": null
+        },
+        {
+          "name": "model.output_format",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.output_format"
           },
           "link": null
         },
@@ -475,16 +483,17 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2TextToVideo"
       },
       "widgets_values": [
-        "Seedance 2.0 Fast",
+        "Seedance 2.6",
         "A steaming ceramic coffee mug on a walnut table in morning light, the camera slowly pushing in. Soft ambience, a spoon clinks against the cup.",
         "720p",
         "16:9",
         5,
         true,
+        "mp4",
         0,
         "randomize",
         false,
@@ -649,7 +658,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusVideoEnhance"
       },
       "widgets_values": [

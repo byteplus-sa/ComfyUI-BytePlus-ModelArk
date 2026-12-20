@@ -42,7 +42,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 - The `last_frame` output is the last frame of each generated video. It is not the `last_frame` image you connected.
 - With `generation_count` above 1, `VIDEO` is a list: the next node runs once per video, and `last_frame` holds their last frames as one batch in the same order.
-- `draft_task_id` is for Seedance 2.5 Draft. Send it to [Draft to Final Video](../seedance-2-5-draft-to-final/). Linking it while another model is selected stops the run.
+- Only **Seedance 2.5 Draft** returns a `draft_task_id` for [Draft to Final Video](../seedance-2-5-draft-to-final/), one ID per draft. On **2.6 and 2.6 Flash**, leave this shared output disconnected and connect `VIDEO` to **Save Video**. Linking the draft output stops the run before generation.
 - With `non_blocking` on, the first run returns at once with the task IDs in `response` and no video, so nodes connected to `VIDEO` or `last_frame` are skipped. Run the node again to collect the finished video.
 
 ## Limits and tips

@@ -21,7 +21,7 @@ A short 16:9 product ad in 1080p, made from nothing but a sentence. It is for ma
 1. A **Product brief (one line)** text node holds the idea. The template uses a new cold-brew coffee in a matte-black can for busy students.
 2. **[BytePlus LLM](../../nodes/byteplus-llm/)** (Seed 2.1 Turbo, titled "Creative director") answers in the format `IMAGE:` and `MOTION:`. Two **Extract Text** nodes split the reply, and two **Preview as Text** nodes show both prompts.
 3. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** (Seedream 5.0 Pro, 16:9 at 2048x1152) paints the hero shot from the image prompt.
-4. **[Seedance 2.5 First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** with the model set to Seedance 2.0 animates the image as its first frame: 720p, 5 seconds, audio on.
+4. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** uses Seedance 2.6 to animate the image into a 5-second clip at 720p with audio.
 5. An **Extract Text** node pulls the video link out of the Seedance `response`.
 6. **[vCube Video Enhance](../../nodes/vcube-video-enhance/)** takes that link as `video_url` and upscales to 1080p. **Save Video** keeps the result in `BytePlus/Video/ProductAd`.
 
@@ -44,7 +44,7 @@ A short 16:9 product ad in 1080p, made from nothing but a sentence. It is for ma
 
 <Shot src="templates/product-ad-in-one-click-result.webp" alt="Three frames of the saved ad, a matte-black can with condensation against a coffee-bean bokeh background, and the two prompts the LLM wrote" caption="Example result: 1920x1080, about 5 seconds." />
 
-<Media kind="video" file="product-ad-in-one-click.mp4" caption="The saved ad from this example." />
+<Media kind="video" file="product-ad-in-one-click.mp4" caption="An earlier ad generated with Seedance 2.0 and enhanced with vCube." />
 
 ## Time and cost
 

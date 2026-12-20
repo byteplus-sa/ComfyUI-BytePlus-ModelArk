@@ -1,36 +1,36 @@
 ---
-title: "Image to Video - Seedance 2.5 and 2.0"
-description: "Animate one image as the first frame with Seedance 2.5 or Seedance 2.0, and compare their saved videos."
-template_file: Image to Video - Seedance 2.5 and 2.0.json
+title: "Image to Video - Seedance 2.6 and 2.0"
+description: "Animate one image with Seedance 2.6 and optionally compare the result with Seedance 2.0."
+template_file: Image to Video - Seedance 2.6 and 2.0.json
 ---
 
 import TemplateFacts from '../../../components/TemplateFacts.astro';
 import Shot from '../../../components/Shot.astro';
 import Media from '../../../components/Media.astro';
 
-<TemplateFacts file="Image to Video - Seedance 2.5 and 2.0.json" />
+<TemplateFacts file="Image to Video - Seedance 2.6 and 2.0.json" />
 
 ## What it makes
 
-**Turn your image into a short video with either model.** Both branches use the same image as `first_frame`, with separate prompts and saved results. Seedance 2.5 starts active; Seedance 2.0 starts bypassed so the first run generates only one video.
+**Turn your image into a short video with either model.** Both branches use the same image as `first_frame`, with separate prompts and saved results. Only the Seedance 2.6 branch runs by default. The Seedance 2.0 branch starts bypassed.
 
 ## The workflow
 
-<Shot src="templates/image-to-video-seedance-2-5-and-2-0-workflow.webp" alt="One Load Image feeds two First-Last-Frame video nodes, with Seedance 2.5 active and Seedance 2.0 bypassed" caption="Choose one model or enable both branches to compare their results." />
+<Shot src="templates/image-to-video-seedance-2-5-and-2-0-workflow.webp" alt="One Load Image feeds two First-Last-Frame video nodes, with Seedance 2.6 active and Seedance 2.0 bypassed" caption="Choose one model or enable both branches to compare their results." />
 
 1. **Load Image** supplies the first frame to both branches.
-2. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** in the upper group runs Seedance 2.5 at 720p for five seconds, with audio.
-3. **Save Video** displays and saves the Seedance 2.5 result.
+2. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** in the upper group runs Seedance 2.6 at 720p for five seconds, with audio.
+3. **Save Video** displays and saves the Seedance 2.6 result.
 4. The same **[First-Last-Frame node](../../nodes/seedance-2-5-first-last-frame/)** in the lower purple group runs Seedance 2.0 at 720p for five seconds, with `ratio` set to `adaptive`.
 5. A separate **Save Video** displays and saves the Seedance 2.0 result.
 
 ## Run it
 
 1. Add your ModelArk key in **Settings → BytePlus** ([API keys](../../get-started/api-keys/)).
-2. Open **Image to Video - Seedance 2.5 and 2.0** and upload your image.
-3. Edit the motion prompt in the Seedance 2.5 node, then run.
+2. Open **Image to Video - Seedance 2.6 and 2.0** and upload your image.
+3. Edit the motion prompt in the upper group, then press **Run**.
 4. To compare models, copy your prompt to the Seedance 2.0 node. Select both purple nodes and press **Ctrl+B** to enable them, then run again.
-5. Keep the first branch's inputs and fixed seed unchanged to reuse its cached result. To run only Seedance 2.0, bypass both Seedance 2.5 nodes first.
+5. Keep the first branch's inputs and fixed seed unchanged to reuse its cached result. To run only Seedance 2.0, bypass both nodes in the Seedance 2.6 branch first.
 
 ## Settings worth changing
 
@@ -43,9 +43,9 @@ import Media from '../../../components/Media.astro';
 
 ## Example result
 
-This example uses the same illustrated character, motion prompt and fixed seed for both models. With the square image and 720p setting, both saved videos are 960 × 960, 24 fps and 5.056 seconds long, with audio. Seedance 2.5 shows a wave and a head tilt; Seedance 2.0 mainly tilts its head in the sampled frames. The models do not produce identical motion from the same seed.
+**This earlier comparison shows Seedance 2.5 and Seedance 2.0.** Both used the same illustrated character, motion prompt and fixed seed. With the square image and 720p setting, both saved videos are 960 × 960, 24 fps and 5.056 seconds long, with audio. Seedance 2.5 shows a wave and a head tilt. Seedance 2.0 mainly tilts its head in the sampled frames. The models do not produce identical motion from the same seed.
 
-<Shot src="templates/image-to-video-seedance-2-5-and-2-0-result.webp" alt="ComfyUI shows successful square videos from Seedance 2.5 and Seedance 2.0 in separate Save Video nodes" caption="Both models animate the same first frame." />
+<Shot src="templates/image-to-video-seedance-2-5-and-2-0-result.webp" alt="ComfyUI shows successful square videos from Seedance 2.5 and Seedance 2.0 in separate Save Video nodes" caption="Seedance 2.5 and Seedance 2.0 animate the same first frame." />
 
 <Media kind="video" file="image-to-video-seedance-2-5-and-2-0.mp4" caption="Seedance 2.5 on the left and Seedance 2.0 on the right, resized for comparison. Audio is from Seedance 2.5." />
 

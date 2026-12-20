@@ -1,6 +1,6 @@
 ---
 title: "Old Photo to Living Memory"
-description: "Restore an old photograph, let Seedance 2.0 add gentle natural motion to it, and smooth the finished clip."
+description: "Restore an old photograph, let Seedance 2.6 add gentle natural motion to it, and smooth the finished clip."
 template_file: Old Photo to Living Memory.json
 ---
 
@@ -20,7 +20,7 @@ A restored, larger copy of an old photo and a 5-second clip in which the people 
 
 1. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** (Seedream 5.0 Flash) paints a faded black-and-white portrait of an elderly couple as a stand-in for your photo. An **Extract Text** node turns its `response` into a link.
 2. **[Image Quality Enhance](../../nodes/image-quality-enhance/)** restores and upscales the photo from that link with `tool_version` standard and `output_size` multiple at 2.0. **Save Image** keeps the restored photo.
-3. **[Seedance 2.5 First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** with the model set to Seedance 2.0 uses the restored photo as its first frame and the prompt "The couple smiles warmly and blinks softly ... very subtle natural motion, the camera stays almost still." It makes 5 seconds at 720p with the ratio on adaptive and no audio.
+3. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** uses the restored photo as the first frame. The prompt asks Seedance 2.6 to animate a gentle smile and a blink while keeping the camera almost still. The silent 5-second clip follows the shape of the photo at 720p.
 4. A second **Extract Text** node pulls the video link out of the Seedance `response`.
 5. **[Video Smoothness Enhance](../../nodes/video-smoothness-enhance/)** gets that link, repairs periodic stutter and removes duplicate frames. **Save Video** writes the clip to `BytePlus/Video/LivingMemory`.
 
@@ -43,7 +43,7 @@ A restored, larger copy of an old photo and a 5-second clip in which the people 
 
 <Shot src="templates/old-photo-to-living-memory-result.webp" alt="Three frames of the animated elderly couple in a black-and-white portrait, and the restored photo below them" caption="Example result: the clip is 834x1112 and 5 seconds long." />
 
-<Media kind="video" file="old-photo-to-living-memory.mp4" caption="The saved living memory from this example." />
+<Media kind="video" file="old-photo-to-living-memory.mp4" caption="An earlier run with Seedance 2.0 animating the restored photo." />
 
 ## Time and cost
 

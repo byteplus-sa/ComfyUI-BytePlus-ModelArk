@@ -12,6 +12,12 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
+## Seedance templates in v0.18.1
+
+- Collect pending tasks before restarting ComfyUI. Reload your browser and open a fresh template to use **Seedance 2.6** in `ap-southeast-1`. Saved workflows keep their model choices. Nodes added from search still start on 2.5.
+- [Seedance 2](../../templates/seedance-2/) runs one five-second 720p video by default. The optional Draft group and [Image to Draft to 1080p](../../templates/image-to-draft-to-1080p/) use **Seedance 2.5 Draft**. Neither 2.6 nor 2.6 Flash supports [Draft mode](../../concepts/draft-mode/).
+- [Video and Audio Assets](../../templates/video-and-audio-assets/) runs two billed 720p generations, one for the sample video and one for the result. [Image to UGC Video](../../templates/image-to-ugc-video/) uses `reference` so the selected 9:16 ratio and eight-second duration apply.
+
 ## Seedance 2.6 in v0.18.0
 
 - Collect pending Seedance results or save their task IDs before restarting ComfyUI. An interrupted task can still finish and be billed. Check [Video Query Tasks](../../nodes/video-query-tasks/) before submitting again.

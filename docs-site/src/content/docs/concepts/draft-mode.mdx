@@ -5,7 +5,9 @@ description: "Render a cheap 480p Seedance 2.5 draft first, then render the full
 
 import { Steps, Aside } from '@astrojs/starlight/components';
 
-Draft mode lets you check a Seedance 2.5 idea with a quick, low-resolution video before you spend on the full-quality one.
+**Only Seedance 2.5 Draft can make a 480p preview for Draft to Final.** Seedance 2.6 and Seedance 2.6 Flash do not currently support Draft.
+
+The shared video nodes show `draft_task_id` for every model. With either 2.6 option, leave it disconnected and connect `VIDEO` to **Save Video**. If you link the draft output, the node stops before submitting the generation.
 
 ## How it works
 
@@ -53,4 +55,6 @@ A draft is a billed task, and the final is a second billed task. The draft shows
 
 ## Try it
 
-The [Seedance 2 template](../../templates/seedance-2/) has a group that renders the draft first. Review it, then enable the Draft to Final group.
+Open [Image to Draft to 1080p](../../templates/image-to-draft-to-1080p/) to preview a still image in motion. Review the draft before enabling the final.
+
+The [Seedance 2 template](../../templates/seedance-2/) opens with a direct 720p Seedance 2.6 run. To try its optional Draft example, bypass the text group and enable only the preview and its **Save Video** node in group 4. Enable the final and its **Save Video** node after review.

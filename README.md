@@ -4,11 +4,13 @@ Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream ima
 
 Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
 
-> **Status: v0.18.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.18.1.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
-**New in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Standard 2.6 supports up to 4K. Flash offers up to 1080p, with generation access pending. The default remains 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
+**New in v0.18.1.** Video templates now open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Your saved workflows keep their settings.
+
+**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Standard 2.6 supports up to 4K. Flash offers up to 1080p, with generation access pending. Newly added nodes default to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
 
 **Previously in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
 
@@ -40,7 +42,7 @@ OmniHuman cancellation now recognizes the service's HTTP 400 "already started" r
 
 Registry publication and security review are separate. Check the version status before updating through Manager; a pending or flagged version may not be offered yet.
 
-**Seedance 2.6 in source.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. The default remains 2.5. Only standard 2.5 offers Draft.
+**Seedance 2.6.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. Templates select 2.6 for regular generation. A node added from search starts on 2.5.
 
 - [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
 - [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/model/detail?Id=dreamina-seedance-2-6-flash) (`dreamina-seedance-2-6-flash-261215`) lists 720p and 1080p for 4 to 30 seconds. **API access is pending** in the [BytePlus API reference](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api). Confirm access before running it. The node leaves the format to the service and uses provisional 2.5 Flash reference limits. It never switches models automatically.
@@ -425,7 +427,9 @@ With **Dreamina Seedance Advanced Creation Rights** you can keep authorized medi
 
 ### Draft Mode
 
-Seedance 2.5 can render a quick 480p draft before the full-quality video:
+**Seedance 2.6 and 2.6 Flash do not currently support Draft.** The shared nodes show a `draft_task_id` output for Seedance 2.5 Draft. Leave it disconnected for 2.6 and connect `VIDEO` to **Save Video**.
+
+To review a 480p preview before paying for a full-quality render, use [Seedance 2.5 Draft](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/concepts/draft-mode/).
 
 1. On a Seedance 2.5 node pick `Seedance 2.5 Draft`, set the seed control to **fixed**, and run. The node outputs `draft_task_id`.
 2. Connect `draft_task_id` to `Seedance 2.5 Draft to Final Video` (or paste IDs, one per line), choose `1080p` or `4k` in the final node's `resolution`, and run again. The draft node isn't re-run while its inputs are unchanged, so the final uses the draft you reviewed.
@@ -434,25 +438,25 @@ The final reuses the draft's prompt, references, duration, aspect ratio, seed an
 
 ## Example Workflows
 
-Templates are in [`example_workflows/`](./example_workflows) and appear in ComfyUI's template browser: starters for the released nodes except the Seedance 1.0 ones (templates show current models only), `2.5 Model Updates` (Seedream, Seedance 2.5 and the LLM together), plus pipelines that chain services:
+Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** in ComfyUI or browse [the workflow files](./example_workflows). **2.6 Model Updates** combines Seedream, Seedance 2.6 and the LLM. **Image to Video - Seedance 2.6 and 2.0** starts with 2.6 and leaves the 2.0 comparison disabled. Use **Image to Draft to 1080p** for a 2.5 Draft preview.
 
 | Template | What it does |
 |---|---|
 | Text to Image to Video | Seedream makes the first frame, Seedance animates it. |
 | [Avatar Generation](./example_workflows/Avatar%20Generation.json) | Seedream 5.5 makes a portrait and Seed Audio speaks your script, then OmniHuman generates the talking avatar in the same run, with no review pause or separate app. Saves portrait, narration and video; includes optional upload nodes (ModelArk + Seed Speech + Vision AI keys and Comfy.org login). |
-| Seedance Video Extension | A Seedance 2.5 clip, then two Seedance 2.5 Reference nodes with `task_type = extend`, each continuing the previous clip's motion and sound; Concatenate Video joins the three into one 15 s video (the reference video goes through Comfy.org storage, so log in; needs ComfyUI 0.36+ for `Concatenate Video`). |
+| Seedance Video Extension | A Seedance 2.6 clip, then two Seedance 2.6 Reference nodes with `task_type = extend`, each continuing the previous clip's motion and sound; Concatenate Video joins the three into one 15 s video (the reference video goes through Comfy.org storage, so log in; needs ComfyUI 0.36+ for `Concatenate Video`). |
 | Seed Prompt Writer | The LLM turns a short idea into a detailed Seedream prompt. |
 | Generate and Enhance | Seedream → Image Quality Enhance; Seedance → vCube Video Enhance (ModelArk + MediaKit keys). |
-| Virtual Portrait - Existing Asset | Uses an asset already in your library as an `asset_N` reference in Seedance 2.5: paste its ID, or look it up by name with Asset Library (IAM AK/SK + Advanced Creation Rights). |
-| Virtual Portrait - New Asset | Uploads an image as a new virtual portrait asset and uses it in Seedance 2.5 in the same run. |
-| Image to UGC Video | A product photo and a one-line brief become a 9:16 creator video: the LLM writes the script and the shot prompt, Seedance 2.5 Reference shoots it with the product as reference, Seed TTS adds the voiceover (ModelArk + Seed Speech keys). |
-| Product Ad in One Click | A one-line brief: the LLM writes an image and a motion prompt, Seedream 5.0 Pro makes the hero shot, Seedance 2.0 animates it, vCube enhances it to 1080p (ModelArk + MediaKit keys). |
-| Old Photo to Living Memory | Image Quality Enhance restores and upscales a photo, Seedance 2.0 animates the restored photo with subtle motion, Video Smoothness Enhance finishes the clip (a stand-in photo is generated so it runs as it is). |
+| Virtual Portrait - Existing Asset | Uses an asset already in your library as an `asset_N` reference in Seedance 2.6: paste its ID, or look it up by name with Asset Library (IAM AK/SK + Advanced Creation Rights). |
+| Virtual Portrait - New Asset | Uploads an image as a new virtual portrait asset and uses it in Seedance 2.6 in the same run. |
+| Image to UGC Video | A product photo and a one-line brief become a 9:16 creator video: the LLM writes the script and the shot prompt, Seedance 2.6 Reference shoots it with the product as reference, Seed TTS adds the voiceover (ModelArk + Seed Speech keys). |
+| Product Ad in One Click | A one-line brief: the LLM writes an image and a motion prompt, Seedream 5.0 Pro makes the hero shot, Seedance 2.6 animates it, vCube enhances it to 1080p (ModelArk + MediaKit keys). |
+| Old Photo to Living Memory | Image Quality Enhance restores and upscales a photo, Seedance 2.6 animates the restored photo with subtle motion, Video Smoothness Enhance finishes the clip (a stand-in photo is generated so it runs as it is). |
 | Podcast Clip | The LLM writes a HOST and GUEST dialogue, two Seed TTS voices speak it, Seed ASR makes SRT subtitles, Seedream paints the cover art. |
 | Multilingual Dubbing | Seed ASR transcribes a speech clip, the LLM translates it, Seed TTS speaks the translation in another language. |
 | Product Lookbook | One product photo and one prompt give four coherent lifestyle images with Seedream sequential generation. |
 | Sound Design | The LLM turns a scene description into a sound-design prompt and Seed Audio renders two takes. |
-| Consistent Character Shots | Seedream paints a character, Create Image Asset registers it, three Seedance 2.0 Reference shots use it as `asset_1`, Concatenate Video joins them (IAM AK/SK). |
+| Consistent Character Shots | Seedream paints a character, Create Image Asset registers it, three Seedance 2.6 Reference shots use it as `asset_1`, Concatenate Video joins them (IAM AK/SK). |
 | Character Sheet | A description becomes a three-panel identity sheet (back, front, face close-up) on plain gray, with the fixed sheet rules built into the prompt (ModelArk key). |
 | Location Sheet | Six text boxes (place, era, dressing, style, light, lens) become a people-free reference still of a location. |
 | Prop Sheet | One object on a clean seamless background, as a hero view or a three-panel sheet, for props that are held, recur or carry the story. |
@@ -461,7 +465,7 @@ Templates are in [`example_workflows/`](./example_workflows) and appear in Comfy
 | Hyper3D and Hitem3D Image to 3D | Seedream draws one object, Hyper3D Gen2 and Hitem3D 2.0 each build a 3D model from it, so you can compare them (ModelArk key). |
 | Storyboard Grid | The LLM turns scene beats into a grid prompt and Seedream paints a numbered pencil-sketch storyboard in one image. |
 | Seedance Task Query | Video Query Tasks collects a Seedance task by ID (or lists the latest tasks) and shows its status and model. |
-| Video and Audio Assets | Create Video Asset and Create Audio Asset register media in your private library, Asset Library lists it, Seedance 2.5 Reference uses both as `asset_1` and `asset_2` (IAM AK/SK). |
+| Video and Audio Assets | Create Video Asset and Create Audio Asset register media in your private library, Asset Library lists it, Seedance 2.6 Reference uses both as `asset_1` and `asset_2` (IAM AK/SK). |
 
 Templates show current models only. The Seedance 1.0 nodes, the Seedream 4.5 / 4.0 options and the Seed Speech 1.0 models (`seed-tts-1.0`, `seed-icl-1.0`, `seed-asr-1.0`) are still in the pack, but no template uses them.
 

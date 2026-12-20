@@ -21,7 +21,7 @@ A 15-second 16:9 sequence of three shots in which the same invented person walks
 1. A **Character description (change me)** text node holds the character. The template uses a young woman with short curly hair, a mustard cardigan and round glasses.
 2. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** (Seedream 5.0 Pro, 3:4 at 1K) paints the portrait. An **Extract Text** node turns its `response` into an image link.
 3. **[Create Image Asset](../../nodes/create-image-asset/)** registers that link in your private asset library, in the group "ComfyUI characters", and waits until the asset is active. A **Preview as Text** node shows the `asset://` link it outputs.
-4. Three **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)** nodes (titled "Shot 1", "Shot 2" and "Shot 3"), set to the model Seedance 2.0, each get that link as `asset_1`. Each prompt starts with `asset1`, which the node replaces with the reference. All three make 5 seconds at 720p, 16:9, with audio.
+4. The three **[Reference to Video](../../nodes/seedance-2-5-reference/)** nodes use Seedance 2.6 with `task_type` set to `reference`. Each gets the same link as `asset_1`. The prompt starts with `asset1`, which the node replaces with the reference. Each shot lasts 5 seconds at 720p, 16:9, with audio.
 5. **Concatenate Video** (titled "Join the three shots") joins the shots in order, and **Save Video** writes the result to `BytePlus/Video/character_shots`.
 
 ## Run it
@@ -43,7 +43,7 @@ A 15-second 16:9 sequence of three shots in which the same invented person walks
 
 <Shot src="templates/consistent-character-shots-result.webp" alt="Three frames of the same woman with curly hair, round glasses and a mustard cardigan: smiling in a cafe, reading a letter and waving in a sunlit street" caption="Example result: 1280x720, 15 seconds, the same woman in each shot." />
 
-<Media kind="video" file="consistent-character-shots.mp4" caption="The joined sequence from this example." />
+<Media kind="video" file="consistent-character-shots.mp4" caption="Three shots from an earlier run with Seedance 2.0." />
 
 ## Time and cost
 

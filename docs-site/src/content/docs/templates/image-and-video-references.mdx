@@ -11,15 +11,15 @@ import Shot from '../../../components/Shot.astro';
 
 ## What it makes
 
-A new five-second video guided by two references. **@Image 1 supplies the subject's appearance and style; @Video 1 supplies camera movement and pacing.** The prompt assigns a separate purpose to each reference so you can combine them deliberately.
+Seedance 2.6 makes a five-second video from two references. **@Image 1** supplies the subject’s appearance and style. **@Video 1** supplies camera movement and pacing. The prompt assigns a separate purpose to each reference so you can combine them deliberately.
 
 ## The workflow
 
-<Shot src="templates/image-and-video-references-workflow.webp" alt="Load Image and Load Video connect to separate reference inputs of Seedance 2.5, followed by Save Video and a reference syntax guide" caption="Each media type has its own reference numbering." />
+<Shot src="templates/image-and-video-references-workflow.webp" alt="Load Image and Load Video connect to separate reference inputs of Seedance 2.6, followed by Save Video and a reference syntax guide" caption="Each media type has its own reference numbering." />
 
 1. **Load Image**, titled **@Image 1 - appearance reference**, connects to `image_1` in [Reference to Video](../../nodes/seedance-2-5-reference/).
 2. **Load Video**, titled **@Video 1 - motion reference**, connects to `video_1` in the same node.
-3. **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)** uses `task_type` `reference` to create a new clip from both inputs.
+3. **[Reference to Video](../../nodes/seedance-2-5-reference/)** uses Seedance 2.6 with `task_type` set to `reference` to combine the two inputs.
 4. **Save Video** displays and saves the output.
 
 ## Run it
@@ -55,6 +55,6 @@ Each generation bills one Seedance task on your ModelArk account. Generation tim
 
 - [Reference to Video](../../nodes/seedance-2-5-reference/)
 - [Reference media](../../concepts/reference-media/)
-- [Image to Video - Seedance 2.5 and 2.0](../image-to-video-seedance-2-5-and-2-0/) animates an image as the first frame.
+- [Image to Video - Seedance 2.6 and 2.0](../image-to-video-seedance-2-5-and-2-0/) animates an image as the first frame.
 - [Seedance Video Extension](../seedance-video-extension/) continues a video.
 - [BytePlus Seedance 2.5 guide](https://docs.byteplus.com/en/docs/modelark/seedance-2-5)

@@ -32,7 +32,7 @@ The node bills for every final video it renders and waits until the task finishe
 - **Final resolution:** leave `resolution` at `1080p` or choose `4k`. Do not change the draft node's 480p resolution.
 - **Fixed seed:** set `control after generate` under `seed` on the draft node to `fixed`. Otherwise the next run generates a new draft instead of reusing the one you reviewed. See [Draft mode](../../concepts/draft-mode/).
 - **Pasting IDs:** `draft_task_id` also takes IDs typed or pasted in, one per line or separated by commas. With several IDs, the node renders one final per draft and ignores `generation_count`.
-- **Same model:** all drafts in one run must come from the same model. Only Seedance 2.5 drafts are supported.
+- **Same model:** all drafts in one run must come from the same model. Only completed Seedance 2.5 Draft tasks are supported. A Seedance 2.6 or 2.6 Flash task ID cannot be used here.
 - **No seed here:** unlike the other video nodes, this node has no `seed` input and sends no seed, so `generation_count` does not add `seed` + N. The final reuses the draft's seed.
 
 ## Outputs

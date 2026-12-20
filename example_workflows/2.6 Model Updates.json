@@ -141,7 +141,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedream"
       },
       "widgets_values": [
@@ -314,11 +314,11 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2TextToVideo"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "A lighthouse keeper climbs the spiral stairs at dusk, lights the lamp and looks out over a stormy sea. Waves crash against the rocks; thunder rolls in the distance.",
         "720p",
         "16:9",
@@ -377,7 +377,7 @@
         "ver": "0.33.2",
         "Node name for S&R": "SaveVideo"
       },
-      "widgets_values": ["BytePlus/Video/Seedance2_5", "auto", "auto"]
+      "widgets_values": ["BytePlus/Video/Seedance2_6", "auto", "auto"]
     },
     {
       "id": 6,
@@ -511,7 +511,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeed"
       },
       "widgets_values": [
@@ -562,7 +562,7 @@
   "groups": [
     {
       "id": 1,
-      "title": "2.5 Model Updates",
+      "title": "2.6 Model Updates",
       "bounding": [0, -4, 940, 1704],
       "color": "#3f789e",
       "font_size": 24,

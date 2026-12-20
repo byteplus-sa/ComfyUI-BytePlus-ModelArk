@@ -20,7 +20,7 @@ Generated media at a higher quality than the model outputs directly. The image g
 1. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** makes the picture with `seedream 5.0 pro` at 1312x736 (16:9) from the prompt "A product photo of a ceramic coffee mug on a walnut table, morning window light...".
 2. **[Image Quality Enhance](../../nodes/image-quality-enhance/)** takes it with `tool_version` `standard` and `multiple` 2.00, giving 2624x1472.
 3. **Save Enhanced Image** writes the result, and **Compare Images** shows the `original` output against the enhanced image in a slider (Nodes 2.0 only).
-4. **[Seedance 2.5 Text to Video](../../nodes/seedance-2-5-text-to-video/)** (video group) makes the clip with the model Seedance 2.0 Fast at 720p, 16:9, 5 seconds, from a prompt about the mug and a clinking spoon.
+4. **[Text to Video](../../nodes/seedance-2-5-text-to-video/)** in the optional video group uses Seedance 2.6 to create a 5-second clip of the mug and a clinking spoon at 720p and 16:9.
 5. **[vCube Video Enhance](../../nodes/vcube-video-enhance/)** (video group) upscales it with `standard`, scene `aigc`, style `hd`, resolution 1080p and the source frame rate. **Save Enhanced Video** keeps the video, and the `source_frame` and `enhanced_frame` outputs feed a second **Compare Images**.
 
 ## Run it
@@ -35,7 +35,7 @@ Generated media at a higher quality than the model outputs directly. The image g
 
 - **Seedream prompt and `size_preset`:** describe your own subject. A larger preset gives a larger enhanced picture.
 - **Enhance `multiple`:** 2.00 is set. `standard` allows 1 to 8; `professional` and `max` go higher and add texture.
-- **Seedance `model`:** the video group uses Seedance 2.0 Fast. Pick another model for different speed or quality.
+- The video group defaults to **Seedance 2.6**. Choose a different version in `model` to compare results.
 - **vCube `resolution`:** 1080p is set. Change it, or `fps`, to change the output.
 - **Video group:** it is bypassed in the template. Set the group to **Always** to run it, or leave it off if you only need the image.
 

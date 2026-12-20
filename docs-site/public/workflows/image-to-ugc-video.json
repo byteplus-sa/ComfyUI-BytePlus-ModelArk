@@ -142,7 +142,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeed",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -333,7 +333,7 @@
       ],
       "size": [
         340,
-        504
+        524
       ],
       "flags": {},
       "order": 9,
@@ -407,16 +407,16 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "",
         "720p",
         "9:16",
         8,
         false,
-        "auto",
+        "reference",
         "mp4",
         true,
         false,
@@ -474,7 +474,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedTTS",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "seed-tts-2.0",
@@ -672,7 +672,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Image to UGC video\n\n1. Load your **product photo** and describe the product in **Product brief**.\n2. **BytePlus LLM** looks at the photo and writes a one-line script and a handheld, selfie-style shot prompt.\n3. **Seedance 2.5 Reference** shoots a 9:16 creator video with your product as the reference image.\n4. **Seed TTS** reads the script as a voiceover and the core video nodes put it on the clip.\n\nChange the voice in *Voiceover*, the length in *Creator video* (8 s default). Needs a ModelArk key and a Seed Speech key in Settings > BytePlus."
+        "## Image to UGC video\n\n1. Load your **product photo** and describe the product in **Product brief**.\n2. **BytePlus LLM** looks at the photo and writes a one-line script and a handheld, selfie-style shot prompt.\n3. **Seedance 2.6 Reference** shoots a 9:16 creator video with your product as the reference image.\n4. **Seed TTS** reads the script as a voiceover and the core video nodes put it on the clip.\n\nChange the voice in *Voiceover*, the length in *Creator video* (8 s default). Needs a ModelArk key and a Seed Speech key in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"
@@ -819,7 +819,7 @@
     },
     {
       "id": 13,
-      "title": "3 · Creator video (Seedance 2.5 Reference)",
+      "title": "3 · Creator video (Seedance 2.6 Reference)",
       "bounding": [
         1418,
         0,
