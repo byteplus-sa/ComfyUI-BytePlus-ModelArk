@@ -1,6 +1,6 @@
 ---
 title: "Seedance 2.5 First-Last-Frame to Video"
-description: "Animate a first frame and optional last frame with Seedance 2.5 up to 4k, Flash at 480p/720p, or Seedance 2.0."
+description: "Animate a first frame and optional last frame with Seedance 2.6, 2.5 or 2.0, with or without generated audio."
 node_id: BytePlusSeedance2FirstLastFrame
 ---
 
@@ -30,8 +30,8 @@ The node bills for every video it generates and waits until the task finishes. I
 
 - **Frames:** use either `first_frame` or `first_frame_asset_id`, never both. The same rule applies to the last frame. The first frame is required, the last is optional.
 - **Asset IDs and links:** the `*_asset_id` fields take an asset ID, `asset://<asset_id>` or an https link to an image. With IAM keys saved in **Settings → BytePlus**, an asset ID is checked to be active and an image. Without them it is sent unchecked. A link is only checked against its file extension.
-- **Aspect ratio:** on Seedance 2.5 and Flash the video keeps the aspect of the first frame. On Seedance 2.0, 2.0 Fast and 2.0 Mini the `ratio` setting is back and defaults to `adaptive`. When you connect images (no asset IDs) on these models, the node crops them from the center and resizes them to the exact output size of the chosen `resolution` and `ratio`. With `adaptive` it uses the supported ratio closest to the first frame.
-- **Models:** the options match [Text to Video](../seedance-2-5-text-to-video/): 2.5 (480p to 4k, up to 30 s), 2.5 Flash (480p/720p, up to 30 s), Seedance 2.5 Draft (480p only) and 2.0, 2.0 Fast and 2.0 Mini (up to 15 s). Flash supports MP4/MOV output and has no Draft option.
+- **Aspect ratio:** on Seedance 2.6, 2.5 and their Flash variants the video keeps the aspect of the first frame. On Seedance 2.0, 2.0 Fast and 2.0 Mini the `ratio` setting is back and defaults to `adaptive`. When you connect images (no asset IDs) on these models, the node crops them from the center and resizes them to the exact output size of the chosen `resolution` and `ratio`. With `adaptive` it uses the supported ratio closest to the first frame.
+- **Model options** match [Text to Video](../seedance-2-5-text-to-video/). Seedance 2.6 supports 720p, 1080p and 4K. The 2.6 Flash option offers 720p and 1080p with the service default format. Confirm [API access](../../models/) before using 2.6 Flash.
 - **Several videos:** raise `generation_count`. The tasks run in parallel and generation N uses `seed` + N.
 
 ## Outputs
@@ -47,9 +47,9 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ## Limits and tips
 
-- Each connected frame needs at least 300 pixels on both sides and an aspect ratio between 0.4 and 2.5. On Seedance 2.5 a frame with a side above 6000 pixels is scaled down.
+- Each connected frame needs at least 300 pixels on both sides and an aspect ratio between 0.4 and 2.5. On Seedance 2.5 and 2.6 a frame with a side above 6000 pixels is scaled down.
 - Connected frames are sent inside the request, so nothing is uploaded and no Comfy.org login is needed.
-- Interrupting cancels tasks that are still queued. A task that is already running cannot be cancelled: it finishes and is billed. The node shows the task IDs, and [Video Query Tasks](../video-query-tasks/) finds them again. See [Interrupts and cancelling](../../concepts/interrupts/).
+- **Interrupt** can miss a queued task. Running tasks finish and are billed. Before you retry, check the task ID in [Video Query Tasks](../video-query-tasks/). See [Interrupts and cancelling](../../concepts/interrupts/).
 - A draft can be rendered into the final video for 7 days after it was created. Set `control after generate` under `seed` to `fixed` so the draft is not generated again. See [Draft mode](../../concepts/draft-mode/).
 - With `generation_count` above 1, every video is billed. See [Billing and cost](../../concepts/billing-and-cost/).
 - For several images, audio or an existing clip, use [Reference to Video](../seedance-2-5-reference/).

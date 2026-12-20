@@ -550,7 +550,7 @@ class WorkflowTemplateTests(unittest.TestCase):
         "BytePlusSeedream": (1, SEEDREAM_INPUT_ORDERS),
         "BytePlusSeedreamLayerSeparation": (0, LAYER_SEPARATION_INPUT_ORDERS),
     }
-    # Seedance 2 / 2.5 nodes: core's inputs, then our extras; the DynamicCombo children depend on the model option (widgets_values[0]).
+    # Seedance 2.x nodes: core's inputs, then our extras; the DynamicCombo children depend on the model option (widgets_values[0]).
     CORE_STYLE_EXTRAS = ["generation_count", "non_blocking"]
     CORE_STYLE_SEEDANCE2_NODES = {
         "BytePlusSeedance2TextToVideo",
@@ -561,11 +561,12 @@ class WorkflowTemplateTests(unittest.TestCase):
 
     @classmethod
     def core_style_seedance2_inputs(cls, node_type, label):
-        is_25 = label.startswith("Seedance 2.5")
+        omni = label.startswith(("Seedance 2.5", "Seedance 2.6"))
+        container = ["model.output_format"] if omni and label != "Seedance 2.6 Flash" else []
         text = ["model.prompt", "model.resolution", "model.ratio", "model.duration", "model.generate_audio"]
         if node_type == "BytePlusSeedance2FirstLastFrame":
-            if is_25:
-                text = [name for name in text if name != "model.ratio"] + ["model.output_format"]
+            if omni:
+                text = [name for name in text if name != "model.ratio"] + container
             return [
                 "model",
                 *text,
@@ -577,12 +578,12 @@ class WorkflowTemplateTests(unittest.TestCase):
                 "last_frame_asset_id",
             ] + cls.CORE_STYLE_EXTRAS
         if node_type == "BytePlusSeedance2Reference":
-            if is_25:
-                text = text + ["model.task_type", "model.output_format"]
+            if omni:
+                text = text + ["model.task_type"] + container
             # Autogrow sockets (model.reference_*) are checked separately.
             text = text + ["model.auto_downscale", "model.auto_upscale"]
-        elif is_25:
-            text = text + ["model.output_format"]
+        else:
+            text = text + container
         return ["model", *text, "seed", "watermark"] + cls.CORE_STYLE_EXTRAS
 
     CURRENT_INPUT_ORDERS = {

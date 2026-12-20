@@ -29,15 +29,21 @@ ModelArk API keys belong to a region, `ap-southeast-1` (the default) or `eu-west
 
 | Model | Resolutions | Longest video |
 |---|---|---|
+| Seedance 2.6 | 720p, 1080p, 4k | 30 s |
+| Seedance 2.6 Flash (API pending) | 720p, 1080p | 30 s |
 | Seedance 2.5 | 480p, 720p, 1080p, 4k | 30 s |
 | Seedance 2.5 Flash | 480p, 720p | 30 s |
 | Seedance 2.0 | 480p, 720p, 1080p, 4k | 15 s |
 | Seedance 2.0 Fast | 480p, 720p | 15 s |
 | Seedance 2.0 Mini | 480p, 720p | 15 s |
 
-A draft is always 480p. Seedance 2.5 Draft to Final offers `1080p` (the default) and `4k`. Select the final resolution without changing the reviewed draft. See [Draft mode](../concepts/draft-mode/).
+Choose **Seedance 2.6** or **Seedance 2.6 Flash** in the existing Seedance 2.5 generation nodes. Both use `ap-southeast-1` and their own model IDs. The 2.5 endpoint setting applies only to standard 2.5 and its drafts.
 
-Seedance 2.5 Flash supports MP4 and MOV output and has no Draft option. Its reference limits are 10 images, 5 videos and 5 audio clips per request, 20 in total. Standard 2.5 supports 30 images, 10 videos and 10 audio clips.
+[Standard 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) offers MP4 and MOV. The [2.6 Flash model card](https://ai.byteplus.com/ark/region:ap-southeast-1/model/detail?Id=dreamina-seedance-2-6-flash) lists the resolutions above, but the [API reference](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) still lists access as coming soon. Check access before you run a workflow. The node leaves the Flash container unset and provisionally uses the 2.5 Flash reference limits.
+
+Only standard 2.5 offers Draft. A draft is always 480p. Seedance 2.5 Draft to Final offers `1080p` (the default) and `4k`. Select the final resolution without changing the reviewed draft. See [Draft mode](../concepts/draft-mode/).
+
+Seedance 2.5 Flash supports MP4 and MOV output and has no Draft option. Its reference limits are 10 images, 5 videos and 5 audio clips per request, 20 in total. Standard 2.5 and 2.6 support 30 images, 10 videos and 10 audio clips.
 
 ## Models with extra requirements
 

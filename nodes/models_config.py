@@ -22,12 +22,6 @@ SEEDREAM_5_FLASH_UI_MODEL = "dola-seedream-5-0-flash"
 SEEDREAM_5_LITE_UI_MODEL = "seedream-5-0-lite"
 SEEDREAM_5_5_UI_MODEL = "dola-seedream-5-5"
 
-# Model ID -> regions where it must not be used. Seedream 5.0 Lite was
-# deactivated in eu-west-1 on 2026-09-10 (model deprecation notice).
-MODEL_REGION_EXCLUSIONS = {
-    "seedream-5-0-260128": ("eu-west-1",),
-}
-
 SEEDREAM_LAYER_SIZES = ["auto", "1K", "1.5K", "2K"]
 
 # Seedance video models
@@ -39,6 +33,16 @@ VIDEO_MODEL_MAP = {
     "dreamina-seedance-2-0-mini": "dreamina-seedance-2-0-mini-260615",
     "dreamina-seedance-2-5": "dreamina-seedance-2-5-260628",
     "dreamina-seedance-2-5-flash": "dreamina-seedance-2-5-flash-261115",
+    "dreamina-seedance-2-6": "dreamina-seedance-2-6-261215",
+    "dreamina-seedance-2-6-flash": "dreamina-seedance-2-6-flash-261215",
+}
+
+# Model ID -> regions where it must not be used. ModelArk's EU region
+# does not list the video generation API in its region availability guide.
+MODEL_REGION_EXCLUSIONS = {
+    "seedream-5-0-260128": ("eu-west-1",),  # Deactivated on 2026-09-10.
+    VIDEO_MODEL_MAP["dreamina-seedance-2-6"]: ("eu-west-1",),
+    VIDEO_MODEL_MAP["dreamina-seedance-2-6-flash"]: ("eu-west-1",),
 }
 
 # Seedance 1.0 node options
@@ -65,11 +69,20 @@ VIDEO_2_UI_OPTIONS = [
     "dreamina-seedance-2-0-mini",
     "dreamina-seedance-2-5",
     "dreamina-seedance-2-5-flash",
+    "dreamina-seedance-2-6",
+    "dreamina-seedance-2-6-flash",
 ]
 
 SEEDANCE_2_5_UI_MODEL = "dreamina-seedance-2-5"
 SEEDANCE_2_5_FLASH_UI_MODEL = "dreamina-seedance-2-5-flash"
-SEEDANCE_2_5_FAMILY = (SEEDANCE_2_5_UI_MODEL, SEEDANCE_2_5_FLASH_UI_MODEL)
+SEEDANCE_2_6_UI_MODEL = "dreamina-seedance-2-6"
+SEEDANCE_2_6_FLASH_UI_MODEL = "dreamina-seedance-2-6-flash"
+SEEDANCE_OMNI_MODELS = (
+    SEEDANCE_2_5_UI_MODEL,
+    SEEDANCE_2_5_FLASH_UI_MODEL,
+    SEEDANCE_2_6_UI_MODEL,
+    SEEDANCE_2_6_FLASH_UI_MODEL,
+)
 
 VIDEO_2_MODEL_RESOLUTIONS = {
     "dreamina-seedance-2-0": ["480p", "720p", "1080p", "4k"],
@@ -77,6 +90,8 @@ VIDEO_2_MODEL_RESOLUTIONS = {
     "dreamina-seedance-2-0-mini": ["480p", "720p"],
     "dreamina-seedance-2-5": ["480p", "720p", "1080p", "4k"],
     "dreamina-seedance-2-5-flash": ["480p", "720p"],
+    "dreamina-seedance-2-6": ["720p", "1080p", "4k"],
+    "dreamina-seedance-2-6-flash": ["720p", "1080p"],
 }
 
 VIDEO_2_MODEL_MAX_DURATIONS = {
@@ -85,16 +100,21 @@ VIDEO_2_MODEL_MAX_DURATIONS = {
     "dreamina-seedance-2-0-mini": 15,
     "dreamina-seedance-2-5": 30,
     "dreamina-seedance-2-5-flash": 30,
+    "dreamina-seedance-2-6": 30,
+    "dreamina-seedance-2-6-flash": 30,
 }
 
-# Per request: images, videos and audio clips (BytePlus: 50 references in total on
-# Seedance 2.5 = 30 + 10 + 10, 15 on the 2.0 series = 9 + 3 + 3).
+# Connected media and unique assets share these per-request limits.
 VIDEO_2_MODEL_REFERENCE_LIMITS = {
     "dreamina-seedance-2-0": {"images": 9, "videos": 3, "audios": 3},
     "dreamina-seedance-2-0-fast": {"images": 9, "videos": 3, "audios": 3},
     "dreamina-seedance-2-0-mini": {"images": 9, "videos": 3, "audios": 3},
     "dreamina-seedance-2-5": {"images": 30, "videos": 10, "audios": 10},
     "dreamina-seedance-2-5-flash": {"images": 10, "videos": 5, "audios": 5},
+    "dreamina-seedance-2-6": {"images": 30, "videos": 10, "audios": 10},
+    # The 2.6 Flash model card confirms modalities, resolutions and duration only.
+    # Use 2.5 Flash's local caps pending published counts and leave the container unset.
+    "dreamina-seedance-2-6-flash": {"images": 10, "videos": 5, "audios": 5},
 }
 
 SEEDANCE_DRAFT_RESOLUTION = "480p"
@@ -102,10 +122,10 @@ SEEDANCE_DRAFT_FINAL_RESOLUTIONS = {
     "dreamina-seedance-2-5": ["1080p", "4k"],
 }
 
-# Seedance 2.5 omni reference task types (omni_reference_task_type)
-SEEDANCE_2_5_TASK_TYPES = ["auto", "reference", "edit", "extend"]
-SEEDANCE_2_5_OUTPUT_FORMATS = ["mp4", "mov"]
-SEEDANCE_2_5_OUTPUT_FORMAT_MODELS = SEEDANCE_2_5_FAMILY
+# Seedance omni reference task types (omni_reference_task_type)
+SEEDANCE_OMNI_TASK_TYPES = ["auto", "reference", "edit", "extend"]
+SEEDANCE_OUTPUT_FORMATS = ["mp4", "mov"]
+SEEDANCE_OUTPUT_FORMAT_MODELS = (SEEDANCE_2_5_UI_MODEL, SEEDANCE_2_5_FLASH_UI_MODEL, SEEDANCE_2_6_UI_MODEL)
 
 # Model list for the task query node
 # Retired models stay last so their task history can still be queried.
@@ -289,11 +309,13 @@ SEEDANCE_1_MIN_DURATION = 2
 SEEDANCE_1_MAX_DURATION = 12
 SEEDANCE_1_DEFAULT_DURATION = 5
 
-# Seedance 2 / 2.5 (nodes_seedance2.py)
+# Seedance 2.x (nodes_seedance2.py). The first option remains the workflow default.
 SEEDANCE2_CORE_MODEL_OPTIONS = {
     "Seedance 2.5": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Draft": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Flash": SEEDANCE_2_5_FLASH_UI_MODEL,
+    "Seedance 2.6": SEEDANCE_2_6_UI_MODEL,
+    "Seedance 2.6 Flash": SEEDANCE_2_6_FLASH_UI_MODEL,
     "Seedance 2.0": "dreamina-seedance-2-0",
     "Seedance 2.0 Fast": "dreamina-seedance-2-0-fast",
     "Seedance 2.0 Mini": "dreamina-seedance-2-0-mini",
@@ -301,10 +323,8 @@ SEEDANCE2_CORE_MODEL_OPTIONS = {
 SEEDANCE2_CORE_DRAFT_OPTIONS = ("Seedance 2.5 Draft",)
 
 # auto_downscale targets for reference videos (total pixels), per model and
-# output resolution, from ComfyUI core's SEEDANCE2_REF_VIDEO_PIXEL_LIMITS. They
-# are not API limits: BytePlus documents one range for every 2.x model and
-# resolution (constants.REF_VIDEO_MIN/MAX_PIXELS), which is what is enforced.
-# Unlisted pairs downscale to REF_VIDEO_MAX_PIXELS.
+# output resolution, from ComfyUI core's SEEDANCE2_REF_VIDEO_PIXEL_LIMITS.
+# Unlisted pairs downscale to the selected model's input pixel limit.
 SEEDANCE2_REF_VIDEO_DOWNSCALE_TARGETS = {
     "dreamina-seedance-2-0": {"480p": 927_408, "720p": 927_408, "1080p": 2_073_600},
     "dreamina-seedance-2-0-fast": {"480p": 927_408, "720p": 927_408},

@@ -9,16 +9,18 @@ Video tasks take a while, so you may want to stop one. This page explains what I
 
 ## What Interrupt does
 
-When you press **Interrupt** while a Seedance video node is waiting, the node asks BytePlus to cancel its tasks. The result depends on the task state:
+**Check the task status before you retry.** ComfyUI can mark a workflow as interrupted even when the Seedance task finishes and is billed. Use [Video Query Tasks](../../nodes/video-query-tasks/) to look up the task ID.
+
+If the node receives **Interrupt** while it waits, it asks BytePlus to cancel pending tasks. ComfyUI can delay that signal until the node finishes waiting.
 
 | Task state | What happens |
 |---|---|
-| **Queued** | The task is cancelled. |
+| **Queued** | BytePlus can cancel the task if it receives the request before generation starts. |
 | **Already running** | BytePlus refuses to cancel it (error 409, "cannot be cancelled"). It keeps running, **finishes and is billed**. |
 
 ## The node tells you
 
-For a running task, the node writes a line under itself and in the console:
+If BytePlus refuses cancellation because the task has started, the node shows a warning and the task IDs in the console.
 
 > 1 task(s) were already running and cannot be cancelled: they will finish and be billed. Look them up with Video Query Tasks: (task IDs)
 
@@ -30,7 +32,7 @@ Add [Video Query Tasks](../../nodes/video-query-tasks/) and filter by status, mo
 
 ## Long waits
 
-Waiting does not cost anything by itself, but Seedance tasks can queue or run for a long time, and the node has no time limit. After 20 minutes of waiting the node adds a hint with the time already waited and a reminder of what Interrupt does: queued tasks are cancelled, running ones finish and are billed.
+Waiting itself is free. The node has no time limit. After 20 minutes, it reminds you to check the task status before retrying.
 
 The node shows queued and running status text while it waits. If polling fails repeatedly, or BytePlus says the key is wrong or the task is unknown or expired, the wait ends with the task ID in the message instead of waiting forever.
 

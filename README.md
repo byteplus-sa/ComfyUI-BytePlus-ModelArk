@@ -38,6 +38,11 @@ OmniHuman cancellation now recognizes the service's HTTP 400 "already started" r
 
 Registry publication and security review are separate. Check the version status before updating through Manager; a pending or flagged version may not be offered yet.
 
+**Seedance 2.6 in source.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. The default remains 2.5. Only standard 2.5 offers Draft.
+
+- [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
+- [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/model/detail?Id=dreamina-seedance-2-6-flash) (`dreamina-seedance-2-6-flash-261215`) lists 720p and 1080p for 4 to 30 seconds. **API access is pending** in the [BytePlus API reference](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api). Confirm access before running it. The node leaves the format to the service and uses provisional 2.5 Flash reference limits. It never switches models automatically.
+
 **Seedance 2.5 4K:** select `Seedance 2.5` and set `resolution` to `4k`. The separate Premium and Premium Draft choices are removed without compatibility aliases. Update those selections manually before running an older workflow.
 
 **Seedance 2.5 Flash:** select `Seedance 2.5 Flash` in any of the three Seedance 2.5 generation nodes. It uses `dreamina-seedance-2-5-flash-261115`, supports 480p/720p videos from 4 to 30 seconds, MP4/MOV output and up to 20 references (10 images, 5 videos, 5 audio clips). Flash has no Draft option. Activate the model for the region you use.
@@ -105,7 +110,7 @@ Restart ComfyUI afterwards. Your saved keys stay in `user/.env`; do not remove t
 | Service | Nodes | Key |
 |---|---|---|
 | **ModelArk** – images | Seedream, Seedream Layer Separation | ModelArk API key |
-| **ModelArk** – video | Seedance 1.0 (3 nodes), Seedance 2.5 and Flash (3 shared nodes), Draft to Final | ModelArk API key |
+| **ModelArk** – video | Seedance 1.0 (3 nodes), Seedance 2.0, 2.5 and 2.6 families (3 shared nodes), Draft to Final | ModelArk API key |
 | **ModelArk** – 3D | Hyper3D Gen2, Hitem3D 2.0 | ModelArk API key |
 | **ModelArk** – language | BytePlus LLM (Seed 2.x, DeepSeek, GLM) | ModelArk API key |
 | **ModelArk** – audio | Seed Audio 1.5 | ModelArk API key |
@@ -250,11 +255,11 @@ Layer separation is generative, not lossless reconstruction, and the image count
 | Node | Models | Highlights |
 |---|---|---|
 | **Seedance Text to Video**, **Image to Video**, **First-Last-Frame to Video** | `seedance-1-0-pro`, `seedance-1-0-pro-fast` (First-Last-Frame: Pro only) | 480p–1080p, 2–12 s, `camera_fixed`, `watermark` |
-| **Seedance 2.5 Text to Video**, **First-Last-Frame to Video**, **Reference to Video** | 2.5 (480p, 720p, 1080p, 4K; 30 s), 2.5 Flash (480p, 720p; 30 s), 2.0 (4K), 2.0 Fast, 2.0 Mini | MP4 / MOV on standard 2.5 and Flash; 480p Draft on standard 2.5 only |
+| **Seedance 2.5 Text to Video**, **First-Last-Frame to Video**, **Reference to Video** | 2.6 (720p to 4K), 2.6 Flash (720p and 1080p, API pending), 2.5 (480p to 4K), 2.5 Flash (480p and 720p), 2.0 (up to 4K), 2.0 Fast, 2.0 Mini | MP4 / MOV on 2.6, 2.5 and 2.5 Flash. 480p Draft on standard 2.5 only. |
 | **Seedance 2.5 Draft to Final Video** | Reads the model from the draft | See [Draft Mode](#draft-mode) |
 | **Video Query Tasks** | All Seedance models, including retired ones | Lists your recent video tasks (by status, model or task ID) as JSON, to find a task ID again |
 
-- **Reference to Video** takes up to 50 references on standard 2.5 (30 images, 10 videos, 10 audio clips), 20 on Flash (10 + 5 + 5) and 15 on 2.0 (9 + 3 + 3), connected or as `asset_N` [links or assets](#reference-links-and-assets). `task_type`: auto / reference / edit / extend on 2.5 and Flash. `auto` ignores the ratio and duration widgets and sends adaptive ratio and automatic duration. Select `reference` for a new video with the ratio and duration you set, or `extend` to continue a source video for the duration you set. Reference videos can be down- or upscaled.
+- **Reference to Video** counts connected media and `asset_N` [links or assets](#reference-links-and-assets) together. Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on 2.0. The 2.5 and 2.6 options offer `task_type`. Choose `auto` for automatic ratio and duration, `reference` to set both, `edit` to change a source video or `extend` to continue it for the duration you set.
 - **Batches:** with `generation_count` above 1, every video reaches the `VIDEO` output (each with its own seed; the next node runs once per video), and `last_frame` holds their last frames as one batch.
 - **Advanced:** offline inference, parallel generations, and non-blocking runs. Non-blocking recovery requires a single-user ComfyUI server bound to loopback.
 
@@ -397,7 +402,7 @@ For `asset_N`, links are recognized by file extension or content type; asset IDs
 
 ### Private Assets
 
-With **Dreamina Seedance Advanced Creation Rights** you can keep authorized media, such as virtual portraits or verified real people, in a private asset library and use it in Seedance 2 / 2.5.
+With **Dreamina Seedance Advanced Creation Rights** you can keep authorized media, such as virtual portraits or verified real people, in a private asset library and use it in Seedance 2.0, 2.5 and 2.6.
 
 **Setup:** save IAM AK/SK with asset-library permission in **Settings → BytePlus** ("Asset library IAM AK/SK") or in `.env`. Use an IAM sub-user whose policy only allows the asset library. STS session tokens can only be set in `.env` (`BYTEPLUS_SESSION_TOKEN`).
 

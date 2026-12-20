@@ -147,9 +147,9 @@ CORE_DISPLAY_NAMES = {
     "BytePlusSeedanceTextToVideo": "ByteDance Text to Video",
     "BytePlusSeedanceImageToVideo": "ByteDance Image to Video",
     "BytePlusSeedanceFirstLastFrame": "ByteDance First-Last-Frame to Video",
-    "BytePlusSeedance2TextToVideo": "ByteDance Seedance 2.5 Text to Video",
-    "BytePlusSeedance2FirstLastFrame": "ByteDance Seedance 2.5 First-Last-Frame to Video",
-    "BytePlusSeedance2Reference": "ByteDance Seedance 2.5 Reference to Video",
+    "BytePlusSeedance2TextToVideo": "ByteDance Seedance 2.6 Text to Video",
+    "BytePlusSeedance2FirstLastFrame": "ByteDance Seedance 2.6 First-Last-Frame to Video",
+    "BytePlusSeedance2Reference": "ByteDance Seedance 2.6 Reference to Video",
     "BytePlusSeedanceDraftToFinal": "ByteDance Seedance 2.5 Draft to Final Video",
     "BytePlusCreateImageAsset": "ByteDance Create Image Asset",
     "BytePlusCreateVideoAsset": "ByteDance Create Video Asset",
@@ -162,6 +162,9 @@ CORE_DISPLAY_NAMES = {
 }
 
 CORE_PREVIOUS_DISPLAY_NAMES = {
+    "BytePlusSeedance2TextToVideo": ("ByteDance Seedance 2.5 Text to Video",),
+    "BytePlusSeedance2FirstLastFrame": ("ByteDance Seedance 2.5 First-Last-Frame to Video",),
+    "BytePlusSeedance2Reference": ("ByteDance Seedance 2.5 Reference to Video",),
     "BytePlusSeedream": ("ByteDance Seedream 4.5 & 5.0",),
     "BytePlusSeedreamLayerSeparation": (
         "ByteDance Seedream 5.0 Layer Separation",

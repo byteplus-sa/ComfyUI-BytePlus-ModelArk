@@ -1,5 +1,5 @@
 """
-Seedance 2 / 2.5 and asset nodes shaped like ComfyUI core's ByteDance nodes.
+Seedance 2.x and asset nodes shaped like ComfyUI core's ByteDance nodes.
 
 Needs a ComfyUI checkout and a Python env with torch, PyAV and the BytePlus SDK:
   COMFYUI_ROOT=/path/to/ComfyUI python -m unittest tests.test_core_style_seedance2
@@ -70,16 +70,20 @@ ASSET_ENV_KEYS = (
     "BYTEPLUS_SESSION_TOKEN",
 )
 EXTRAS = ["generation_count", "non_blocking"]
+SEEDANCE26_IDS = {
+    "Seedance 2.6": "dreamina-seedance-2-6-261215",
+    "Seedance 2.6 Flash": "dreamina-seedance-2-6-flash-261215",
+}
 MODEL_LABELS = [
     "Seedance 2.5",
     "Seedance 2.5 Draft",
     "Seedance 2.5 Flash",
+    *SEEDANCE26_IDS,
     "Seedance 2.0",
     "Seedance 2.0 Fast",
     "Seedance 2.0 Mini",
 ]
-SEEDANCE25_TEXT = ["prompt", "resolution", "ratio", "duration", "generate_audio", "output_format"]
-SEEDANCE20_TEXT = ["prompt", "resolution", "ratio", "duration", "generate_audio"]
+SEEDANCE_TEXT = ["prompt", "resolution", "ratio", "duration", "generate_audio"]
 REFERENCE_TAIL = ["reference_images", "reference_videos", "reference_audios", "reference_assets"]
 
 
@@ -367,20 +371,17 @@ class SchemaTests(unittest.TestCase):
             _info, req, _opt = v1_inputs(node_cls)
             self.assertEqual([o["key"] for o in req["model"][1]["options"]], MODEL_LABELS)
         for label in MODEL_LABELS:
-            is_25 = "2.5" in label
+            omni = label.startswith(("Seedance 2.5", "Seedance 2.6"))
             with self.subTest(label=label):
-                text_fields = list(SEEDANCE25_TEXT if is_25 else SEEDANCE20_TEXT)
+                container = ["output_format"] if omni and label != "Seedance 2.6 Flash" else []
+                text_fields = SEEDANCE_TEXT + container
                 t2v = option_inputs(nodes_seedance2.BytePlusSeedance2TextToVideo, label)
                 self.assertEqual(list(t2v["required"]), text_fields)
                 flf = option_inputs(nodes_seedance2.BytePlusSeedance2FirstLastFrame, label)
-                expected_flf = [n for n in text_fields if n != "ratio"] if is_25 else text_fields
+                expected_flf = [n for n in text_fields if n != "ratio"] if omni else text_fields
                 self.assertEqual(list(flf["required"]), expected_flf)
                 ref = option_inputs(nodes_seedance2.BytePlusSeedance2Reference, label)
-                text = (
-                    ["prompt", "resolution", "ratio", "duration", "generate_audio", "task_type", "output_format"]
-                    if is_25
-                    else SEEDANCE20_TEXT
-                )
+                text = SEEDANCE_TEXT + (["task_type"] if omni else []) + container
                 self.assertEqual(list(ref["required"]), text + ["reference_assets"])
                 self.assertEqual(list(ref["optional"]), ["auto_downscale", "auto_upscale"])
                 self.assertTrue(ref["optional"]["auto_upscale"][1]["advanced"])
@@ -391,6 +392,8 @@ class SchemaTests(unittest.TestCase):
             "Seedance 2.5": (["480p", "720p", "1080p", "4k"], "720p", 30, 5),
             "Seedance 2.5 Draft": (["480p"], "480p", 30, 5),
             "Seedance 2.5 Flash": (["480p", "720p"], "720p", 30, 5),
+            "Seedance 2.6": (["720p", "1080p", "4k"], "720p", 30, 5),
+            "Seedance 2.6 Flash": (["720p", "1080p"], "720p", 30, 5),
             "Seedance 2.0": (["480p", "720p", "1080p", "4k"], None, 15, 7),
             "Seedance 2.0 Fast": (["480p", "720p"], None, 15, 7),
             "Seedance 2.0 Mini": (["480p", "720p"], None, 15, 7),
@@ -415,9 +418,9 @@ class SchemaTests(unittest.TestCase):
         for label in MODEL_LABELS:
             caps = (
                 (10, 5, 5, 20)
-                if label == "Seedance 2.5 Flash"
+                if label.endswith(" Flash")
                 else (30, 10, 10, 50)
-                if "2.5" in label
+                if label.startswith(("Seedance 2.5", "Seedance 2.6"))
                 else (9, 3, 3, 15)
             )
             with self.subTest(label=label):
@@ -679,7 +682,10 @@ class SchemaTests(unittest.TestCase):
                 b = dict(b)
                 if b.get("tooltip") == "Resolution of the final video. 4k is available to enterprise accounts only.":
                     b["tooltip"] = "Resolution of the final video."
-            if reference_node and where.startswith(("Seedance 2.5.", "Seedance 2.5 Draft.", "Seedance 2.5 Flash.")):
+            # Direct ModelArk auto/edit requests use adaptive ratio and duration -1.
+            if reference_node and where.startswith(
+                ("Seedance 2.5.", "Seedance 2.5 Draft.", "Seedance 2.5 Flash.", "Seedance 2.6.")
+            ):
                 b = dict(b)
                 if name == "ratio" and b.get("default") == "16:9":
                     b["default"] = "adaptive"
@@ -1033,6 +1039,36 @@ class TextToVideoTests(_ExecutorHarness):
                 self.assertEqual((request["resolution"], request["duration"]), (resolution, 30))
                 self.assertNotIn("draft", request)
 
+    async def test_seedance26_requests_use_their_own_models_and_formats(self):
+        for label, model_id in SEEDANCE26_IDS.items():
+            with self.subTest(model=label), mock.patch.dict(os.environ, {"BYTEPLUS_SEEDANCE_2_5_ENDPOINT": "ep-25"}):
+                model = self.model(label, resolution="1080p", duration=30)
+                if label == "Seedance 2.6":
+                    model.update(resolution="4k", output_format="mov")
+                await self.run_node(self.T2V, model=model, seed=42)
+                request = self.submitted[-1]
+                self.assertEqual(request["model"], model_id)
+                self.assertEqual((request["resolution"], request["duration"]), (model["resolution"], 30))
+                if label == "Seedance 2.6":
+                    self.assertEqual(request["output_format"], "mov")
+                else:
+                    self.assertNotIn("output_format", request)
+                for field in ("draft", "service_tier", "execution_expires_after"):
+                    self.assertNotIn(field, request)
+
+    async def test_seedance26_rejects_unsupported_settings_before_submission(self):
+        for label, fields in (
+            ("Seedance 2.6", {"resolution": "480p"}),
+            ("Seedance 2.6 Flash", {"resolution": "480p"}),
+            ("Seedance 2.6 Flash", {"resolution": "4k"}),
+            ("Seedance 2.6", {"duration": 31}),
+            ("Seedance 2.6 Flash", {"duration": 3}),
+            ("Seedance 2.6", {"output_format": "avi"}),
+        ):
+            with self.subTest(model=label, fields=fields), self.assertRaises(nodes_shared.BytePlusException):
+                await self.run_node(self.T2V, model=self.model(label, **fields))
+        self.assertEqual(self.submitted, [])
+
     async def test_flash_uses_its_dated_model_and_api_default_format(self):
         for resolution, duration in (("480p", 4), ("720p", 30)):
             with self.subTest(resolution=resolution, duration=duration):
@@ -1263,19 +1299,24 @@ class FirstLastFrameTests(_ExecutorHarness):
         self.assertEqual(self.submitted[0]["ratio"], "adaptive")
         self.assertEqual(self.submitted[0]["resolution"], "4k")
 
-    async def test_flash_first_last_frames_use_adaptive_ratio(self):
-        await self.run_node(
-            self.FLF,
-            model=self.model("Seedance 2.5 Flash", resolution="720p", duration=30),
-            seed=1,
-            first_frame_asset_id="https://cdn.example/first.jpg",
-            last_frame_asset_id="https://cdn.example/last.jpg",
-        )
-        request = self.submitted[0]
-        self.assertEqual(request["model"], "dreamina-seedance-2-5-flash-261115")
-        self.assertEqual((request["resolution"], request["ratio"], request["duration"]), ("720p", "adaptive", 30))
-        self.assertEqual([item["role"] for item in request["content"][1:]], ["first_frame", "last_frame"])
-        self.assertNotIn("output_format", request)
+    async def test_omni_first_last_frames_use_adaptive_ratio(self):
+        models = {"Seedance 2.5 Flash": "dreamina-seedance-2-5-flash-261115", **SEEDANCE26_IDS}
+        for label, model_id in models.items():
+            with self.subTest(model=label):
+                await self.run_node(
+                    self.FLF,
+                    model=self.model(label, resolution="720p", duration=30),
+                    seed=1,
+                    first_frame_asset_id="https://cdn.example/first.jpg",
+                    last_frame_asset_id="https://cdn.example/last.jpg",
+                )
+                request = self.submitted[-1]
+                self.assertEqual(request["model"], model_id)
+                self.assertEqual(
+                    (request["resolution"], request["ratio"], request["duration"]), ("720p", "adaptive", 30)
+                )
+                self.assertEqual([item["role"] for item in request["content"][1:]], ["first_frame", "last_frame"])
+                self.assertNotIn("output_format", request)
 
     async def test_flash_first_last_frames_forward_output_formats(self):
         for output_format in ("mp4", "mov"):
@@ -1458,15 +1499,15 @@ class ReferenceTests(_ExecutorHarness):
         self.assertEqual(request["omni_reference_task_type"], "reference")
         self.assertNotIn("draft", request)
 
-    async def test_automatic_seedance25_reference_requests_use_adaptive_parameters(self):
-        for label in ("Seedance 2.5", "Seedance 2.5 Flash", "Seedance 2.5 Draft"):
+    async def test_automatic_omni_reference_requests_use_adaptive_parameters(self):
+        for label in ("Seedance 2.5", "Seedance 2.5 Flash", "Seedance 2.5 Draft", *SEEDANCE26_IDS):
             for task_type in ("auto", None, "omitted"):
                 for reference in ("picture.png", "clip.mp4", "sound.mp3"):
                     with self.subTest(model=label, task_type=task_type, reference=reference):
                         nodes_video.NON_BLOCKING_TASK_CACHE.clear()
                         model = self.model(
                             label,
-                            resolution="480p",
+                            resolution="720p" if label in SEEDANCE26_IDS else "480p",
                             task_type=task_type,
                             duration=11,
                             reference_assets={"asset_1": f"https://cdn.example/{reference}"},
@@ -1718,7 +1759,7 @@ class ReferenceTests(_ExecutorHarness):
         self.assertIn(title, nodes_seedance2.DRAFT_TASK_ID_OUTPUT_TOOLTIP)
 
     async def test_reference_totals_follow_byteplus(self):
-        """BytePlus: 50 references on 2.5 (30 + 10 + 10), 15 on 2.0 (9 + 3 + 3)."""
+        """Count all media types together and reject any individual cap overrun."""
 
         def links(images, videos, audios):
             values = (
@@ -1731,6 +1772,8 @@ class ReferenceTests(_ExecutorHarness):
         for label, caps in (
             ("Seedance 2.5", (30, 10, 10)),
             ("Seedance 2.5 Flash", (10, 5, 5)),
+            ("Seedance 2.6", (30, 10, 10)),
+            ("Seedance 2.6 Flash", (10, 5, 5)),
             ("Seedance 2.0", (9, 3, 3)),
         ):
             with self.subTest(label=label):
@@ -2028,16 +2071,78 @@ class ReferenceTests(_ExecutorHarness):
         self.assertEqual(len(self.submitted), 2)
         self.assertEqual(self.submitted[0]["model"], "dreamina-seedance-2-5-260628")
 
+    async def test_edit_allows_short_supporting_clips_with_a_possible_target(self):
+        for target in ("local", "asset", "unknown"):
+            with self.subTest(target=target):
+                clips = {"video_1": FakeVideo(duration=3)}
+                assets = {}
+                if target == "asset":
+                    assets["asset_1"] = "https://cdn.example/target.mp4"
+                else:
+                    clips["video_2"] = FakeVideo(duration=6 if target == "local" else None)
+                model = self.model(
+                    "Seedance 2.6",
+                    task_type="edit",
+                    prompt="Change the lighting in Video 2 to match Video 1.",
+                    reference_videos=clips,
+                    reference_assets=assets,
+                )
+                await self.run_node(self.REF, model=model)
+                request = self.submitted[-1]
+                self.assertEqual(request["omni_reference_task_type"], "edit")
+                self.assertEqual(sum(item.get("role") == "reference_video" for item in request["content"]), 2)
+
+    async def test_edit_rejects_only_short_candidates_before_video_upload(self):
+        model = self.model(
+            "Seedance 2.6",
+            task_type="edit",
+            reference_videos={"video_1": FakeVideo(duration=2), "video_2": FakeVideo(duration=3)},
+        )
+        with self.assertRaisesRegex(nodes_shared.BytePlusException, "at least 4"):
+            await self.run_node(self.REF, model=model)
+        self.assertEqual(self.uploads, [])
+        self.assertEqual(self.submitted, [])
+
+    async def test_omni_edit_accepts_full_4k_reference_without_downscaling(self):
+        for label in ("Seedance 2.5", "Seedance 2.5 Flash", *SEEDANCE26_IDS):
+            with self.subTest(model=label):
+                nodes_video.COMFY_VIDEO_UPLOAD_CACHE.clear()
+                video = FakeVideo(4096, 2160, duration=30)
+                await self.run_node(
+                    self.REF, model=self.model(label, task_type="edit", reference_videos={"video_1": video})
+                )
+                self.assertIs(self.uploads[-1][0], video)
+                request = self.submitted[-1]
+                self.assertEqual(request["omni_reference_task_type"], "edit")
+                self.assertEqual((request["ratio"], request["duration"]), ("adaptive", -1))
+                if label in SEEDANCE26_IDS:
+                    self.assertEqual(request["model"], SEEDANCE26_IDS[label])
+
+    async def test_seedance26_checks_region_and_resolution_before_upload(self):
+        for label in SEEDANCE26_IDS:
+            for region, resolution, error in (
+                ("eu-west-1", "720p", "eu-west-1"),
+                ("ap-southeast-1", "480p", "480p"),
+            ):
+                self.client.region = region
+                model = self.model(label, resolution=resolution, reference_videos={"video_1": FakeVideo()})
+                with (
+                    self.subTest(model=label, region=region),
+                    self.assertRaisesRegex(nodes_shared.BytePlusException, error),
+                ):
+                    await self.run_node(self.REF, model=model)
+        self.assertEqual(self.uploads, [])
+        self.assertEqual(self.submitted, [])
+
     def test_pixel_limit_table(self):
         limits = nodes_seedance2.ref_video_pixel_limits
-        # BytePlus documents one range for every model and resolution; core's
-        # per-resolution budgets are only auto_downscale targets.
+        # Core's lower per-resolution budgets are only auto_downscale targets.
         documented = {"min": 407_696, "max": 8_295_044}
         self.assertEqual(limits("dreamina-seedance-2-0", "720p"), {**documented, "max_target": 927_408})
         self.assertEqual(limits("dreamina-seedance-2-0", "1080p")["max_target"], 2_073_600)
-        self.assertEqual(limits("dreamina-seedance-2-5", "1080p"), {**documented, "max_target": 8_295_044})
-        self.assertEqual(limits("dreamina-seedance-2-5", "4k"), {**documented, "max_target": 8_295_044})
         self.assertEqual(limits("dreamina-seedance-2-0", "4k"), {**documented, "max_target": 8_295_044})
+        for model in ("dreamina-seedance-2-5", "dreamina-seedance-2-6"):
+            self.assertEqual(limits(model, "4k"), {"min": 407_696, "max": 8_847_360, "max_target": 8_847_360})
 
     def test_label_and_rewrite_helpers(self):
         labels = nodes_seedance2.build_asset_labels(

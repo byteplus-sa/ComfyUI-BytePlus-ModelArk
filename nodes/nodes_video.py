@@ -69,7 +69,7 @@ from .models_config import (
     VIDEO_MODEL_MAP,
     VIDEO_2_MODEL_RESOLUTIONS,
     VIDEO_2_MODEL_MAX_DURATIONS,
-    SEEDANCE_2_5_FAMILY,
+    SEEDANCE_DRAFT_FINAL_RESOLUTIONS,
     SEEDANCE_DRAFT_RESOLUTION,
 )
 
@@ -198,7 +198,7 @@ def validate_seedance2_resolution(model_version, resolution, draft_mode=False):
     supported_resolutions = VIDEO_2_MODEL_RESOLUTIONS.get(model_version)
     if supported_resolutions is None:
         raise BytePlusException(get_text("err_model_not_supported").format(model=model_version))
-    if draft_mode and model_version in SEEDANCE_2_5_FAMILY:
+    if draft_mode and model_version in SEEDANCE_DRAFT_FINAL_RESOLUTIONS:
         supported_resolutions = [SEEDANCE_DRAFT_RESOLUTION]
     if resolution not in supported_resolutions:
         raise BytePlusException(
