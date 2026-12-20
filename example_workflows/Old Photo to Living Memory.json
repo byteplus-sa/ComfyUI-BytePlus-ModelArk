@@ -55,7 +55,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedream",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "A faded, slightly damaged black-and-white studio portrait photograph of a smiling elderly couple in 1950s clothes, soft grain, scratches and creases, vintage",
@@ -175,7 +175,7 @@
       "properties": {
         "Node name for S&R": "BytePlusImageEnhance",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "standard",
@@ -237,19 +237,19 @@
           ]
         }
       ],
-      "title": "Bring it to life (Seedance 2.0 image to video)",
+      "title": "Bring it to life (Seedance 2.6 image to video)",
       "properties": {
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "The couple smiles warmly and blinks softly, a gentle breeze moves their hair, very subtle natural motion, the camera stays almost still.",
         "720p",
-        "adaptive",
         5,
         false,
+        "mp4",
         34,
         "randomize",
         false,
@@ -370,7 +370,7 @@
       "properties": {
         "Node name for S&R": "BytePlusVideoSmoothness",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "repair",
@@ -471,7 +471,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Old photo to living memory\n\n1. **Image Quality Enhance** restores and upscales the photo.\n2. **Seedance 2.0** animates the restored photo (first frame only) with subtle, natural motion.\n3. **Video Smoothness Enhance** finishes the clip.\n\nThe first group creates a stand-in old photo so the template runs as it is. To use your own photo, delete that group and paste a public https link into *image_url* of the restore node (or connect a Load Image; local images need a Comfy.org login). Needs ModelArk and MediaKit keys in Settings > BytePlus."
+        "## Old photo to living memory\n\n1. **Image Quality Enhance** restores and upscales the photo.\n2. **Seedance 2.6** animates the restored photo (first frame only) with subtle, natural motion.\n3. **Video Smoothness Enhance** finishes the clip.\n\nThe first group creates a stand-in old photo so the template runs as it is. To use your own photo, delete that group and paste a public https link into *image_url* of the restore node (or connect a Load Image; local images need a Comfy.org login). Needs ModelArk and MediaKit keys in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"

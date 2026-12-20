@@ -1,17 +1,17 @@
 {
   "id": "7f1f70c4-4e61-49be-96d1-2e3f1c490004",
   "revision": 0,
-  "last_node_id": 13,
-  "last_link_id": 13,
+  "last_node_id": 15,
+  "last_link_id": 14,
   "nodes": [
     {
       "id": 2,
       "type": "BytePlusSeedance2TextToVideo",
-      "pos": [380, 80],
+      "pos": [20, 2412],
       "size": [460, 420],
       "flags": {},
       "order": 5,
-      "mode": 0,
+      "mode": 4,
       "inputs": [
         {
           "name": "model",
@@ -127,7 +127,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2TextToVideo"
       },
       "widgets_values": [
@@ -143,16 +143,17 @@
         false,
         1,
         false
-      ]
+      ],
+      "title": "1. Seedance 2.5 Draft (480p)"
     },
     {
       "id": 3,
       "type": "SaveVideo",
-      "pos": [880, 80],
+      "pos": [520, 2412],
       "size": [300, 106],
       "flags": {},
       "order": 6,
-      "mode": 0,
+      "mode": 4,
       "inputs": [
         {
           "name": "video",
@@ -190,12 +191,13 @@
         "ver": "0.33.2",
         "Node name for S&R": "SaveVideo"
       },
-      "widgets_values": ["BytePlus/Video/Seedance2_5_draft", "auto", "auto"]
+      "widgets_values": ["BytePlus/Video/Seedance2_5_draft", "auto", "auto"],
+      "title": "2. Save and review draft"
     },
     {
       "id": 4,
       "type": "BytePlusSeedanceDraftToFinal",
-      "pos": [880, 260],
+      "pos": [520, 2592],
       "size": [340, 208],
       "flags": {},
       "order": 7,
@@ -262,15 +264,16 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedanceDraftToFinal"
       },
-      "widgets_values": ["", false, 1, false, "1080p"]
+      "widgets_values": ["", false, 1, false, "1080p"],
+      "title": "3. Draft to Final"
     },
     {
       "id": 5,
       "type": "SaveVideo",
-      "pos": [1260, 260],
+      "pos": [900, 2592],
       "size": [300, 106],
       "flags": {},
       "order": 8,
@@ -312,7 +315,8 @@
         "ver": "0.33.2",
         "Node name for S&R": "SaveVideo"
       },
-      "widgets_values": ["BytePlus/Video/Seedance2_5_final", "auto", "auto"]
+      "widgets_values": ["BytePlus/Video/Seedance2_5_final", "auto", "auto"],
+      "title": "4. Save final"
     },
     {
       "id": 6,
@@ -393,14 +397,6 @@
           "link": null
         },
         {
-          "name": "model.ratio",
-          "type": "COMBO",
-          "widget": {
-            "name": "model.ratio"
-          },
-          "link": null
-        },
-        {
           "name": "model.duration",
           "type": "INT",
           "widget": {
@@ -413,6 +409,14 @@
           "type": "BOOLEAN",
           "widget": {
             "name": "model.generate_audio"
+          },
+          "link": null
+        },
+        {
+          "name": "model.output_format",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.output_format"
           },
           "link": null
         },
@@ -506,16 +510,16 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "The subject slowly turns toward the camera and smiles while the camera pushes in gently.",
         "720p",
-        "adaptive",
         5,
         true,
+        "mp4",
         0,
         "randomize",
         false,
@@ -523,7 +527,8 @@
         "",
         1,
         false
-      ]
+      ],
+      "title": "Seedance 2.6 · First and Last Frames"
     },
     {
       "id": 8,
@@ -709,7 +714,7 @@
       "id": 12,
       "type": "BytePlusSeedance2Reference",
       "pos": [380, 1368],
-      "size": [460, 572],
+      "size": [460, 624],
       "flags": {},
       "order": 11,
       "mode": 4,
@@ -896,11 +901,11 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2Reference"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "The character from Image 1 walks through the scene of Video 1 and says the line from Audio 1, cinematic lighting, natural motion.",
         "720p",
         "16:9",
@@ -915,7 +920,8 @@
         false,
         1,
         false
-      ]
+      ],
+      "title": "Seedance 2.6 · Reference to Video"
     },
     {
       "id": 13,
@@ -962,7 +968,196 @@
         "ver": "0.33.2",
         "Node name for S&R": "SaveVideo"
       },
-      "widgets_values": ["BytePlus/Video/Seedance2_5_reference", "auto", "auto"]
+      "widgets_values": ["BytePlus/Video/Seedance2_6_reference", "auto", "auto"]
+    },
+    {
+      "id": 14,
+      "type": "BytePlusSeedance2TextToVideo",
+      "pos": [20, 80],
+      "size": [460, 420],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "model"
+          },
+          "link": null
+        },
+        {
+          "name": "model.prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "model.prompt"
+          },
+          "link": null
+        },
+        {
+          "name": "model.resolution",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.resolution"
+          },
+          "link": null
+        },
+        {
+          "name": "model.ratio",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.ratio"
+          },
+          "link": null
+        },
+        {
+          "name": "model.duration",
+          "type": "INT",
+          "widget": {
+            "name": "model.duration"
+          },
+          "link": null
+        },
+        {
+          "name": "model.generate_audio",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "model.generate_audio"
+          },
+          "link": null
+        },
+        {
+          "name": "model.output_format",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.output_format"
+          },
+          "link": null
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "name": "watermark",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "watermark"
+          },
+          "link": null
+        },
+        {
+          "name": "generation_count",
+          "type": "INT",
+          "widget": {
+            "name": "generation_count"
+          },
+          "link": null
+        },
+        {
+          "name": "non_blocking",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "non_blocking"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "shape": 6,
+          "links": [14]
+        },
+        {
+          "name": "draft_task_id",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "last_frame",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "response",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "ComfyUI-BytePlus-ModelArk",
+        "ver": "0.18.1",
+        "Node name for S&R": "BytePlusSeedance2TextToVideo"
+      },
+      "widgets_values": [
+        "Seedance 2.6",
+        "A red fox trots through fresh snow at golden hour, its breath visible in the cold air. The camera tracks alongside at ground level. Soft wind and the crunch of snow.",
+        "720p",
+        "16:9",
+        5,
+        true,
+        "mp4",
+        0,
+        "fixed",
+        false,
+        1,
+        false
+      ],
+      "title": "Seedance 2.6 · Text to Video"
+    },
+    {
+      "id": 15,
+      "type": "SaveVideo",
+      "pos": [530, 80],
+      "size": [300, 106],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 14
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "name": "format",
+          "type": "COMBO",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "name": "codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.2",
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": ["BytePlus/Video/Seedance2_6", "auto", "auto"]
     }
   ],
   "links": [
@@ -974,20 +1169,21 @@
     [10, 9, 0, 12, 8, "IMAGE"],
     [11, 10, 0, 12, 10, "VIDEO"],
     [12, 11, 0, 12, 12, "AUDIO"],
-    [13, 12, 0, 13, 0, "VIDEO"]
+    [13, 12, 0, 13, 0, "VIDEO"],
+    [14, 14, 0, 15, 0, "VIDEO"]
   ],
   "groups": [
     {
-      "id": 1,
-      "title": "Seedance 2.5 Text to Video: review the draft, then enable Draft to Final",
-      "bounding": [360, -4, 1220, 572],
+      "id": 4,
+      "title": "1. Seedance 2.6 · Text to video (active)",
+      "bounding": [0, -4, 850, 572],
       "color": "#3f789e",
       "font_size": 22,
       "flags": {}
     },
     {
       "id": 2,
-      "title": "First-Last-Frame to Video (set the group to Always to use it)",
+      "title": "2. First and last frames (optional)",
       "bounding": [0, 628, 1200, 596],
       "color": "#3f789e",
       "font_size": 22,
@@ -995,8 +1191,16 @@
     },
     {
       "id": 3,
-      "title": "Reference to Video (set the group to Always to use it)",
+      "title": "3. Reference media (optional)",
       "bounding": [0, 1284, 1200, 984],
+      "color": "#3f789e",
+      "font_size": 22,
+      "flags": {}
+    },
+    {
+      "id": 1,
+      "title": "4. Optional Seedance 2.5 Draft · Enable nodes 1 and 2 first, then 3 and 4",
+      "bounding": [0, 2328, 1220, 572],
       "color": "#3f789e",
       "font_size": 22,
       "flags": {}

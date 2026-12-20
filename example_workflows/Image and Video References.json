@@ -312,11 +312,11 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2Reference"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "Create a new cinematic shot using the subject from @Image 1. Preserve the subject's appearance, colors and visual style from @Image 1. Use @Video 1 only for camera movement, action pacing and shot rhythm; do not copy its subject or background. Show the subject in a softly lit outdoor scene. Smooth natural motion, no added text.",
         "720p",
         "16:9",
@@ -332,7 +332,7 @@
         1,
         false
       ],
-      "title": "Seedance 2.5 - @Image + @Video"
+      "title": "Seedance 2.6 - @Image + @Video"
     },
     {
       "id": 4,

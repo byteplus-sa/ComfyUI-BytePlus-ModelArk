@@ -217,11 +217,11 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "Animate this illustrated character with a cheerful gentle wave and a small head tilt. Preserve the drawing style, colors and background. Keep the camera steady. Soft outdoor ambience, no dialogue.",
         "720p",
         5,
@@ -235,7 +235,7 @@
         1,
         false
       ],
-      "title": "2. Animate with Seedance 2.5"
+      "title": "2. Animate with Seedance 2.6"
     },
     {
       "id": 3,
@@ -289,11 +289,11 @@
         "Node name for S&R": "SaveVideo"
       },
       "widgets_values": [
-        "BytePlus/Video/ImageToVideo_2_5",
+        "BytePlus/Video/ImageToVideo_2_6",
         "auto",
         "auto"
       ],
-      "title": "3. Save Seedance 2.5 video"
+      "title": "3. Save Seedance 2.6 video"
     },
     {
       "id": 4,
@@ -450,7 +450,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame"
       },
       "widgets_values": [
@@ -547,7 +547,7 @@
       "properties": {},
       "title": "Choose a model or compare both",
       "widgets_values": [
-        "## Image to video\n\n1. Upload your image as the **first frame**.\n2. Edit the prompt to describe motion.\n3. Run **Seedance 2.5** at 720p, 5 seconds.\n4. To compare, select both purple **Seedance 2.0** nodes and press **Ctrl+B**, then run again.\n\nKeep seeds **fixed** and inputs unchanged to reuse the first result. Each enabled model generates a separately billed video. To use only 2.0, bypass both 2.5 nodes first.\n\nOptional: connect a last frame for a first-to-last transition. Both models also offer 1080p. Needs a ModelArk key in Settings > BytePlus."
+        "## Image to video\n\n1. Upload your image as the **first frame**.\n2. Edit the prompt to describe motion.\n3. Run **Seedance 2.6** at 720p, 5 seconds.\n4. To compare, select both purple **Seedance 2.0** nodes and press **Ctrl+B**, then run again.\n\nKeep seeds **fixed** and inputs unchanged to reuse the first result. Each enabled model generates a separately billed video. To use only 2.0, bypass both 2.6 nodes first.\n\nOptional: connect a last frame for a first-to-last transition. Both models also offer 1080p. Needs a ModelArk key in Settings > BytePlus."
       ]
     }
   ],
@@ -601,7 +601,7 @@
     },
     {
       "id": 2,
-      "title": "2. Seedance 2.5 (active)",
+      "title": "2. Seedance 2.6 (active)",
       "bounding": [
         385,
         70,

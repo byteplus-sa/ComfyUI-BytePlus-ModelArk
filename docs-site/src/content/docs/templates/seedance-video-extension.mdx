@@ -1,6 +1,6 @@
 ---
 title: "Seedance Video Extension"
-description: "Make a 15 second video by generating a 5 second clip and extending it twice with Seedance 2.5, then joining the three parts."
+description: "Generate a 5-second clip with Seedance 2.6, extend it twice and join the three parts into one 15-second video."
 template_file: Seedance Video Extension.json
 ---
 
@@ -12,16 +12,16 @@ import Media from '../../../components/Media.astro';
 
 ## What it makes
 
-One 15 second video with sound. The template starts with a 5 second text-to-video clip of a paper boat drifting down a rain-soaked city street, then asks Seedance 2.5 twice to continue that clip. Each extension picks up the motion, the scene and the sound where the previous clip stopped and contains only the new seconds. A **Concatenate Video** node joins all three parts into one file.
+**One 15-second video with sound.** Seedance 2.6 creates a 5-second clip of a paper boat drifting down a rain-soaked street, then extends the scene twice. Each extension adds 5 seconds. **Concatenate Video** joins the three clips into one file.
 
 ## The workflow
 
 <Shot src="templates/seedance-video-extension-workflow.webp" alt="The Seedance Video Extension template in five groups: a note, Clip 1, Extension 1, Extension 2 and the join and save step" caption="Five groups from left to right: the note, the first clip, two extensions, and the join." />
 
 1. **How to use** is a note that explains the idea (the first group).
-2. **[Seedance 2.5 Text to Video](../../nodes/seedance-2-5-text-to-video/)**, titled Clip 1, creates the first 5 seconds at `720p` and `16:9` from the paper boat prompt.
-3. **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)**, titled Extension 1, has `task_type` set to `extend`. It receives Clip 1 as `video_1` and a prompt that starts with "Extend the video forward": the boat is swept toward a storm drain and spins in a small whirlpool. It creates 5 new seconds.
-4. A second **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)** node, titled Extension 2, receives Extension 1 as `video_1` and continues it: the boat escapes into a calm canal and the camera rises above it.
+2. **[Text to Video](../../nodes/seedance-2-5-text-to-video/)**, titled Clip 1, creates the first 5 seconds with Seedance 2.6 at `720p` and `16:9` from the paper boat prompt.
+3. **[Reference to Video](../../nodes/seedance-2-5-reference/)**, titled Extension 1, takes Clip 1 as `video_1`. With `task_type` set to `extend`, Seedance 2.6 continues the shot as the boat spins in a small whirlpool near a storm drain.
+4. A second **[Reference to Video](../../nodes/seedance-2-5-reference/)** node, titled Extension 2, uses the same `extend` setting with Extension 1 as `video_1`. The boat escapes into a calm canal and the camera rises above it.
 5. **Concatenate Video** (titled "Join clip 1 and the two extensions") joins Clip 1, Extension 1 and Extension 2 in that order, and **Save Video** (titled "Save the long video") writes the long video.
 
 ## Run it
@@ -43,7 +43,7 @@ One 15 second video with sound. The template starts with a 5 second text-to-vide
 
 <Shot src="templates/seedance-video-extension-result.webp" alt="The result panel: with the saved file Seedance_extended_00002_.mp4 listed under Save the long video and three frames of the joined video: a paper boat on a wet neon street" caption="Example result. The sample below is the joined video, 15 seconds long with sound." />
 
-<Media kind="video" file="seedance-video-extension.mp4" caption="The joined 15 second video from this example." />
+<Media kind="video" file="seedance-video-extension.mp4" caption="A 15-second video from an earlier run with Seedance 2.5." />
 
 ## Time and cost
 

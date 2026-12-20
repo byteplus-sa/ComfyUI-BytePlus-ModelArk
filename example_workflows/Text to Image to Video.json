@@ -150,7 +150,7 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedream"
       },
       "widgets_values": [
@@ -249,14 +249,6 @@
           "link": null
         },
         {
-          "name": "model.ratio",
-          "type": "COMBO",
-          "widget": {
-            "name": "model.ratio"
-          },
-          "link": null
-        },
-        {
           "name": "model.duration",
           "type": "INT",
           "widget": {
@@ -269,6 +261,14 @@
           "type": "BOOLEAN",
           "widget": {
             "name": "model.generate_audio"
+          },
+          "link": null
+        },
+        {
+          "name": "model.output_format",
+          "type": "COMBO",
+          "widget": {
+            "name": "model.output_format"
           },
           "link": null
         },
@@ -364,16 +364,16 @@
       ],
       "properties": {
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0",
+        "ver": "0.18.1",
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "The astronaut slowly turns toward the camera as dust drifts across the dune and the planet's rings glow in the rising light. The camera pushes in gently.",
         "720p",
-        "adaptive",
         5,
         true,
+        "mp4",
         0,
         "randomize",
         false,

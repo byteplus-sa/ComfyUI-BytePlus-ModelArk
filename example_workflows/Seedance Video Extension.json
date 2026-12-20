@@ -45,14 +45,14 @@
           "links": null
         }
       ],
-      "title": "Clip 1 (Seedance 2.5 Text to Video)",
+      "title": "Clip 1 (Seedance 2.6 Text to Video)",
       "properties": {
         "Node name for S&R": "BytePlusSeedance2TextToVideo",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "A small paper boat drifts down a rain-soaked city street at dusk, neon signs reflecting in the puddles. The camera tracks low behind the boat.",
         "720p",
         "16:9",
@@ -142,10 +142,10 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "Extend the video forward: the boat is swept toward a storm drain and spins in a small whirlpool. The camera circles to the side, rain streaking past.",
         "720p",
         "16:9",
@@ -237,10 +237,10 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.5",
+        "Seedance 2.6",
         "Extend the video forward: the boat escapes into a calm canal glowing with neon reflections. The camera rises slowly above it and the rain fades.",
         "720p",
         "16:9",
@@ -375,7 +375,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Seedance video extension\n\nClip 1 is a normal text-to-video. Each **Extension** node is *Seedance 2.5 Reference to Video* with **task_type = extend**: it receives the previous clip as its reference video and continues it forward, picking up the motion, the scene and the sound where that clip stopped. The extension contains only the new seconds, so **Concatenate Video** joins clip 1 and both extensions into one 15 s video.\n\nWrite what should happen next in each extension prompt (start with 'Extend the video forward'). To add a third extension, copy an Extension node and feed it the previous one. A connected reference video is uploaded through Comfy.org storage, so log in to your Comfy.org account in ComfyUI. Needs a ModelArk key in Settings > BytePlus."
+        "## Seedance video extension\n\nClip 1 is a normal text-to-video. Each **Extension** node is *Seedance 2.6 Reference to Video* with **task_type = extend**: it receives the previous clip as its reference video and continues it forward, picking up the motion, the scene and the sound where that clip stopped. The extension contains only the new seconds, so **Concatenate Video** joins clip 1 and both extensions into one 15 s video.\n\nWrite what should happen next in each extension prompt (start with 'Extend the video forward'). To add a third extension, copy an Extension node and feed it the previous one. A connected reference video is uploaded through Comfy.org storage, so log in to your Comfy.org account in ComfyUI. Needs a ModelArk key in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"

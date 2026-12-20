@@ -9,11 +9,11 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW_DIR = os.path.join(PLUGIN_ROOT, "example_workflows")
 EXPECTED_WORKFLOWS = {
     "Avatar Generation.json",
-    "2.5 Model Updates.json",
+    "2.6 Model Updates.json",
     "Seedance 2.json",
     "Image and Video References.json",
     "Image to Draft to 1080p.json",
-    "Image to Video - Seedance 2.5 and 2.0.json",
+    "Image to Video - Seedance 2.6 and 2.0.json",
     "Seed Audio.json",
     "Seed Speech TTS and ASR.json",
     "Seed Voice Clone.json",
@@ -54,7 +54,7 @@ EXPECTED_WORKFLOWS = {
 FRONTEND_SAVED_IMAGE_TEMPLATES = {"Image Edit.json", "Image Variations.json"}
 NEW_TEMPLATE_FILES = {
     "Avatar Generation.json",
-    "Seedance Video Extension.json",  # rebuilt on Seedance 2.5 task_type = extend (saved by frontend 1.53.6)
+    "Seedance Video Extension.json",
     "Image to UGC Video.json",
     "Product Ad in One Click.json",
     "Old Photo to Living Memory.json",
@@ -809,13 +809,13 @@ class WorkflowTemplateTests(unittest.TestCase):
                 for node in workflow["nodes"]:
                     if node["type"].startswith("BytePlus"):
                         self.assertEqual(node["properties"]["cnr_id"], "ComfyUI-BytePlus-ModelArk")
-                        self.assertEqual(node["properties"]["ver"], "0.18.0")
+                        self.assertEqual(node["properties"]["ver"], "0.18.1")
 
     def test_dynamic_combo_templates_use_v3_namespaced_inputs(self):
         combo_inputs = {
             **{node_type: "model" for node_type in self.CORE_STYLE_SEEDANCE2_NODES},
         }
-        for name in ("Seedance 2.json", "2.5 Model Updates.json"):
+        for name in ("Seedance 2.json", "2.6 Model Updates.json"):
             workflow = load_workflow(name)
             for node in workflow["nodes"]:
                 combo = combo_inputs.get(node["type"])
@@ -904,11 +904,11 @@ class WorkflowTemplateTests(unittest.TestCase):
         )
 
     def test_image_to_video_models_share_first_frame_and_save_separately(self):
-        workflow = load_workflow("Image to Video - Seedance 2.5 and 2.0.json")
+        workflow = load_workflow("Image to Video - Seedance 2.6 and 2.0.json")
         nodes = {node["id"]: node for node in workflow["nodes"]}
         generators = [node for node in nodes.values() if node["type"] == "BytePlusSeedance2FirstLastFrame"]
         self.assertEqual(len(generators), 2)
-        self.assertEqual({node["widgets_values"][0] for node in generators}, {"Seedance 2.5", "Seedance 2.0"})
+        self.assertEqual({node["widgets_values"][0] for node in generators}, {"Seedance 2.6", "Seedance 2.0"})
         image_sources = set()
         for node in generators:
             inputs = {item["name"]: item for item in node["inputs"]}
@@ -918,7 +918,7 @@ class WorkflowTemplateTests(unittest.TestCase):
             self.assertIsNone(inputs["last_frame"]["link"])
             self.assertEqual(node["widgets_values"][2], "720p")
             self.assertIn("fixed", node["widgets_values"])
-            self.assertEqual(node["mode"], 0 if node["widgets_values"][0] == "Seedance 2.5" else 4)
+            self.assertEqual(node["mode"], 0 if node["widgets_values"][0] == "Seedance 2.6" else 4)
             video_link = next(link for link in workflow["links"] if link[1:3] == [node["id"], 0])
             save = nodes[video_link[3]]
             self.assertEqual(save["type"], "SaveVideo")
@@ -930,7 +930,6 @@ class WorkflowTemplateTests(unittest.TestCase):
         references = [node for node in workflow["nodes"] if node["type"] == "BytePlusSeedance2Reference"]
         self.assertEqual(len(references), 1)
         reference = references[0]
-        self.assertEqual(reference["widgets_values"][0], "Seedance 2.5")
         self.assertIn("@Image 1", reference["widgets_values"][1])
         self.assertIn("@Video 1", reference["widgets_values"][1])
         self.assertEqual(reference["widgets_values"][6], "reference")
@@ -964,6 +963,21 @@ class WorkflowTemplateTests(unittest.TestCase):
             self.assertEqual(save["type"], "SaveVideo")
             self.assertEqual(save["mode"], source["mode"])
 
+    def test_seedance_templates_default_to_2_6_unless_rendering_a_draft(self):
+        # The image comparison has its own test for the active 2.6 and bypassed 2.0 branches.
+        for name in sorted(EXPECTED_WORKFLOWS - {"Image to Video - Seedance 2.6 and 2.0.json"}):
+            for node in load_workflow(name)["nodes"]:
+                if node["type"] not in self.CORE_STYLE_SEEDANCE2_NODES:
+                    continue
+                with self.subTest(workflow=name, node=node["id"]):
+                    values = node["widgets_values"]
+                    if node["outputs"][1].get("links"):  # draft_task_id
+                        self.assertIn(name, {"Seedance 2.json", "Image to Draft to 1080p.json"})
+                        self.assertEqual(values[0:3:2], ["Seedance 2.5 Draft", "480p"])
+                    else:
+                        self.assertEqual(values[0], "Seedance 2.6")
+                        self.assertIn(values[2], {"720p", "1080p", "4k"})
+
     def test_seedance2_template_uses_core_style_nodes(self):
         workflow = load_workflow("Seedance 2.json")
         nodes = {node["id"]: node for node in workflow["nodes"]}
@@ -973,11 +987,14 @@ class WorkflowTemplateTests(unittest.TestCase):
             | self.CORE_STYLE_SEEDANCE2_NODES
             <= types
         )
-        labels = {
-            node["widgets_values"][0] for node in nodes.values() if node["type"] in self.CORE_STYLE_SEEDANCE2_NODES
-        }
-        self.assertTrue(any(label.startswith("Seedance 2.0") for label in labels))
-        self.assertTrue(any(label.startswith("Seedance 2.5") for label in labels))
+        # The starter runs just one direct video. Draft and final are opt-in paid tasks.
+        active = [n for n in nodes.values() if n["mode"] == 0 and n["type"] != "MarkdownNote"]
+        self.assertCountEqual([n["type"] for n in active], ["BytePlusSeedance2TextToVideo", "SaveVideo"])
+        direct = next(n for n in active if n["type"] == "BytePlusSeedance2TextToVideo")
+        save = next(n for n in active if n["type"] == "SaveVideo")
+        self.assertEqual(direct["widgets_values"][2:5], ["720p", "16:9", 5])
+        self.assertFalse(direct["outputs"][1].get("links"))
+        self.assertIn([direct["id"], 0, save["id"], 0], [link[1:5] for link in workflow["links"]])
         # Draft to Final is fed from the draft_task_id output (slot 1) of a Draft run.
         final = next(n for n in nodes.values() if n["type"] == "BytePlusSeedanceDraftToFinal")
         draft_input = next(i for i in final["inputs"] if i["name"] == "draft_task_id")
@@ -985,7 +1002,7 @@ class WorkflowTemplateTests(unittest.TestCase):
         source = nodes[link[1]]
         self.assertEqual(link[2], 1)
         self.assertEqual(source["outputs"][1]["name"], "draft_task_id")
-        self.assertIn("Draft", source["widgets_values"][0])
+        self.assertEqual((source["mode"], final["mode"]), (4, 4))
         # widgets_values: one value per widget input, plus control_after_generate after seed.
         for node in nodes.values():
             if node["type"].startswith("BytePlus"):
@@ -1003,10 +1020,10 @@ class WorkflowTemplateTests(unittest.TestCase):
                 self.assertIsInstance(values[control - 1], int)
 
     def test_updates_template_uses_core_style_nodes(self):
-        updates = load_workflow("2.5 Model Updates.json")
+        updates = load_workflow("2.6 Model Updates.json")
         nodes = {node["type"]: node for node in updates["nodes"]}
         # model, prompt, resolution, ratio, duration, generate_audio
-        self.assertEqual(nodes["BytePlusSeedance2TextToVideo"]["widgets_values"][0:6:2], ["Seedance 2.5", "720p", 30])
+        self.assertEqual(nodes["BytePlusSeedance2TextToVideo"]["widgets_values"][2:5], ["720p", "16:9", 30])
         self.assertEqual(nodes["BytePlusSeedream"]["widgets_values"][1], "seedream 5.0 pro")
         self.assertEqual(nodes["BytePlusSeed"]["widgets_values"][1], "Seed 2.1 Turbo")
 
@@ -1133,12 +1150,10 @@ class WorkflowTemplateTests(unittest.TestCase):
         (clip1,) = [n for n in nodes.values() if n["type"] == "BytePlusSeedance2TextToVideo"]
         extensions = [n for n in nodes.values() if n["type"] == "BytePlusSeedance2Reference"]
         self.assertEqual(len(extensions), 2)
-        self.assertEqual(clip1["widgets_values"][0], "Seedance 2.5")
         # Both extensions use the real extend task (not first/last frames): model, prompt,
         # resolution, ratio, duration, generate_audio, task_type.
         for extension in extensions:
             values = extension["widgets_values"]
-            self.assertEqual(values[0], "Seedance 2.5")
             self.assertEqual(values[6], "extend")
             self.assertTrue(values[1].startswith("Extend the video forward"))
         self.assertFalse(any(n["type"] == "BytePlusSeedance2FirstLastFrame" for n in nodes.values()))
@@ -1516,9 +1531,9 @@ class WorkflowTemplateTests(unittest.TestCase):
     def test_ugc_template_defaults(self):
         workflow = load_workflow("Image to UGC Video.json")
         (reference,) = self.node_values(workflow, "BytePlusSeedance2Reference")
-        # model, prompt (linked), resolution, ratio, duration, generate_audio
-        self.assertEqual(reference[0:6:2], ["Seedance 2.5", "720p", 8])
-        self.assertEqual(reference[3], "9:16")
+        # Auto would ignore the intended vertical ratio and fixed duration.
+        self.assertEqual(reference[2:5], ["720p", "9:16", 8])
+        self.assertEqual(reference[6], "reference")
         self.assertIs(reference[5], False)  # the voiceover replaces the model's own audio
         (tts,) = self.node_values(workflow, "BytePlusSeedTTS")
         self.assertEqual(tts[0], "seed-tts-2.0")
@@ -1601,10 +1616,10 @@ class WorkflowTemplateTests(unittest.TestCase):
             ("BytePlusCreateAudioAsset", 2, "BytePlusSeedance2Reference", "model.reference_assets.asset_2"), edges
         )
         self.assertIn(("BytePlusSeedAudio", 4, "BytePlusCreateAudioAsset", "audio_url"), edges)
+        (sample,) = self.node_values(assets, "BytePlusSeedance2TextToVideo")
         (reference,) = self.node_values(assets, "BytePlusSeedance2Reference")
-        self.assertIn(
-            "reference", reference
-        )  # task_type is explicit: with a video asset 'auto' lets the API infer edit/extend
+        self.assertEqual((sample[2], reference[2]), ("720p", "720p"))
+        self.assertEqual(reference[6], "reference")  # Auto can infer edit or extend from a video asset.
 
 
 if __name__ == "__main__":

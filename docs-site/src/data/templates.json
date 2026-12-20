@@ -29,7 +29,7 @@
   "nodes": [
    {
     "id": "BytePlusSeedance2TextToVideo",
-    "count": 1
+    "count": 2
    },
    {
     "id": "BytePlusSeedanceDraftToFinal",
@@ -54,9 +54,10 @@
    "ModelArk API key"
   ],
   "groups": [
-   "Seedance 2.5 Text to Video: review the draft, then enable Draft to Final",
-   "First-Last-Frame to Video (set the group to Always to use it)",
-   "Reference to Video (set the group to Always to use it)"
+   "1. Seedance 2.6 · Text to video (active)",
+   "2. First and last frames (optional)",
+   "3. Reference media (optional)",
+   "4. Optional Seedance 2.5 Draft · Enable nodes 1 and 2 first, then 3 and 4"
   ],
   "note": "",
   "has_thumbnail": true
@@ -420,8 +421,8 @@
   "has_thumbnail": true
  },
  {
-  "file": "Image to Video - Seedance 2.5 and 2.0.json",
-  "title": "Image to Video - Seedance 2.5 and 2.0",
+  "file": "Image to Video - Seedance 2.6 and 2.0.json",
+  "title": "Image to Video - Seedance 2.6 and 2.0",
   "slug": "image-to-video-seedance-2-5-and-2-0",
   "group": "Video",
   "nodes": [
@@ -440,10 +441,10 @@
   ],
   "groups": [
    "1. Your image",
-   "2. Seedance 2.5 (active)",
+   "2. Seedance 2.6 (active)",
    "3. Seedance 2.0 (enable both nodes)"
   ],
-  "note": "## Image to video\n\n1. Upload your image as the **first frame**.\n2. Edit the prompt to describe motion.\n3. Run **Seedance 2.5** at 720p, 5 seconds.\n4. To compare, select both purple **Seedance 2.0** nodes and press **Ctrl+B**, then run again.\n\nKeep seeds **fixed** and inputs unchanged to reuse the first result. Each enabled model generates a separately billed video. To use only 2.0, bypass both 2.5 nodes first.\n\nOptional: connect a last frame for a first-to-last transition. Both models also offer 1080p. Needs a ModelArk key in Settings > BytePlus.",
+  "note": "## Image to video\n\n1. Upload your image as the **first frame**.\n2. Edit the prompt to describe motion.\n3. Run **Seedance 2.6** at 720p, 5 seconds.\n4. To compare, select both purple **Seedance 2.0** nodes and press **Ctrl+B**, then run again.\n\nKeep seeds **fixed** and inputs unchanged to reuse the first result. Each enabled model generates a separately billed video. To use only 2.0, bypass both 2.6 nodes first.\n\nOptional: connect a last frame for a first-to-last transition. Both models also offer 1080p. Needs a ModelArk key in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -477,8 +478,8 @@
   "has_thumbnail": true
  },
  {
-  "file": "2.5 Model Updates.json",
-  "title": "2.5 Model Updates",
+  "file": "2.6 Model Updates.json",
+  "title": "2.6 Model Updates",
   "slug": "2-5-model-updates",
   "group": "Video",
   "nodes": [
@@ -504,7 +505,7 @@
    "ModelArk API key"
   ],
   "groups": [
-   "2.5 Model Updates"
+   "2.6 Model Updates"
   ],
   "note": "",
   "has_thumbnail": true
@@ -539,7 +540,7 @@
    "4 · Extension 2",
    "5 · Join and save"
   ],
-  "note": "## Seedance video extension\n\nClip 1 is a normal text-to-video. Each **Extension** node is *Seedance 2.5 Reference to Video* with **task_type = extend**: it receives the previous clip as its reference video and continues it forward, picking up the motion, the scene and the sound where that clip stopped. The extension contains only the new seconds, so **Concatenate Video** joins clip 1 and both extensions into one 15 s video.\n\nWrite what should happen next in each extension prompt (start with 'Extend the video forward'). To add a third extension, copy an Extension node and feed it the previous one. A connected reference video is uploaded through Comfy.org storage, so log in to your Comfy.org account in ComfyUI. Needs a ModelArk key in Settings > BytePlus.",
+  "note": "## Seedance video extension\n\nClip 1 is a normal text-to-video. Each **Extension** node is *Seedance 2.6 Reference to Video* with **task_type = extend**: it receives the previous clip as its reference video and continues it forward, picking up the motion, the scene and the sound where that clip stopped. The extension contains only the new seconds, so **Concatenate Video** joins clip 1 and both extensions into one 15 s video.\n\nWrite what should happen next in each extension prompt (start with 'Extend the video forward'). To add a third extension, copy an Extension node and feed it the previous one. A connected reference video is uploaded through Comfy.org storage, so log in to your Comfy.org account in ComfyUI. Needs a ModelArk key in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -928,7 +929,7 @@
    "3 · Library",
    "4 · Use the assets in Seedance"
   ],
-  "note": "## Video and audio assets\n\nRegister a **video** and an **audio clip** in your private asset library, list the library, and reference both by their `asset://` URIs in **Seedance 2.5 Reference** (inputs *asset_1* and *asset_2*).\n\nA sample clip and a sample voice line are generated so the template runs as it is. To use your own media, paste public https links into *video_url* / *audio_url*, or connect *Load Video* / *Load Audio* to the *video* / *audio* sockets (local uploads need a Comfy.org login).\n\nNeeds a ModelArk key, a Seed Speech key and IAM AK/SK with asset-library permission in Settings > BytePlus.",
+  "note": "## Video and audio assets\n\nRegister a **video** and an **audio clip** in your private asset library, list the library, and reference both by their `asset://` URIs in **Seedance 2.6 Reference** (inputs *asset_1* and *asset_2*).\n\nA sample clip and a sample voice line are generated so the template runs as it is. To use your own media, paste public https links into *video_url* / *audio_url*, or connect *Load Video* / *Load Audio* to the *video* / *audio* sockets (local uploads need a Comfy.org login).\n\nNeeds a ModelArk key, a Seed Speech key and IAM AK/SK with asset-library permission in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -967,11 +968,11 @@
   "groups": [
    "1 · Your product",
    "2 · Script and shot prompt (BytePlus LLM)",
-   "3 · Creator video (Seedance 2.5 Reference)",
+   "3 · Creator video (Seedance 2.6 Reference)",
    "4 · Voiceover (Seed TTS)",
    "5 · Mix and save"
   ],
-  "note": "## Image to UGC video\n\n1. Load your **product photo** and describe the product in **Product brief**.\n2. **BytePlus LLM** looks at the photo and writes a one-line script and a handheld, selfie-style shot prompt.\n3. **Seedance 2.5 Reference** shoots a 9:16 creator video with your product as the reference image.\n4. **Seed TTS** reads the script as a voiceover and the core video nodes put it on the clip.\n\nChange the voice in *Voiceover*, the length in *Creator video* (8 s default). Needs a ModelArk key and a Seed Speech key in Settings > BytePlus.",
+  "note": "## Image to UGC video\n\n1. Load your **product photo** and describe the product in **Product brief**.\n2. **BytePlus LLM** looks at the photo and writes a one-line script and a handheld, selfie-style shot prompt.\n3. **Seedance 2.6 Reference** shoots a 9:16 creator video with your product as the reference image.\n4. **Seed TTS** reads the script as a voiceover and the core video nodes put it on the clip.\n\nChange the voice in *Voiceover*, the length in *Creator video* (8 s default). Needs a ModelArk key and a Seed Speech key in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -1012,10 +1013,10 @@
    "1 · Brief",
    "2 · Creative director (BytePlus LLM)",
    "3 · Hero shot (Seedream 5.0 Pro)",
-   "4 · Animate (Seedance 2.0)",
+   "4 · Animate (Seedance 2.6)",
    "5 · Enhance and save"
   ],
-  "note": "## Product ad in one click\n\nType a **one-line brief**. The LLM writes an image prompt and a motion prompt, **Seedream 5.0 Pro** makes the 16:9 hero shot, **Seedance 2.0** animates it, and **vCube** upscales and cleans the clip to 1080p.\n\nvCube takes the clip as a link (the Seedance response), so no Comfy.org login is needed. Needs a ModelArk key and a MediaKit key in Settings > BytePlus.",
+  "note": "## Product ad in one click\n\nType a **one-line brief**. The LLM writes an image prompt and a motion prompt, **Seedream 5.0 Pro** makes the 16:9 hero shot, **Seedance 2.6** animates it, and **vCube** upscales and cleans the clip to 1080p.\n\nvCube takes the clip as a link (the Seedance response), so no Comfy.org login is needed. Needs a ModelArk key and a MediaKit key in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -1057,7 +1058,7 @@
    "3 · Add motion (Seedance)",
    "4 · Smooth and save"
   ],
-  "note": "## Old photo to living memory\n\n1. **Image Quality Enhance** restores and upscales the photo.\n2. **Seedance 2.0** animates the restored photo (first frame only) with subtle, natural motion.\n3. **Video Smoothness Enhance** finishes the clip.\n\nThe first group creates a stand-in old photo so the template runs as it is. To use your own photo, delete that group and paste a public https link into *image_url* of the restore node (or connect a Load Image; local images need a Comfy.org login). Needs ModelArk and MediaKit keys in Settings > BytePlus.",
+  "note": "## Old photo to living memory\n\n1. **Image Quality Enhance** restores and upscales the photo.\n2. **Seedance 2.6** animates the restored photo (first frame only) with subtle, natural motion.\n3. **Video Smoothness Enhance** finishes the clip.\n\nThe first group creates a stand-in old photo so the template runs as it is. To use your own photo, delete that group and paste a public https link into *image_url* of the restore node (or connect a Load Image; local images need a Comfy.org login). Needs ModelArk and MediaKit keys in Settings > BytePlus.",
   "has_thumbnail": true
  },
  {
@@ -1237,10 +1238,10 @@
   "groups": [
    "1 · Character",
    "2 · Portrait and asset",
-   "3 · Three shots (Seedance 2.0 Reference)",
+   "3 · Three shots (Seedance 2.6 Reference)",
    "4 · Join and save"
   ],
-  "note": "## Consistent character across shots\n\nDescribe a character. **Seedream** paints the portrait, **Create Image Asset** registers it in your private asset library, and three **Seedance 2.0 Reference** shots use the asset as *asset_1*: write `asset1` in each prompt and the same person appears in every shot. **Concatenate Video** joins them.\n\nThe asset can be reused in later runs: use *Asset Library* to find it, or paste its ID into *asset_1*. Needs a ModelArk key and IAM AK/SK with asset-library permission in Settings > BytePlus.",
+  "note": "## Consistent character across shots\n\nDescribe a character. **Seedream** paints the portrait, **Create Image Asset** registers it in your private asset library, and three **Seedance 2.6 Reference** shots use the asset as *asset_1*: write `asset1` in each prompt and the same person appears in every shot. **Concatenate Video** joins them.\n\nThe asset can be reused in later runs: use *Asset Library* to find it, or paste its ID into *asset_1*. Needs a ModelArk key and IAM AK/SK with asset-library permission in Settings > BytePlus.",
   "has_thumbnail": true
  }
 ]

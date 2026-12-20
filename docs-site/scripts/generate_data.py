@@ -61,6 +61,12 @@ NODES = [
 ]
 SKIPPED_NODES = {"BytePlusProgressTest"}  # dev-only
 
+# Keep existing guide, download and example media URLs when template titles change.
+TEMPLATE_SLUGS = {
+    "2.6 Model Updates": "2-5-model-updates",
+    "Image to Video - Seedance 2.6 and 2.0": "image-to-video-seedance-2-5-and-2-0",
+}
+
 # Template title -> group. The order is the sidebar order. A template that is not listed fails the run.
 TEMPLATE_GROUPS = [
     ("Start here", ["Seedream", "Seedance 2", "Seed", "Text to Image to Video"]),
@@ -82,9 +88,9 @@ TEMPLATE_GROUPS = [
         "Video",
         [
             "Image and Video References",
-            "Image to Video - Seedance 2.5 and 2.0",
+            "Image to Video - Seedance 2.6 and 2.0",
             "Image to Draft to 1080p",
-            "2.5 Model Updates",
+            "2.6 Model Updates",
             "Seedance Video Extension",
             "Seedance Task Query",
             "vCube Video Enhance",
@@ -250,7 +256,7 @@ def build_templates(nodes, object_info):
             if node["type"] in ("MarkdownNote", "Note") and node.get("widgets_values"):
                 note = str(node["widgets_values"][0])
         groups = [g.get("title", "") for g in workflow.get("groups", [])]
-        slug = slugify(title)
+        slug = TEMPLATE_SLUGS.get(title, slugify(title))
         group = next((g for g, names in TEMPLATE_GROUPS if title in names), None)
         if group is None:
             raise SystemExit(f"Template {title!r} has no group in TEMPLATE_GROUPS (scripts/generate_data.py).")

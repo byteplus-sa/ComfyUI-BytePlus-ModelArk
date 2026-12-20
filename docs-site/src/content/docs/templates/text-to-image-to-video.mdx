@@ -1,6 +1,6 @@
 ---
 title: "Text to Image to Video"
-description: "Create a first frame with Seedream 5.0 Pro, then animate it into a five-second clip with Seedance 2.0 in one workflow."
+description: "Create a first frame with Seedream 5.0 Pro, then animate it into a five-second clip with Seedance 2.6 in one workflow."
 template_file: Text to Image to Video.json
 ---
 
@@ -20,7 +20,7 @@ A still image and a short video from one idea. Seedream paints an astronaut on a
 
 1. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** makes the image from the prompt "A lone astronaut standing on a red desert dune at sunrise, a huge ringed planet filling the sky, cinematic wide shot...". The model is `seedream 5.0 pro` and the size is 2048x1152 (16:9). No reference image is connected.
 2. **Save First Frame** keeps the image in the output folder.
-3. **[Seedance 2.5 First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** gets the image as `first_frame` and animates it with the model Seedance 2.0 at 720p, ratio `adaptive`, 5 seconds, with audio. Its prompt says the astronaut turns toward the camera while dust drifts and the camera pushes in. `last_frame` stays empty.
+3. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** passes the image to Seedance 2.6 as `first_frame`. The prompt asks the astronaut to turn toward the camera as dust drifts and the camera pushes in. The clip lasts 5 seconds at 720p with audio. `last_frame` stays empty.
 4. **Save Video** keeps the clip.
 
 ## Run it
@@ -32,8 +32,8 @@ A still image and a short video from one idea. Seedream paints an astronaut on a
 ## Settings worth changing
 
 - **Seedream prompt:** describe the scene you want as the first frame. Write the Seedance prompt about the motion, not about the scene again.
-- **Seedream `size_preset`:** the video ratio is `adaptive`, so the clip follows the shape of the image. Pick another preset for a vertical or square clip.
-- **Seedance `model`:** Seedance 2.0 is set. The list also has Seedance 2.5, Seedance 2.5 Draft, Seedance 2.5 Flash and the 2.0 Fast and Mini variants. Standard 2.5 and Flash have no `ratio` input. Standard 2.5 offers 4k through `resolution`; Flash offers 480p and 720p, and Draft offers 480p.
+- Choose a different Seedream **`size_preset`** for a vertical or square clip. Seedance 2.6 follows the shape of the first frame.
+- The **`model`** defaults to Seedance 2.6, which supports up to 4K. For a draft preview, choose Seedance 2.5 Draft.
 - **Seedance `resolution` and `duration`:** 720p and 5 seconds are set. Raise them when you are happy with the motion.
 - **`last_frame`:** connect a second image to make the clip end on a given picture.
 
@@ -41,7 +41,7 @@ A still image and a short video from one idea. Seedream paints an astronaut on a
 
 <Shot src="templates/text-to-image-to-video-result.webp" alt="The first frame of the astronaut on the dune, and three frames of the video below it" caption="Example result: the first frame and the video." />
 
-<Media kind="video" file="text-to-image-to-video.mp4" caption="The astronaut clip made from the Seedream image." />
+<Media kind="video" file="text-to-image-to-video.mp4" caption="An earlier run with Seedance 2.0 animating the Seedream image." />
 
 ## Time and cost
 

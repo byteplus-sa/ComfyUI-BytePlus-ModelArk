@@ -91,7 +91,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeed",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -264,7 +264,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedream",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "",
@@ -345,19 +345,19 @@
           ]
         }
       ],
-      "title": "Animate the hero shot (Seedance 2.0)",
+      "title": "Animate the hero shot (Seedance 2.6)",
       "properties": {
         "Node name for S&R": "BytePlusSeedance2FirstLastFrame",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
-        "Seedance 2.0",
+        "Seedance 2.6",
         "",
         "720p",
-        "adaptive",
         5,
         true,
+        "mp4",
         6,
         "randomize",
         false,
@@ -478,7 +478,7 @@
       "properties": {
         "Node name for S&R": "BytePlusVideoEnhance",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.0"
+        "ver": "0.18.1"
       },
       "widgets_values": [
         "standard",
@@ -617,7 +617,7 @@
       "title": "How to use",
       "properties": {},
       "widgets_values": [
-        "## Product ad in one click\n\nType a **one-line brief**. The LLM writes an image prompt and a motion prompt, **Seedream 5.0 Pro** makes the 16:9 hero shot, **Seedance 2.0** animates it, and **vCube** upscales and cleans the clip to 1080p.\n\nvCube takes the clip as a link (the Seedance response), so no Comfy.org login is needed. Needs a ModelArk key and a MediaKit key in Settings > BytePlus."
+        "## Product ad in one click\n\nType a **one-line brief**. The LLM writes an image prompt and a motion prompt, **Seedream 5.0 Pro** makes the 16:9 hero shot, **Seedance 2.6** animates it, and **vCube** upscales and cleans the clip to 1080p.\n\nvCube takes the clip as a link (the Seedance response), so no Comfy.org login is needed. Needs a ModelArk key and a MediaKit key in Settings > BytePlus."
       ],
       "color": "#432",
       "bgcolor": "#653"
@@ -752,7 +752,7 @@
     },
     {
       "id": 14,
-      "title": "4 · Animate (Seedance 2.0)",
+      "title": "4 · Animate (Seedance 2.6)",
       "bounding": [
         0,
         1144,

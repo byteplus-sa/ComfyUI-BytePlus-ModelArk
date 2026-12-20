@@ -1,6 +1,6 @@
 ---
 title: "Seedance 2"
-description: "Make short videos with Seedance 2.5 and 2.0 from a prompt, first and last frames or reference media, with a draft-then-final workflow."
+description: "Create videos with Seedance 2.6 from text, frames or references, or review a Seedance 2.5 draft before rendering the final."
 template_file: Seedance 2.json
 ---
 
@@ -12,43 +12,43 @@ import Media from '../../../components/Media.astro';
 
 ## What it makes
 
-Short videos with sound, in four ways, in one workflow. The text group renders a quick 480p draft of a red fox in snow so you can check the shot before you commit. Draft to Final then renders the 1080p video from that draft. The other two groups animate an image from its first frame and make a video from an image, a video and an audio clip as references.
+**Run the template as it opens to make one five-second Seedance 2.6 video with sound.** A red fox trots through fresh snow at golden hour. Three optional groups let you animate a still, combine references or review a Seedance 2.5 draft before rendering the final.
 
 ## The workflow
 
-<Shot src="templates/seedance-2-workflow.webp" alt="The Seedance 2 template with three groups: text to video with Draft to Final, first-last-frame and reference to video" caption="Three groups. When you open the template only the draft nodes at the top run; everything purple is bypassed." />
+<Shot src="templates/seedance-2-workflow.webp" alt="Four groups for Seedance 2.6 text, frame and reference generation and an optional Seedance 2.5 draft and final" caption="Only the text group runs by default. Purple nodes are bypassed." />
 
-1. **[Seedance 2.5 Text to Video](../../nodes/seedance-2-5-text-to-video/)** (first group, active) uses the model `Seedance 2.5 Draft` at 480p, 16:9, 5 seconds, with audio and the prompt "A red fox trots through fresh snow at golden hour...". Its seed control is set to `fixed`, so the draft can be reused. **Save Video** stores the draft.
-2. **[Seedance 2.5 Draft to Final Video](../../nodes/seedance-2-5-draft-to-final/)** (also in the first group, bypassed) receives the `draft_task_id` output of step 1 and renders the final video. A second **Save Video**, also bypassed, keeps it.
-3. **[Seedance 2.5 First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** (second group, bypassed) takes the picture from **Load Image** (the ComfyUI logo) as `first_frame` and animates it with the model Seedance 2.0 at 720p, ratio `adaptive`, 5 seconds. Its prompt has the subject turn toward the camera and smile.
-4. **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)** (third group, bypassed) gets an image, a video and an audio clip from **Load Image**, **Load Video** and **Load Audio** as `image_1`, `video_1` and `audio_1`. The model is Seedance 2.5 and `task_type` is `reference`. The prompt refers to them as Image 1, Video 1 and Audio 1.
+1. **[Text to Video](../../nodes/seedance-2-5-text-to-video/)** uses Seedance 2.6 at 720p and 16:9 with a fixed seed. **Save Video** keeps the fox clip.
+2. **[First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/)** animates the image from **Load Image**. Seedance 2.6 follows the shape of the first frame.
+3. **[Reference to Video](../../nodes/seedance-2-5-reference/)** uses Seedance 2.6 with `task_type` set to `reference`. Its prompt refers to the connected media as Image 1, Video 1 and Audio 1.
+4. **[Draft to Final Video](../../nodes/seedance-2-5-draft-to-final/)** uses the `draft_task_id` from a separate **Seedance 2.5 Draft** node. This group has separate **Save Video** nodes for the preview and the final.
 
 ## Run it
 
-1. Add your ModelArk API key in **Settings → BytePlus** if you have not yet ([API keys](../../get-started/api-keys/)).
-2. Open the template browser and choose **Seedance 2** under BytePlus.
-3. Press **Run**. Only the first group runs. The draft appears in the first **Save Video**.
-4. If you like the draft, un-bypass **Seedance 2.5 Draft to Final Video** and the second **Save Video** in the first group (select both and press Ctrl+B) and run again. Because the draft's seed is fixed and its inputs did not change, the final video renders from the draft you reviewed.
-5. To try another group, set that group to **Always**. For the reference group, pick a file in **Load Video** and **Load Audio** first; they are empty in the template. Also log in to your Comfy.org account in ComfyUI: a connected reference video is uploaded to Comfy.org storage first.
+1. Add your [ModelArk API key](../../get-started/api-keys/) in **Settings → BytePlus** and open **Seedance 2** under **Templates**.
+2. Press **Run** for the text example. The first **Save Video** shows your 720p video.
+3. **Before trying an alternative, bypass the active group.** Select its nodes and press **Ctrl+B**. Enable only the nodes you want to run.
+4. For the frame group, choose a first image. For the reference group, choose an image, a video and an audio clip. Sign in to Comfy.org in ComfyUI to upload the connected video. Enable the chosen group and press **Run**.
+5. For a draft preview, enable only **1. Seedance 2.5 Draft (480p)** and **2. Save and review draft** in group 4. Press **Run** and review the clip.
+6. To render the same take, also enable **3. Draft to Final** and **4. Save final**. Run again with the draft inputs unchanged.
 
 ## Settings worth changing
 
-- **Prompt:** describe the subject, the camera and the sound. The fox prompt ends with a sound cue, "Soft wind and the crunch of snow", and `generate_audio` is on.
-- **`model`:** the draft group uses `Seedance 2.5 Draft`. Switch the text node to Seedance 2.5, Flash or 2.0 to skip the draft step and get a video directly. Standard Seedance 2.5 offers `4k` in `resolution`; Flash offers 480p and 720p.
-- **Final `resolution`:** Draft to Final defaults to `1080p`. Choose `4k` there to render the reviewed 480p draft at 4K.
-- **`seed`:** keep the control on `fixed` in the draft node. With `randomize` the next run makes a new draft instead of reusing the one you reviewed.
-- **`ratio`:** the first-last-frame group uses `adaptive`, which picks the supported ratio closest to the shape of your picture. The text and reference groups use 16:9.
-- **`task_type`:** in the reference group, `reference` uses your media as references. The node also offers `edit` and `extend`; see its page.
+- Describe motion and sound in the **prompt**. The fox prompt asks for soft wind and the crunch of snow.
+- Choose `720p`, `1080p` or `4k` for the **Seedance 2.6** groups. On the frame node, choose the aspect ratio by changing the first image.
+- Set **`task_type`** to `edit` or `extend` to change or continue the reference video. Adjust the prompt to match.
+- Keep the **draft seed** control on `fixed` so ComfyUI can reuse the reviewed draft. Seedance 2.6 and 2.6 Flash do not support [Draft mode](../../concepts/draft-mode/).
+- Choose `1080p` or `4k` for the **final** in the draft group. Leave the draft at 480p.
 
 ## Example result
 
-<Shot src="templates/seedance-2-result.webp" alt="Two frames of the 480p red fox draft in Save Video: a fox trotting through snow with its breath visible" caption="Example result: the 480p draft of the fox." />
+<Shot src="templates/seedance-2-result.webp" alt="Two frames of a red fox trotting through snow with its breath visible" caption="The optional Seedance 2.5 Draft workflow produces a 480p preview." />
 
-<Media kind="video" file="seedance-2.mp4" caption="The Seedance 2.5 draft: a red fox trotting through snow." />
+<Media kind="video" file="seedance-2.mp4" caption="A red fox in fresh snow, rendered with Seedance 2.5 Draft." />
 
 ## Time and cost
 
-ModelArk bills each video task that runs, so the draft and the final render are separate tasks; nodes and groups that are bypassed do not run and do not bill. The draft node's seed is `fixed`, so running again with an unchanged workflow reuses ComfyUI's cached draft and does not bill. The first-last-frame and reference nodes use `randomize`, so each run of those groups asks again and bills again.
+The default run bills one Seedance 2.6 generation. Bypassed groups incur no charges. In the optional draft group, the preview and final are separate billed tasks. ComfyUI can reuse a cached preview when you keep its seed and inputs unchanged. The frame and reference groups use `randomize`, so each run requests a new video.
 
 ## Related
 
