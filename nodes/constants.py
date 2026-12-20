@@ -346,7 +346,7 @@ MESSAGES = {
     "upload_ref_video_cache_hit": "Reference video cache hit; reused uploaded result.",
     # Updated
     "polling_single": "Task {task_id}: Running... {elapsed}s / {max}s elapsed",
-    "node_poll_long_wait": " Waiting for {minutes} min already. Interrupt to stop waiting: queued tasks are cancelled, running ones finish and are billed (find them with Video Query Tasks).",
+    "node_poll_long_wait": " Waiting for {minutes} min already. Interrupt can miss queued tasks. Running tasks finish and are billed. Check Video Query Tasks before retrying.",
     "node_poll_status": "{running} running, {queued} queued, {done}/{total} done · waiting {elapsed}s{remaining}",
     "node_poll_remaining": " · about {seconds}s left",
     "polling_single_waiting": "Task {task_id}: Queued and waiting for resources... (Status: {status})",

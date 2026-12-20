@@ -54,7 +54,7 @@ The node bills for every video it generates and waits until the task finishes. I
 - Each reference video needs 300 to 6000 px per side, at least 407,696 pixels, an aspect ratio of 0.4 to 2.5, 24 to 60 fps, at most 200 MB and at least 2 s. The node allows up to 8,847,360 pixels on 2.6 and 2.5, or 8,295,044 on 2.0. `auto_downscale` shrinks oversize videos and `auto_upscale` enlarges small ones.
 - Keep the combined video duration within 15 s on 2.0 or 30 s on 2.5 and 2.6. The same limits apply separately to audio. Each audio clip needs at least 2 s. For `edit`, name the video to change in the prompt. That clip must be at least 4 s long. Other reference videos can be as short as 2 s.
 - Connected images and audio are sent inside the request. A whole request may not exceed 64 MiB.
-- Interrupting cancels tasks that are still queued. A task that is already running cannot be cancelled: it finishes and is billed. The node shows the task IDs, and [Video Query Tasks](../video-query-tasks/) finds them again. See [Interrupts and cancelling](../../concepts/interrupts/).
+- **Interrupt** can miss a queued task. Running tasks finish and are billed. Before you retry, check the task ID in [Video Query Tasks](../video-query-tasks/). See [Interrupts and cancelling](../../concepts/interrupts/).
 - Only use media you are allowed to use. Input containing a real person can be refused by BytePlus.
 
 ## Common errors

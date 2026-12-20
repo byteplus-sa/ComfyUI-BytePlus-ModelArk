@@ -49,7 +49,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 - For a draft, pick a Draft model, set `control after generate` under `seed` to `fixed` and run. Send `draft_task_id` to **Draft to Final Video**. A fixed seed keeps the node from generating a new draft instead of reusing the one you reviewed. See [Draft mode](../../concepts/draft-mode/).
 - A draft can be rendered for 7 days after it was created. Select `1080p` or `4k` on the Draft to Final node; keep the draft inputs unchanged.
-- Interrupting cancels tasks that are still queued. A task that is already running cannot be cancelled: it finishes and is billed. The node shows the task IDs, and [Video Query Tasks](../video-query-tasks/) finds them again. See [Interrupts and cancelling](../../concepts/interrupts/).
+- **Interrupt** can miss a queued task. Running tasks finish and are billed. Before you retry, check the task ID in [Video Query Tasks](../video-query-tasks/). See [Interrupts and cancelling](../../concepts/interrupts/).
 - The node keeps waiting until the task ends and shows its queued or running status under the node. It has no time limit of its own.
 - With `generation_count` above 1, every video is billed. See [Billing and cost](../../concepts/billing-and-cost/).
 - Activate each Seedance model in the ModelArk console for the region you use.
