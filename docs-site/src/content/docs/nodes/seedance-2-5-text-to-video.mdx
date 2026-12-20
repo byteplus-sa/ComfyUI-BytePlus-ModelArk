@@ -1,6 +1,6 @@
 ---
 title: "Seedance 2.5 Text to Video"
-description: "Generate video from a text prompt with Seedance 2.5 up to 4k, Flash at 480p/720p, or Seedance 2.0, with draft previews."
+description: "Generate video from a text prompt with Seedance 2.6, 2.5 or 2.0 and choose the resolution, duration and audio."
 node_id: BytePlusSeedance2TextToVideo
 ---
 
@@ -28,12 +28,12 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ### Notes on inputs
 
-- **Seedance 2.5:** 480p, 720p, 1080p or 4k, 4 to 30 seconds, output as `mp4` or `mov`. Choose `4k` in `resolution`; it uses the same model as the lower resolutions.
+- **Seedance 2.6** offers 720p, 1080p and 4K for 4 to 30 seconds, with MP4 or MOV output. **2.6 Flash** offers 720p and 1080p for the same duration and uses the service default format. [API access for 2.6 Flash is pending](../../models/).
+- **Seedance 2.5** is the default. Choose 480p, 720p, 1080p or 4K for 4 to 30 seconds, with MP4 or MOV output.
 - **Seedance 2.5 Flash:** 480p or 720p, 4 to 30 seconds, with MP4 or MOV output. MP4 is the default. Flash has no Draft option.
 - **Seedance 2.0, 2.0 Fast and 2.0 Mini:** 4 to 15 seconds and no `output_format`. 2.0 offers 480p to 4k, Fast and Mini offer 480p and 720p. Fast is tuned for speed, Mini for the fastest and lowest-cost generation.
 - **Draft option:** Seedance 2.5 Draft only offers 480p. Use it for a quick preview, then render a 1080p or 4K final with [Seedance 2.5 Draft to Final Video](../seedance-2-5-draft-to-final/).
-- **Prompt:** on Seedance 2.5, put spoken lines in double quotes to steer the dialogue. Do not write `--ratio`, `--seed` or similar flags in the prompt: use the widgets.
-- **Several videos:** raise `generation_count`. The tasks run in parallel and generation N uses `seed` + N. The seed control does not make results repeatable, it only decides whether the node runs again.
+- Put **spoken lines** in double quotes to steer dialogue. Use the widgets to set the ratio and seed. Raise `generation_count` to create multiple videos in parallel. Each task uses the seed plus its index. A fixed seed does not guarantee identical output.
 
 ## Outputs
 

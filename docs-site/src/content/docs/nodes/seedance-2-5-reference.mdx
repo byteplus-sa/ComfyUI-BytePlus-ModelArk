@@ -1,6 +1,6 @@
 ---
 title: "Seedance 2.5 Reference to Video"
-description: "Generate, edit or extend video from image, video and audio references with Seedance 2.5, Flash or Seedance 2.0."
+description: "Generate, edit or extend video from image, video and audio references with Seedance 2.6, 2.5 or 2.0."
 node_id: BytePlusSeedance2Reference
 ---
 
@@ -14,7 +14,7 @@ import Shot from '../../../components/Shot.astro';
 
 ## What it does
 
-Creates a video with BytePlus Seedance guided by reference media: images, videos and audio, connected to the slots or passed as asset IDs and links. On the Seedance 2.5 options, `task_type` chooses what to do with them: make a new video (`reference`), change a clip you connected (`edit`) or continue it (`extend`). The prompt names the references by position, for example "the woman from Image 1".
+Creates a video with BytePlus Seedance guided by reference media: images, videos and audio, connected to the slots or passed as asset IDs and links. On the Seedance 2.5 and 2.6 options, `task_type` chooses what to do with them: make a new video (`reference`), change a clip you connected (`edit`) or continue it (`extend`). The prompt names the references by position, for example "the woman from Image 1".
 
 The node bills for every video it generates and waits until the task finishes. It does not save anything itself: connect **Save Video** to keep the result. Connected reference videos are uploaded to Comfy.org storage first, so you must be logged in to Comfy.org.
 
@@ -28,7 +28,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ### Notes on inputs
 
-- **Models:** the options match [Text to Video](../seedance-2-5-text-to-video/). Seedance 2.5 offers 480p, 720p, 1080p and 4k; Flash offers 480p and 720p. Both support `task_type` and MP4/MOV `output_format`. Flash has no Draft option.
+- **Model options** match [Text to Video](../seedance-2-5-text-to-video/). Select MP4 or MOV on 2.6, 2.5 or 2.5 Flash. The 2.6 Flash option uses the service default format. Check [API access](../../models/) before connecting media to 2.6 Flash.
 - **Drafts:** Seedance 2.5 Draft renders a 480p preview for [Draft to Final Video](../seedance-2-5-draft-to-final/).
 - **task_type:** `auto` lets the model infer the task and ignores the ratio and duration widgets, sending adaptive ratio and automatic duration. `reference` makes a new video with the ratio and duration you set. `edit` changes a connected reference video; the result keeps the source clip's length and aspect ratio, and `duration` and `ratio` are ignored. `extend` continues a connected video for the duration you set; the prompt should say "extend forward", "extend backward" or "continue", and the result holds only the new segment, not the source clip.
 - **auto is risky with a video:** with a reference video connected, `auto` can be rejected after generation has started. Set `reference`, `edit` or `extend` instead. Every value except `auto` is validated when the task is submitted, so a mismatch fails before generation starts.
@@ -48,11 +48,11 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ## Limits and tips
 
-- Up to 50 references on standard Seedance 2.5 (30 images, 10 videos, 10 audio clips), 20 on Flash (10 images, 5 videos, 5 audio clips) and 15 on Seedance 2.0 (9, 3 and 3). Connected media and `asset_N` entries count together.
-- You need at least one reference image or video, connected or as an asset. Audio alone is accepted on Seedance 2.5 and Flash.
+- Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on 2.0. Connected media and `asset_N` entries count together.
+- Connect at least one reference or supply an asset or link. The 2.5 and 2.6 options accept audio alone. Seedance 2.0 needs an image or video.
 - Reference videos go through Comfy.org storage: log in to your Comfy.org account in ComfyUI. This does not work with `--disable-api-nodes`. To skip the upload, pass a link or an asset ID in `asset_N`.
-- Each reference video needs 300 to 6000 px per side, 407,696 to 8,295,044 pixels in total, an aspect ratio of 0.4 to 2.5, 24 to 60 fps, at most 200 MB and at least 2 s. `auto_downscale` (on by default) shrinks oversize videos and `auto_upscale` enlarges small ones.
-- Total reference video length is at most 15.2 s on Seedance 2.0 and 30.2 s on 2.5 and Flash. Audio has the same total limit, and each connected audio clip needs at least 2 s. An `edit` task on Seedance 2.5 or Flash needs a video of at least 4 s.
+- Each reference video needs 300 to 6000 px per side, at least 407,696 pixels, an aspect ratio of 0.4 to 2.5, 24 to 60 fps, at most 200 MB and at least 2 s. The node allows up to 8,847,360 pixels on 2.6 and 2.5, or 8,295,044 on 2.0. `auto_downscale` shrinks oversize videos and `auto_upscale` enlarges small ones.
+- Keep the combined video duration within 15 s on 2.0 or 30 s on 2.5 and 2.6. The same limits apply separately to audio. Each audio clip needs at least 2 s. An `edit` task needs a video of at least 4 s.
 - Connected images and audio are sent inside the request. A whole request may not exceed 64 MiB.
 - Interrupting cancels tasks that are still queued. A task that is already running cannot be cancelled: it finishes and is billed. The node shows the task IDs, and [Video Query Tasks](../video-query-tasks/) finds them again. See [Interrupts and cancelling](../../concepts/interrupts/).
 - Only use media you are allowed to use. Input containing a real person can be refused by BytePlus.
@@ -61,7 +61,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 | Message | What to do |
 |---|---|
-| `At least one reference image or video or asset is required.` | Connect an image or video, or put an image or video asset or link in an `asset_N` slot. Audio alone works on Seedance 2.5 and Flash. |
+| `At least one reference image or video or asset is required.` | Connect an image or video, or put an image or video asset or link in an `asset_N` slot. The 2.5 and 2.6 options also accept audio alone. |
 | `task needs at least one reference video` | `edit` and `extend` need a video. Connect it, or set `task_type` to `reference`. |
 | `The task type is incompatible with the current parameters` | With a video connected, set `task_type` to `reference`, `edit` or `extend` instead of `auto`. |
 | `Uploading the reference video to Comfy.org storage failed` | Log in to Comfy.org in ComfyUI, or pass a public mp4/mov link or an asset ID in an `asset_N` slot. |

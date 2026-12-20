@@ -1,6 +1,10 @@
 # ComfyUI core's ByteDance partner nodes — comparison notes
 
-Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.py` (+ `apis/bytedance.py` pydantic models). They call BytePlus **through the Comfy.org proxy** and bill Comfy credits; this pack calls ModelArk **directly** with the user's key. Core usually adds new Seedream/Seedance models quickly, so its code is a useful early signal for payload fields, limits and error codes. Deliberate gap: core's `seed-audio-1.0-multilingual` model option is not offered (the API ignores the model name, checked live 2026-10-18). Core has no BytePlus 3D nodes; the closest are its Rodin nodes (`nodes_rodin.py`, Deemos API via the Comfy.org proxy), whose File3D output convention the 3D nodes follow. ModelArk has no equivalent of core's proxy Idempotency-Key (a8686f2b3). The pack retries a billed SDK call only when ModelArk explicitly returns a rate-limit error (`nodes_shared.call_billed`).
+Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.py` (+ `apis/bytedance.py` pydantic models). They call BytePlus **through the Comfy.org proxy** and bill Comfy credits; this pack calls ModelArk **directly** with the user's key. Core usually adds new Seedream/Seedance models quickly, so its code is a useful early signal for payload fields, limits and error codes. Deliberate gap: core's `seed-audio-1.0-multilingual` model option is not offered (the API ignores the model name, checked live 2026-10-18). The pack's 3D nodes follow the File3D output convention of core's Rodin nodes. ModelArk has no equivalent of core's proxy Idempotency-Key (a8686f2b3). The pack retries a billed SDK call only when ModelArk explicitly returns a rate-limit error (`nodes_shared.call_billed`).
+
+## Seedance 2.6, December 20, 2026
+
+Read on 2026-12-20 against [v0.49.0](https://github.com/Comfy-Org/ComfyUI/tree/81ede5430d11d1b4020e8bf0d84fbf990896696e/comfy_api_nodes) and [master](https://github.com/Comfy-Org/ComfyUI/tree/3c786618c44d24ee483cc5a5ca9f943e10a8ee3a/comfy_api_nodes). [Upstream 2.6](https://github.com/Comfy-Org/ComfyUI/commit/05a9c9af3) adds standard 2.6 to all three generation nodes. Keep the released 2.5 node titles and default, plus search aliases for both core versions. The [direct API](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) supports MOV and MP4 on 2.6. The pack defaults to adaptive ratio and automatic duration for auto reference tasks. The 2.6 Flash option is specific to this pack. Its API contract is pending.
 
 ## Partner-node comparison, December 12, 2026
 
@@ -118,6 +122,8 @@ Core: `/proxy/byteplus/api/v3/images/generations`, `/proxy/byteplus/api/v3/conte
 | `seedream-5-0-flash-260915` | `dola-seedream-5-0-flash-260915` |
 | `seedream-5-0-260128` (5.0 lite) | same |
 | `seedream-4-5-251128`, `seedream-4-0-250828` | same |
+| `dreamina-seedance-2-6-261215` | same |
+| No 2.6 Flash option | `dreamina-seedance-2-6-flash-261215` (API pending) |
 | `dreamina-seedance-2-5-260628` (+ "Draft" variant = same ID with `draft`) | same |
 | `dreamina-seedance-2-5-flash-261115` | same |
 | `dreamina-seedance-2-0-260128`, `-fast-260128` | same |

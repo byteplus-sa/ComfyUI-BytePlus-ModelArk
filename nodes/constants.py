@@ -299,12 +299,12 @@ REF_IMAGE_MAX_SIZE_MB = 30.0
 REF_IMAGE_MAX_TOTAL_REQUEST_MB = 64.0
 REF_MEDIA_MIN_DURATION = 2.0
 REF_MEDIA_MAX_DURATION = 15.2
-REF_MEDIA_MAX_DURATION_SEEDANCE_2_5 = 30.2
+REF_MEDIA_MAX_DURATION_OMNI = 30.2
 REF_VIDEO_MAX_SIZE_MB = 200.0
-# Seedance 2.5 edit tasks need a reference video of at least 4 s.
-SEEDANCE_2_5_EDIT_MIN_DURATION = 4.0
+SEEDANCE_EDIT_MIN_DURATION = 4.0
 REF_VIDEO_MIN_PIXELS = 407696
-REF_VIDEO_MAX_PIXELS = 8295044
+REF_VIDEO_MAX_PIXELS = 8_295_044
+REF_VIDEO_MAX_PIXELS_OMNI = 4096 * 2160
 REF_VIDEO_MIN_FPS = 24.0
 REF_VIDEO_MAX_FPS = 60.0
 SEEDANCE_REQUEST_MAX_BYTES = 64 * 1024 * 1024
@@ -396,7 +396,7 @@ MESSAGES = {
     "err_model_not_supported": "This node does not support model {model}.",
     "err_seedance2_resolution_unsupported": "Model {model} does not support {resolution}. Supported resolutions: {supported}.",
     "err_seedance2_duration_unsupported": "Model {model} requires a duration between {min} and {max} seconds. Current: {duration}",
-    "err_seedance2_output_format_unsupported": "Seedance 2.5 output_format must be mp4 or mov. Current: {format}",
+    "err_seedance2_output_format_unsupported": "Seedance output_format must be mp4 or mov. Current: {format}",
     "err_asset_credentials_missing": "The asset library needs IAM AK/SK with asset-library permission (plus Dreamina Seedance Advanced Creation Rights on the account). Add them in Settings > BytePlus (Asset library IAM AK/SK), or set BYTEPLUS_ACCESS_KEY / BYTEPLUS_SECRET_KEY (and BYTEPLUS_SESSION_TOKEN for STS keys) in user/.env or the environment.",
     "err_asset_api": "Asset library {action} failed: {code}: {message}{hint}",
     "hint_asset_auth": " Check the IAM AK/SK in Settings > BytePlus.",
@@ -578,7 +578,7 @@ MESSAGES = {
     "err_reference_asset_not_active": "Reference asset {asset_id} is not Active (status: {status}).",
     "err_reference_asset_type_unknown": "Reference asset {asset_id} has an unknown asset type.",
     "err_reference_type_mismatch": "'{value}' is {kind}, but this input needs {expected}.",
-    # Seedance 2 / 2.5 and asset creation (nodes_seedance2.py, nodes_assets.py)
+    # Seedance 2.x and asset creation (nodes_seedance2.py, nodes_assets.py)
     "err_seedance2_prompt_empty": "Enter a prompt.",
     "err_seedance2_draft_output_linked": "Only the Seedance 2.5 Draft model produces a draft_task_id. Select it as the model, or disconnect the draft_task_id output",
     "err_seedance2_first_frame_both": "Provide only one of first_frame or first_frame_asset_id, not both.",
@@ -591,7 +591,7 @@ MESSAGES = {
     "err_seedance2_ref_video_too_large": "Reference video {index} is too large: {width}x{height} = {pixels} total pixels. Maximum for this model and resolution is {max} total pixels. Turn on auto_downscale or downscale the video.",
     "err_seedance2_ref_video_resize_failed": "Could not resize reference video {index}: {e}",
     "err_seedance2_ref_media_too_short": "Reference {kind} {index} is too short: {duration}s. Minimum duration is {min} seconds.",
-    "err_seedance2_edit_video_too_short": "Reference video {index} is {duration}s long. Seedance 2.5 edit tasks need a video of at least {min} seconds.",
+    "err_seedance2_edit_video_too_short": "Reference video {index} is {duration}s long. Seedance edit tasks need a video of at least {min} seconds.",
     "err_seedance2_ref_media_total_too_long": "Total reference {kind} duration is {duration}s. Maximum is {max} seconds.",
     "err_comfy_upload_unavailable_reference": "Connected reference videos are uploaded through Comfy.org storage, which is unavailable in this ComfyUI ({e}). Update ComfyUI, remove --disable-api-nodes, or put a public mp4/mov link or an asset ID in an asset_N slot instead.",
     "err_comfy_upload_failed_reference": "Uploading the reference video to Comfy.org storage failed: {e}. Log in to your Comfy.org account in ComfyUI (or set a Comfy.org API key), or put a public mp4/mov link or an asset ID in an asset_N slot instead.",

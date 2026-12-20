@@ -1,5 +1,5 @@
 """
-Seedance 2 / 2.5 nodes shaped like ComfyUI core's ByteDance2* nodes: Text to Video, First-Last-Frame to Video, Reference to Video, Draft to Final Video.
+Seedance 2.x nodes shaped like ComfyUI core's ByteDance2* nodes: Text to Video, First-Last-Frame to Video, Reference to Video, Draft to Final Video.
 
 The inputs, defaults, tooltips and outputs copy core's nodes
 (comfy_api_nodes/nodes_bytedance.py); each node also takes this pack's API
@@ -29,20 +29,22 @@ from .constants import (
     REF_AUDIO_MAX_TOTAL_REQUEST_MB,
     REF_IMAGE_MAX_TOTAL_REQUEST_MB,
     REF_MEDIA_MAX_DURATION,
-    REF_MEDIA_MAX_DURATION_SEEDANCE_2_5,
+    REF_MEDIA_MAX_DURATION_OMNI,
     REF_MEDIA_MIN_DURATION,
     REF_VIDEO_MAX_FPS,
     REF_VIDEO_MAX_PIXELS,
+    REF_VIDEO_MAX_PIXELS_OMNI,
     REF_VIDEO_MAX_SIZE_MB,
     REF_VIDEO_MIN_FPS,
     REF_VIDEO_MIN_PIXELS,
-    SEEDANCE_2_5_EDIT_MIN_DURATION,
+    SEEDANCE_EDIT_MIN_DURATION,
 )
 from .core_style import (
     NonBlockingRerun,
     checked_generation_count,
     core_search_aliases,
     last_frame_batch_output,
+    raise_if_model_unavailable_in_region,
     raise_if_output_linked,
     resolve_reference_values,
     resolve_typed_reference,
@@ -55,10 +57,10 @@ from .models_config import (
     SEEDANCE2_CORE_DRAFT_OPTIONS,
     SEEDANCE2_CORE_MODEL_OPTIONS,
     SEEDANCE2_REF_VIDEO_DOWNSCALE_TARGETS,
-    SEEDANCE_2_5_FAMILY,
-    SEEDANCE_2_5_TASK_TYPES,
-    SEEDANCE_2_5_OUTPUT_FORMATS,
-    SEEDANCE_2_5_OUTPUT_FORMAT_MODELS,
+    SEEDANCE_OMNI_MODELS,
+    SEEDANCE_OMNI_TASK_TYPES,
+    SEEDANCE_OUTPUT_FORMATS,
+    SEEDANCE_OUTPUT_FORMAT_MODELS,
     SEEDANCE_DRAFT_FINAL_RESOLUTIONS,
     SEEDANCE_DRAFT_RESOLUTION,
     VIDEO_2_MODEL_MAX_DURATIONS,
@@ -91,12 +93,11 @@ from .nodes_video import (
 )
 
 SEEDANCE_MODEL_TOOLTIP = (
-    "Seedance 2.5 for the newest model, 480p to 4k videos up to 30 seconds and mp4/mov output; "
-    "Seedance 2.5 Draft for a quick 480p preview whose draft_task_id renders the 1080p or 4k final "
-    "in the BytePlus Seedance 2.5 Draft to Final Video node; "
-    "Seedance 2.5 Flash for 480p/720p videos up to 30 seconds and mp4/mov output; "
-    "Seedance 2.0 for maximum quality and 4k; Fast for speed optimization; "
-    "Mini for the fastest, lowest-cost generation."
+    "Seedance 2.6 supports 720p, 1080p and 4K with MP4 or MOV output. "
+    "Seedance 2.6 Flash supports 720p and 1080p. Its API access is pending. "
+    "Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
+    "All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview "
+    "for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds."
 )
 DRAFT_TASK_ID_OUTPUT_TOOLTIP = (
     "Task ID of a Seedance 2.5 Draft run. Connect it to the "
@@ -132,9 +133,9 @@ AUTO_UPSCALE_TOOLTIP = (
 )
 REFERENCE_ASSETS_TOOLTIP = (
     "Asset IDs (or asset://<asset_id>) from your private asset library, or https:// links to "
-    "image, video or audio files. Up to 50 references on standard Seedance 2.5 (30 images, 10 videos, "
-    "10 audio clips), 20 on Flash (10 images, 5 videos, 5 audio clips) and 15 on Seedance 2.0 "
-    "(9 + 3 + 3), counting connected inputs. Refer to a slot in "
+    "image, video or audio files. Including connected inputs, standard Seedance 2.6 and 2.5 take "
+    "30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips "
+    "on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on Seedance 2.0. Refer to a slot in "
     "the prompt as assetN (for example asset1); it is rewritten to the matching Image / Video / Audio label."
 )
 
@@ -165,8 +166,8 @@ def _model_key(label):
     return model_key
 
 
-def _is_2_5_family(label):
-    return _model_key(label) in SEEDANCE_2_5_FAMILY
+def _uses_omni_controls(label):
+    return _model_key(label) in SEEDANCE_OMNI_MODELS
 
 
 def _is_draft(label):
@@ -178,7 +179,7 @@ def _option_resolutions(label):
     if _is_draft(label):
         return [SEEDANCE_DRAFT_RESOLUTION], SEEDANCE_DRAFT_RESOLUTION
     resolutions = list(VIDEO_2_MODEL_RESOLUTIONS[_model_key(label)])
-    if not _is_2_5_family(label):
+    if not _uses_omni_controls(label):
         return resolutions, None  # core: no default, the first option
     return resolutions, "720p" if "720p" in resolutions else resolutions[0]
 
@@ -221,7 +222,7 @@ def _seedance2_text_inputs(label, default_ratio="16:9"):
     ]
 
 
-def _seedance25_text_inputs(label, with_ratio=True, with_task_type=False):
+def _omni_text_inputs(label, with_ratio=True, with_task_type=False):
     resolutions, default_resolution = _option_resolutions(label)
     max_duration = VIDEO_2_MODEL_MAX_DURATIONS[_model_key(label)]
     inputs = [
@@ -273,16 +274,16 @@ def _seedance25_text_inputs(label, with_ratio=True, with_task_type=False):
         inputs.append(
             comfy_io.Combo.Input(
                 "task_type",
-                options=list(SEEDANCE_2_5_TASK_TYPES),
+                options=list(SEEDANCE_OMNI_TASK_TYPES),
                 default="auto",
                 tooltip=TASK_TYPE_TOOLTIP,
             )
         )
-    if _model_key(label) in SEEDANCE_2_5_OUTPUT_FORMAT_MODELS:
+    if _model_key(label) in SEEDANCE_OUTPUT_FORMAT_MODELS:
         inputs.append(
             comfy_io.Combo.Input(
                 "output_format",
-                options=list(SEEDANCE_2_5_OUTPUT_FORMATS),
+                options=list(SEEDANCE_OUTPUT_FORMATS),
                 default="mp4",
                 tooltip="Container format of the output video.",
             )
@@ -291,8 +292,8 @@ def _seedance25_text_inputs(label, with_ratio=True, with_task_type=False):
 
 
 def _text_option_inputs(label, with_ratio=True, default_ratio="16:9", with_task_type=False):
-    if _is_2_5_family(label):
-        return _seedance25_text_inputs(label, with_ratio=with_ratio, with_task_type=with_task_type)
+    if _uses_omni_controls(label):
+        return _omni_text_inputs(label, with_ratio=with_ratio, with_task_type=with_task_type)
     return _seedance2_text_inputs(label, default_ratio=default_ratio)
 
 
@@ -310,10 +311,7 @@ def _named_autogrow(input_id, template, prefix, count, tooltip=None):
 
 def _reference_option_inputs(label):
     limits = VIDEO_2_MODEL_REFERENCE_LIMITS[_model_key(label)]
-    if _is_2_5_family(label):
-        text_inputs = _seedance25_text_inputs(label, with_task_type=True)
-    else:
-        text_inputs = _seedance2_text_inputs(label, default_ratio="adaptive")
+    text_inputs = _text_option_inputs(label, default_ratio="adaptive", with_task_type=True)
     return [
         *text_inputs,
         _named_autogrow("reference_images", comfy_io.Image.Input("reference_image"), "image", limits["images"]),
@@ -332,8 +330,7 @@ def _reference_option_inputs(label):
             optional=True,
             tooltip=AUTO_UPSCALE_TOOLTIP,
         ),
-        # Core stops at the image cap (9 / 30), but assets can be images, videos
-        # or audio: BytePlus allows 15 references in total on 2.0 and 50 on 2.5.
+        # An asset slot can hold any of the three media types.
         _named_autogrow(
             "reference_assets",
             comfy_io.String.Input("reference_asset"),
@@ -366,10 +363,12 @@ def _generation_outputs():
 # --------------------------------------------------------------------------
 
 
-def _selected_label(model):
+def _selected_label(client, model):
     label = model.get("model") if isinstance(model, dict) else None
-    if label not in SEEDANCE2_CORE_MODEL_OPTIONS:
-        raise BytePlusException(get_text("err_model_not_supported", model=label))
+    # Fail before resolving assets or uploading connected videos.
+    model_key = _model_key(label)
+    raise_if_model_unavailable_in_region(client, resolve_model_id(model_key))
+    validate_seedance2_resolution(model_key, model.get("resolution"), draft_mode=_is_draft(label))
     return label
 
 
@@ -416,7 +415,7 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
     """
     task_type = model.get("task_type", "auto") or "auto"
     auto_duration = False
-    if task_type == "edit" or (_is_2_5_family(label) and reference_mode and task_type == "auto"):
+    if task_type == "edit" or (_uses_omni_controls(label) and reference_mode and task_type == "auto"):
         ratio, auto_duration = "adaptive", True
     elif task_type == "extend":
         ratio = "adaptive"
@@ -425,8 +424,8 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
         "watermark": bool(watermark),
     }
     output_format = model.get("output_format")
-    if output_format is not None and _model_key(label) in SEEDANCE_2_5_OUTPUT_FORMAT_MODELS:
-        if output_format not in SEEDANCE_2_5_OUTPUT_FORMATS:
+    if output_format is not None and _model_key(label) in SEEDANCE_OUTPUT_FORMAT_MODELS:
+        if output_format not in SEEDANCE_OUTPUT_FORMATS:
             raise BytePlusException(get_text("err_seedance2_output_format_unsupported", format=output_format))
         extra["output_format"] = output_format
     if task_type != "auto":
@@ -445,7 +444,7 @@ async def _generate(cls, client, model, label, content, prompt, ratio, seed, wat
     duration, auto_duration, ratio, extra_api_params = build_seedance2_request_params(
         model, label, ratio, watermark, reference_mode=reference_mode
     )
-    resolution = validate_seedance2_resolution(model_key, model.get("resolution"), draft_mode=_is_draft(label))
+    resolution = model.get("resolution")
     duration = validate_seedance2_duration(model_key, duration, auto_duration)
     helper = BytePlusVideoBase()
     result = await helper._common_generation_logic(
@@ -568,16 +567,13 @@ def resize_to_exact(image, width, height):
 
 
 def ref_video_pixel_limits(model_key, resolution):
-    """
-    Total-pixel range for reference videos: the documented BytePlus range, the
-    same for every 2.x model and resolution. `max_target` is what auto_downscale
-    aims for (core's per-resolution budget where it has one).
-    """
+    """Use core's downscale target where available, bounded by the model's input limit."""
+    maximum = REF_VIDEO_MAX_PIXELS_OMNI if model_key in SEEDANCE_OMNI_MODELS else REF_VIDEO_MAX_PIXELS
     target = SEEDANCE2_REF_VIDEO_DOWNSCALE_TARGETS.get(model_key, {}).get(resolution)
     return {
         "min": REF_VIDEO_MIN_PIXELS,
-        "max": REF_VIDEO_MAX_PIXELS,
-        "max_target": min(target or REF_VIDEO_MAX_PIXELS, REF_VIDEO_MAX_PIXELS),
+        "max": maximum,
+        "max_target": min(target or maximum, maximum),
     }
 
 
@@ -696,7 +692,7 @@ def _fit_reference_video(video, index, model_key, resolution, auto_downscale, au
 def validate_reference_video(video, index, model_key, resolution, task_type="auto"):
     """
     BytePlus reference-video limits (sides, total pixels, aspect, fps, size,
-    duration; edit tasks on 2.5 need 4 s). Returns the duration.
+    duration; edit tasks need 4 s). Returns the duration.
     """
     limits = ref_video_pixel_limits(model_key, resolution)
     try:
@@ -764,13 +760,13 @@ def validate_reference_video(video, index, model_key, resolution, task_type="aut
                 min=REF_MEDIA_MIN_DURATION,
             )
         )
-    if task_type == "edit" and model_key in SEEDANCE_2_5_FAMILY and duration < SEEDANCE_2_5_EDIT_MIN_DURATION:
+    if task_type == "edit" and model_key in SEEDANCE_OMNI_MODELS and duration < SEEDANCE_EDIT_MIN_DURATION:
         raise BytePlusException(
             get_text(
                 "err_seedance2_edit_video_too_short",
                 index=index,
                 duration=f"{duration:.1f}",
-                min=SEEDANCE_2_5_EDIT_MIN_DURATION,
+                min=SEEDANCE_EDIT_MIN_DURATION,
             )
         )
     size_bytes = video_source_size_bytes(video)
@@ -835,9 +831,11 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
         return comfy_io.Schema(
             node_id=cls.NODE_ID,
             display_name="BytePlus Seedance 2.5 Text to Video",
-            search_aliases=core_search_aliases(cls.NODE_ID),
+            search_aliases=core_search_aliases(
+                cls.NODE_ID, "BytePlus Seedance 2.6 Text to Video", "BytePlus Seedance 2.6 Flash Text to Video"
+            ),
             category=GLOBAL_CATEGORY,
-            description="Generate video using Seedance 2.5 or 2.0 models based on a text prompt. "
+            description="Generate video using Seedance 2.6, 2.5 or 2.0 models based on a text prompt. "
             "Calls BytePlus ModelArk directly with your API key.",
             inputs=[
                 _model_input(lambda label: _text_option_inputs(label)),
@@ -861,7 +859,7 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
         non_blocking=False,
     ) -> comfy_io.NodeOutput:
         extras = _extras(generation_count, non_blocking)
-        label = _selected_label(model)
+        label = _selected_label(client, model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
         return await _generate(
@@ -888,9 +886,13 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         return comfy_io.Schema(
             node_id=cls.NODE_ID,
             display_name="BytePlus Seedance 2.5 First-Last-Frame to Video",
-            search_aliases=core_search_aliases(cls.NODE_ID),
+            search_aliases=core_search_aliases(
+                cls.NODE_ID,
+                "BytePlus Seedance 2.6 First-Last-Frame to Video",
+                "BytePlus Seedance 2.6 Flash First-Last-Frame to Video",
+            ),
             category=GLOBAL_CATEGORY,
-            description="Generate video using Seedance 2.5 or 2.0 from a first frame image "
+            description="Generate video using Seedance 2.6, 2.5 or 2.0 from a first frame image "
             "and optional last frame image. Calls BytePlus ModelArk directly with your API key.",
             inputs=[
                 _model_input(lambda label: _text_option_inputs(label, with_ratio=False, default_ratio="adaptive")),
@@ -944,7 +946,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         non_blocking=False,
     ) -> comfy_io.NodeOutput:
         extras = _extras(generation_count, non_blocking)
-        label = _selected_label(model)
+        label = _selected_label(client, model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
 
@@ -957,8 +959,8 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         if last_frame is not None and last_ref:
             raise BytePlusException(get_text("err_seedance2_last_frame_both"))
 
-        if _is_2_5_family(label):
-            # 2.5 takes ratio="adaptive" only here and keeps the first frame's own
+        if _uses_omni_controls(label):
+            # Omni models take ratio="adaptive" only here and keep the first frame's own
             # aspect, so the frames are not pre-sized (as in core).
             request_ratio = "adaptive"
             first_frame = prepare_seedance_image(first_frame) if first_frame is not None else None
@@ -1024,9 +1026,13 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
         return comfy_io.Schema(
             node_id=cls.NODE_ID,
             display_name="BytePlus Seedance 2.5 Reference to Video",
-            search_aliases=core_search_aliases(cls.NODE_ID),
+            search_aliases=core_search_aliases(
+                cls.NODE_ID,
+                "BytePlus Seedance 2.6 Reference to Video",
+                "BytePlus Seedance 2.6 Flash Reference to Video",
+            ),
             category=GLOBAL_CATEGORY,
-            description="Generate, edit, or extend video using Seedance 2.5 or 2.0 with reference "
+            description="Generate, edit, or extend video using Seedance 2.6, 2.5 or 2.0 with reference "
             "images, videos, and audio. Supports multimodal reference, video editing, and video extension. "
             "Calls BytePlus ModelArk directly with your API key; connected reference videos are "
             "uploaded to Comfy.org storage (needs a Comfy.org login), or pass links / asset IDs in "
@@ -1072,14 +1078,14 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             reference_audios=reference_audios,
         )
         extras = _extras(generation_count, non_blocking)
-        label = _selected_label(model)
+        label = _selected_label(client, model)
         prompt = _require_prompt(model)
         validate_draft_output(cls, label)
         model_key = _model_key(label)
-        is_2_5 = _is_2_5_family(label)
+        uses_omni = _uses_omni_controls(label)
         resolution = model.get("resolution")
         limits = VIDEO_2_MODEL_REFERENCE_LIMITS[model_key]
-        max_seconds = REF_MEDIA_MAX_DURATION_SEEDANCE_2_5 if is_2_5 else REF_MEDIA_MAX_DURATION
+        max_seconds = REF_MEDIA_MAX_DURATION_OMNI if uses_omni else REF_MEDIA_MAX_DURATION
 
         images = _ordered_values(model.get("reference_images"))
         videos = _ordered_values(model.get("reference_videos"))
@@ -1093,7 +1099,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             asset_counts[kind] += 1
 
         has_visual = images or videos or asset_counts["image"] or asset_counts["video"]
-        if not has_visual and (not is_2_5 or not (audios or asset_counts["audio"])):
+        if not has_visual and (not uses_omni or not (audios or asset_counts["audio"])):
             raise BytePlusException(get_text("err_seedance2_reference_required"))
         for kind, local, key in (("image", images, "images"), ("video", videos, "videos")):
             total = len(local) + asset_counts[kind]

@@ -186,7 +186,7 @@ class ModelConfigurationTests(unittest.TestCase):
             models_config.VIDEO_2_MODEL_RESOLUTIONS,
             models_config.VIDEO_2_MODEL_MAX_DURATIONS,
             models_config.VIDEO_2_MODEL_REFERENCE_LIMITS,
-            models_config.SEEDANCE_2_5_FAMILY,
+            models_config.SEEDANCE_OMNI_MODELS,
             models_config.SEEDANCE_DRAFT_FINAL_RESOLUTIONS,
             models_config.SEEDANCE2_CORE_MODEL_OPTIONS,
             models_config.SEEDANCE2_CORE_DRAFT_OPTIONS,
@@ -215,17 +215,26 @@ class ModelConfigurationTests(unittest.TestCase):
         with self.assertRaises(Exception):
             nodes_video.validate_seedance2_duration("dreamina-seedance-2-5", 4.5)
 
+    def test_seedance26_task_query_uses_dated_models(self):
+        for key, model_id in (
+            ("dreamina-seedance-2-6", "dreamina-seedance-2-6-261215"),
+            ("dreamina-seedance-2-6-flash", "dreamina-seedance-2-6-flash-261215"),
+        ):
+            with self.subTest(model=key):
+                self.assertIn(key, nodes_video.BytePlusVideoQueryTasks.MODELS)
+                self.assertEqual(nodes_video.resolve_query_models(key), [model_id])
+
     def test_seedance25_flash_catalog_and_limits(self):
         model = "dreamina-seedance-2-5-flash"
         self.assertEqual(models_config.VIDEO_MODEL_MAP[model], "dreamina-seedance-2-5-flash-261115")
         self.assertIn(model, models_config.VIDEO_2_UI_OPTIONS)
         self.assertIn(model, models_config.QUERY_TASKS_MODEL_LIST)
-        self.assertIn(model, models_config.SEEDANCE_2_5_FAMILY)
+        self.assertIn(model, models_config.SEEDANCE_OMNI_MODELS)
         self.assertEqual(models_config.SEEDANCE2_CORE_MODEL_OPTIONS["Seedance 2.5 Flash"], model)
         self.assertEqual(models_config.VIDEO_2_MODEL_RESOLUTIONS[model], ["480p", "720p"])
         self.assertEqual(models_config.VIDEO_2_MODEL_MAX_DURATIONS[model], 30)
         self.assertEqual(models_config.VIDEO_2_MODEL_REFERENCE_LIMITS[model], {"images": 10, "videos": 5, "audios": 5})
-        self.assertIn(model, models_config.SEEDANCE_2_5_OUTPUT_FORMAT_MODELS)
+        self.assertIn(model, models_config.SEEDANCE_OUTPUT_FORMAT_MODELS)
         self.assertNotIn(model, models_config.SEEDANCE_DRAFT_FINAL_RESOLUTIONS)
         self.assertNotIn("Seedance 2.5 Flash Draft", models_config.SEEDANCE2_CORE_MODEL_OPTIONS)
         self.assertNotIn("Seedance 2.5 Flash", models_config.SEEDANCE2_CORE_DRAFT_OPTIONS)
@@ -452,24 +461,24 @@ class ModelRegionTests(unittest.TestCase):
     def test_raise_if_model_unavailable_in_region(self):
         lite = models_config.SEEDREAM_5_MODEL_MAP["seedream-5-0-lite"]
         self.assertEqual(lite, "seedream-5-0-260128")
-        self.assertEqual(models_config.MODEL_REGION_EXCLUSIONS, {lite: ("eu-west-1",)})
-
-        with self.assertRaises(nodes_shared.BytePlusException) as ctx:
-            core_style.raise_if_model_unavailable_in_region(SimpleNamespace(region="eu-west-1"), lite)
-        message = str(ctx.exception)
-        self.assertTrue(message.startswith("[BytePlus]"), message)
-        self.assertIn("seedream-5-0-260128 is not available in eu-west-1", message)
-
-        # Lite elsewhere, or a client without a region: fine.
-        core_style.raise_if_model_unavailable_in_region(SimpleNamespace(region="ap-southeast-1"), lite)
-        core_style.raise_if_model_unavailable_in_region(SimpleNamespace(), lite)
-        # Every other model is available in eu-west-1.
+        restricted = {lite, "dreamina-seedance-2-6-261215", "dreamina-seedance-2-6-flash-261215"}
         eu = SimpleNamespace(region="eu-west-1")
+        for model_id in restricted:
+            with self.subTest(model=model_id):
+                with self.assertRaises(nodes_shared.BytePlusException) as ctx:
+                    core_style.raise_if_model_unavailable_in_region(eu, model_id)
+                message = str(ctx.exception)
+                self.assertTrue(message.startswith("[BytePlus]"), message)
+                self.assertIn(f"{model_id} is not available in eu-west-1", message)
+                core_style.raise_if_model_unavailable_in_region(SimpleNamespace(region="ap-southeast-1"), model_id)
+                core_style.raise_if_model_unavailable_in_region(SimpleNamespace(), model_id)
+
+        # Preserve existing routes for models outside these exclusions.
         for model_id in (
             models_config.SEEDREAM_5_MODEL_MAP["dola-seedream-5-0-pro"],
             models_config.SEEDREAM_5_MODEL_MAP["dola-seedream-5-0-flash"],
             *models_config.SEEDREAM_4_MODEL_MAP.values(),
-            *models_config.VIDEO_MODEL_MAP.values(),
+            *(set(models_config.VIDEO_MODEL_MAP.values()) - restricted),
             *models_config.VISUAL_MODEL_MAP.values(),
             "",
         ):
