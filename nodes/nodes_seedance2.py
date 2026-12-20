@@ -689,11 +689,8 @@ def _fit_reference_video(video, index, model_key, resolution, auto_downscale, au
         raise BytePlusException(get_text("err_seedance2_ref_video_resize_failed", index=index, e=e)) from e
 
 
-def validate_reference_video(video, index, model_key, resolution, task_type="auto"):
-    """
-    BytePlus reference-video limits (sides, total pixels, aspect, fps, size,
-    duration; edit tasks need 4 s). Returns the duration.
-    """
+def validate_reference_video(video, index, model_key, resolution):
+    """Validate a connected reference and return its duration in seconds if known."""
     limits = ref_video_pixel_limits(model_key, resolution)
     try:
         width, height = video.get_dimensions()
@@ -749,8 +746,8 @@ def validate_reference_video(video, index, model_key, resolution, task_type="aut
     try:
         duration = float(video.get_duration())
     except Exception:
-        return 0.0
-    if duration < REF_MEDIA_MIN_DURATION:
+        duration = None
+    if duration is not None and duration < REF_MEDIA_MIN_DURATION:
         raise BytePlusException(
             get_text(
                 "err_seedance2_ref_media_too_short",
@@ -758,15 +755,6 @@ def validate_reference_video(video, index, model_key, resolution, task_type="aut
                 index=index,
                 duration=f"{duration:.1f}",
                 min=REF_MEDIA_MIN_DURATION,
-            )
-        )
-    if task_type == "edit" and model_key in SEEDANCE_OMNI_MODELS and duration < SEEDANCE_EDIT_MIN_DURATION:
-        raise BytePlusException(
-            get_text(
-                "err_seedance2_edit_video_too_short",
-                index=index,
-                duration=f"{duration:.1f}",
-                min=SEEDANCE_EDIT_MIN_DURATION,
             )
         )
     size_bytes = video_source_size_bytes(video)
@@ -1143,10 +1131,19 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             _fit_reference_video(video, index, model_key, resolution, auto_downscale, auto_upscale)
             for index, video in enumerate(videos, 1)
         ]
-        total_video_duration = sum(
-            validate_reference_video(video, index, model_key, resolution, task_type=task_type)
-            for index, video in enumerate(videos, 1)
-        )
+        durations = [
+            validate_reference_video(video, index, model_key, resolution) for index, video in enumerate(videos, 1)
+        ]
+        # ModelArk selects the edit target from the prompt. Supporting clips can
+        # be shorter, and a remote or unmeasured clip could be the target.
+        if (
+            task_type == "edit"
+            and uses_omni
+            and not asset_counts["video"]
+            and all(d is not None and d < SEEDANCE_EDIT_MIN_DURATION for d in durations)
+        ):
+            raise BytePlusException(get_text("err_seedance2_edit_video_too_short", min=SEEDANCE_EDIT_MIN_DURATION))
+        total_video_duration = sum(d for d in durations if d is not None)
         if total_video_duration > max_seconds:
             raise BytePlusException(
                 get_text(

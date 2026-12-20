@@ -2071,6 +2071,38 @@ class ReferenceTests(_ExecutorHarness):
         self.assertEqual(len(self.submitted), 2)
         self.assertEqual(self.submitted[0]["model"], "dreamina-seedance-2-5-260628")
 
+    async def test_edit_allows_short_supporting_clips_with_a_possible_target(self):
+        for target in ("local", "asset", "unknown"):
+            with self.subTest(target=target):
+                clips = {"video_1": FakeVideo(duration=3)}
+                assets = {}
+                if target == "asset":
+                    assets["asset_1"] = "https://cdn.example/target.mp4"
+                else:
+                    clips["video_2"] = FakeVideo(duration=6 if target == "local" else None)
+                model = self.model(
+                    "Seedance 2.6",
+                    task_type="edit",
+                    prompt="Change the lighting in Video 2 to match Video 1.",
+                    reference_videos=clips,
+                    reference_assets=assets,
+                )
+                await self.run_node(self.REF, model=model)
+                request = self.submitted[-1]
+                self.assertEqual(request["omni_reference_task_type"], "edit")
+                self.assertEqual(sum(item.get("role") == "reference_video" for item in request["content"]), 2)
+
+    async def test_edit_rejects_only_short_candidates_before_video_upload(self):
+        model = self.model(
+            "Seedance 2.6",
+            task_type="edit",
+            reference_videos={"video_1": FakeVideo(duration=2), "video_2": FakeVideo(duration=3)},
+        )
+        with self.assertRaisesRegex(nodes_shared.BytePlusException, "at least 4"):
+            await self.run_node(self.REF, model=model)
+        self.assertEqual(self.uploads, [])
+        self.assertEqual(self.submitted, [])
+
     async def test_omni_edit_accepts_full_4k_reference_without_downscaling(self):
         for label in ("Seedance 2.5", "Seedance 2.5 Flash", *SEEDANCE26_IDS):
             with self.subTest(model=label):

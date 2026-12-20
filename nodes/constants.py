@@ -591,7 +591,7 @@ MESSAGES = {
     "err_seedance2_ref_video_too_large": "Reference video {index} is too large: {width}x{height} = {pixels} total pixels. Maximum for this model and resolution is {max} total pixels. Turn on auto_downscale or downscale the video.",
     "err_seedance2_ref_video_resize_failed": "Could not resize reference video {index}: {e}",
     "err_seedance2_ref_media_too_short": "Reference {kind} {index} is too short: {duration}s. Minimum duration is {min} seconds.",
-    "err_seedance2_edit_video_too_short": "Reference video {index} is {duration}s long. Seedance edit tasks need a video of at least {min} seconds.",
+    "err_seedance2_edit_video_too_short": "The video to edit must be at least {min} seconds long. All connected videos are shorter.",
     "err_seedance2_ref_media_total_too_long": "Total reference {kind} duration is {duration}s. Maximum is {max} seconds.",
     "err_comfy_upload_unavailable_reference": "Connected reference videos are uploaded through Comfy.org storage, which is unavailable in this ComfyUI ({e}). Update ComfyUI, remove --disable-api-nodes, or put a public mp4/mov link or an asset ID in an asset_N slot instead.",
     "err_comfy_upload_failed_reference": "Uploading the reference video to Comfy.org storage failed: {e}. Log in to your Comfy.org account in ComfyUI (or set a Comfy.org API key), or put a public mp4/mov link or an asset ID in an asset_N slot instead.",
