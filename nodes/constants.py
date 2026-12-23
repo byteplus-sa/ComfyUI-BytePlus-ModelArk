@@ -586,6 +586,7 @@ MESSAGES = {
     "err_seedance2_last_frame_both": "Provide only one of last_frame or last_frame_asset_id, not both.",
     "err_seedance2_reference_required": "At least one reference image or video or asset is required.",
     "err_seedance2_too_many_references": "Too many reference {kind}s: {total} ({kind}s={local}, {kind} assets={assets}). Maximum is {max}.",
+    "err_seedance2_task_type_unsupported": "Choose auto, reference, edit or extend for task_type on a Seedance 2.5 or 2.6 Reference node.",
     "err_seedance2_task_type_needs_video": "A '{task_type}' task needs at least one reference video. Connect the video you want to {verb}, or set task_type to 'reference' to generate a new video from the references you have.",
     "err_seedance2_ref_video_too_small": "Reference video {index} is too small: {width}x{height} = {pixels} total pixels. Minimum for this model is {min} total pixels. Turn on auto_upscale or use a larger video.",
     "err_seedance2_ref_video_too_large": "Reference video {index} is too large: {width}x{height} = {pixels} total pixels. Maximum for this model and resolution is {max} total pixels. Turn on auto_downscale or downscale the video.",

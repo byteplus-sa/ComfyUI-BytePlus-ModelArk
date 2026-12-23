@@ -12,6 +12,13 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
+## Seedance 2.6 Flash in v0.18.2
+
+- Collect pending results or save their task IDs before restarting ComfyUI. Reload the browser and choose **Seedance 2.6 Flash** in [Text to Video](../../nodes/seedance-2-5-text-to-video/), [First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/) or [Reference to Video](../../nodes/seedance-2-5-reference/).
+- Choose `480p`, `720p` or `1080p` and set `output_format` to `mp4` or `mov`. The defaults are **720p and MP4**. A 480p Flash video cannot be used in [Draft to Final](../../concepts/draft-mode/).
+- Older Flash workflows open with MP4 selected and keep their original settings. API workflows can still omit `model.output_format` to use the service default.
+- If another node supplies `task_type`, use `auto`, `reference`, `edit` or `extend`. Reference to Video rejects other values before uploading media.
+
 ## Seedance templates in v0.18.1
 
 - Collect pending tasks before restarting ComfyUI. Reload your browser and open a fresh template to use **Seedance 2.6** in `ap-southeast-1`. Saved workflows keep their model choices. Nodes added from search still start on 2.5.
@@ -22,7 +29,7 @@ Registry publication and security review are separate steps. A pending or flagge
 
 - Collect pending Seedance results or save their task IDs before restarting ComfyUI. An interrupted task can still finish and be billed. Check [Video Query Tasks](../../nodes/video-query-tasks/) before submitting again.
 - Restart ComfyUI and reload the browser. Select **Seedance 2.6** or **Seedance 2.6 Flash** in the existing Seedance 2.5 text, first and last frame, or reference video nodes. Saved model choices stay in place. New nodes still default to 2.5.
-- Standard 2.6 offers 720p, 1080p and 4K with MP4 or MOV output. Flash offers 720p and 1080p with the service default format. Check [model availability](../../models/) before using Flash. Neither option supports Draft.
+- Standard 2.6 offers 720p, 1080p and 4K with MP4 or MOV output. For the full range of [Flash resolutions and formats](#seedance-26-flash-in-v0182), use v0.18.2 or later. Neither 2.6 model supports Draft.
 - Settings picks up changes when you replace the credentials file. If a status check is interrupted, you can run the same non-blocking node again to collect the original task.
 
 ## Partner node and credential updates in v0.17.0
@@ -103,7 +110,7 @@ After updating to v0.9.0:
 
 - For direct 4K generation, select **Seedance 2.5** and set `resolution` to `4k`. It uses the same model as 480p, 720p and 1080p.
 - **Seedance 2.5 Premium** and **Premium Draft** are removed without aliases or automatic migration. Replace a Premium selection with **Seedance 2.5** and `4k`. If you used Premium Draft, generate a new **Seedance 2.5 Draft** for a 1080p final, or use direct 4K generation instead. Old Premium drafts cannot be converted by this update.
-- Select **Seedance 2.5 Flash** in the same [Text to Video](../../nodes/seedance-2-5-text-to-video/), [First-Last-Frame](../../nodes/seedance-2-5-first-last-frame/) or [Reference to Video](../../nodes/seedance-2-5-reference/) node. Flash supports 480p/720p and 4-30 seconds, uses the API's default output format and has no Draft option. Your account needs private-model access and activation.
+- Select **Seedance 2.5 Flash** in the same [Text to Video](../../nodes/seedance-2-5-text-to-video/), [First-Last-Frame](../../nodes/seedance-2-5-first-last-frame/) or [Reference to Video](../../nodes/seedance-2-5-reference/) node. It supports 480p and 720p for 4 to 30 seconds and has no Draft option. Version **0.9.2** adds the MP4 and MOV selector for 2.5 Flash.
 - The standard Seedance 2.5 endpoint applies at every standard resolution, including 4K. It does not override Flash. Your saved keys stay unchanged.
 
 ## Update with Nodes Manager (recommended)

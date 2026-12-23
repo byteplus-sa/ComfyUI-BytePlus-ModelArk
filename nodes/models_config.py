@@ -91,7 +91,7 @@ VIDEO_2_MODEL_RESOLUTIONS = {
     "dreamina-seedance-2-5": ["480p", "720p", "1080p", "4k"],
     "dreamina-seedance-2-5-flash": ["480p", "720p"],
     "dreamina-seedance-2-6": ["720p", "1080p", "4k"],
-    "dreamina-seedance-2-6-flash": ["720p", "1080p"],
+    "dreamina-seedance-2-6-flash": ["480p", "720p", "1080p"],
 }
 
 VIDEO_2_MODEL_MAX_DURATIONS = {
@@ -112,8 +112,6 @@ VIDEO_2_MODEL_REFERENCE_LIMITS = {
     "dreamina-seedance-2-5": {"images": 30, "videos": 10, "audios": 10},
     "dreamina-seedance-2-5-flash": {"images": 10, "videos": 5, "audios": 5},
     "dreamina-seedance-2-6": {"images": 30, "videos": 10, "audios": 10},
-    # The 2.6 Flash model card confirms modalities, resolutions and duration only.
-    # Use 2.5 Flash's local caps pending published counts and leave the container unset.
     "dreamina-seedance-2-6-flash": {"images": 10, "videos": 5, "audios": 5},
 }
 
@@ -125,7 +123,12 @@ SEEDANCE_DRAFT_FINAL_RESOLUTIONS = {
 # Seedance omni reference task types (omni_reference_task_type)
 SEEDANCE_OMNI_TASK_TYPES = ["auto", "reference", "edit", "extend"]
 SEEDANCE_OUTPUT_FORMATS = ["mp4", "mov"]
-SEEDANCE_OUTPUT_FORMAT_MODELS = (SEEDANCE_2_5_UI_MODEL, SEEDANCE_2_5_FLASH_UI_MODEL, SEEDANCE_2_6_UI_MODEL)
+SEEDANCE_OUTPUT_FORMAT_MODELS = (
+    SEEDANCE_2_5_UI_MODEL,
+    SEEDANCE_2_5_FLASH_UI_MODEL,
+    SEEDANCE_2_6_UI_MODEL,
+    SEEDANCE_2_6_FLASH_UI_MODEL,
+)
 
 # Model list for the task query node
 # Retired models stay last so their task history can still be queried.

@@ -562,7 +562,7 @@ class WorkflowTemplateTests(unittest.TestCase):
     @classmethod
     def core_style_seedance2_inputs(cls, node_type, label):
         omni = label.startswith(("Seedance 2.5", "Seedance 2.6"))
-        container = ["model.output_format"] if omni and label != "Seedance 2.6 Flash" else []
+        container = ["model.output_format"] if omni else []
         text = ["model.prompt", "model.resolution", "model.ratio", "model.duration", "model.generate_audio"]
         if node_type == "BytePlusSeedance2FirstLastFrame":
             if omni:
@@ -809,7 +809,7 @@ class WorkflowTemplateTests(unittest.TestCase):
                 for node in workflow["nodes"]:
                     if node["type"].startswith("BytePlus"):
                         self.assertEqual(node["properties"]["cnr_id"], "ComfyUI-BytePlus-ModelArk")
-                        self.assertEqual(node["properties"]["ver"], "0.18.1")
+                        self.assertEqual(node["properties"]["ver"], "0.18.2")
 
     def test_dynamic_combo_templates_use_v3_namespaced_inputs(self):
         combo_inputs = {

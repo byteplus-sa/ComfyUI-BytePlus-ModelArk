@@ -4,13 +4,15 @@ Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream ima
 
 Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
 
-> **Status: v0.18.1.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.18.2.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
-**New in v0.18.1.** Video templates now open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Your saved workflows keep their settings.
+**New in v0.18.2.** Choose **480p** and select **MP4 or MOV** with **Seedance 2.6 Flash** in the text, frame and reference video nodes. A 480p Flash video is a regular generation and cannot be promoted through Draft to Final. Reference to Video rejects invalid `task_type` values before uploading media. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-flash-in-v0182).
 
-**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Standard 2.6 supports up to 4K. Flash offers up to 1080p, with generation access pending. Newly added nodes default to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
+**Previously in v0.18.1.** Video templates open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Saved workflows keep their model choices.
+
+**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Newly added nodes default to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
 
 **Previously in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
 
@@ -45,7 +47,7 @@ Registry publication and security review are separate. Check the version status 
 **Seedance 2.6.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. Templates select 2.6 for regular generation. A node added from search starts on 2.5.
 
 - [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
-- [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/model/detail?Id=dreamina-seedance-2-6-flash) (`dreamina-seedance-2-6-flash-261215`) lists 720p and 1080p for 4 to 30 seconds. **API access is pending** in the [BytePlus API reference](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api). Confirm access before running it. The node leaves the format to the service and uses provisional 2.5 Flash reference limits. It never switches models automatically.
+- [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) (`dreamina-seedance-2-6-flash-261215`) generates 4 to 30 seconds at 480p, 720p or 1080p. It defaults to 720p and MP4. Set `output_format` to `mov` to request MOV.
 
 **Seedance 2.5 4K:** select `Seedance 2.5` and set `resolution` to `4k`. The separate Premium and Premium Draft choices are removed without compatibility aliases. Update those selections manually before running an older workflow.
 
@@ -259,11 +261,11 @@ Layer separation is generative, not lossless reconstruction, and the image count
 | Node | Models | Highlights |
 |---|---|---|
 | **Seedance Text to Video**, **Image to Video**, **First-Last-Frame to Video** | `seedance-1-0-pro`, `seedance-1-0-pro-fast` (First-Last-Frame: Pro only) | 480p–1080p, 2–12 s, `camera_fixed`, `watermark` |
-| **Seedance 2.5 Text to Video**, **First-Last-Frame to Video**, **Reference to Video** | 2.6 (720p to 4K), 2.6 Flash (720p and 1080p, API pending), 2.5 (480p to 4K), 2.5 Flash (480p and 720p), 2.0 (up to 4K), 2.0 Fast, 2.0 Mini | MP4 / MOV on 2.6, 2.5 and 2.5 Flash. 480p Draft on standard 2.5 only. |
+| **Seedance 2.5 Text to Video**, **First-Last-Frame to Video**, **Reference to Video** | 2.6 (720p to 4K), 2.6 Flash (480p to 1080p), 2.5 (480p to 4K), 2.5 Flash (480p and 720p), 2.0 (up to 4K), 2.0 Fast, 2.0 Mini | MP4 / MOV on 2.6, 2.5 and both Flash variants. 480p Draft on standard 2.5 only. |
 | **Seedance 2.5 Draft to Final Video** | Reads the model from the draft | See [Draft Mode](#draft-mode) |
 | **Video Query Tasks** | All Seedance models, including retired ones | Lists your recent video tasks (by status, model or task ID) as JSON, to find a task ID again |
 
-- **Reference to Video** counts connected media and `asset_N` [links or assets](#reference-links-and-assets) together. Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on 2.0. The 2.5 and 2.6 options offer `task_type`. Choose `auto` for automatic ratio and duration, `reference` to set both, `edit` to change a source video or `extend` to continue it for the duration you set.
+- **Reference to Video** counts connected media and `asset_N` [links or assets](#reference-links-and-assets) together. Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. Both Flash variants take up to 10 images, 5 videos and 5 audio clips. Seedance 2.0 takes up to 9 images, 3 videos and 3 audio clips. The 2.5 and 2.6 options offer `task_type`. Choose `auto` for automatic ratio and duration, `reference` to set both, `edit` to change a source video or `extend` to continue it for the duration you set.
 - **Batches:** with `generation_count` above 1, every video reaches the `VIDEO` output (each with its own seed; the next node runs once per video), and `last_frame` holds their last frames as one batch.
 - **Advanced:** offline inference, parallel generations, and non-blocking runs. Non-blocking recovery requires a single-user ComfyUI server bound to loopback.
 

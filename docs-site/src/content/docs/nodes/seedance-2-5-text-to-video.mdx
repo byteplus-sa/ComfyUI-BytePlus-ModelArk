@@ -28,7 +28,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ### Notes on inputs
 
-- **Seedance 2.6** offers 720p, 1080p and 4K for 4 to 30 seconds, with MP4 or MOV output. **2.6 Flash** offers 720p and 1080p for the same duration and uses the service default format. [API access for 2.6 Flash is pending](../../models/).
+- **Seedance 2.6** offers 720p, 1080p and 4K. **2.6 Flash** offers 480p, 720p and 1080p. Both generate 4 to 30 seconds of video and default to 720p and MP4. Set `output_format` to `mov` to request MOV at any supported resolution.
 - **Seedance 2.5** is the default when you add this node from search. The [Seedance 2 template](../../templates/seedance-2/) starts on 2.6. Choose 480p, 720p, 1080p or 4K for 4 to 30 seconds, with MP4 or MOV output.
 - **Seedance 2.5 Flash:** 480p or 720p, 4 to 30 seconds, with MP4 or MOV output. MP4 is the default. Flash has no Draft option.
 - **Seedance 2.0, 2.0 Fast and 2.0 Mini:** 4 to 15 seconds and no `output_format`. 2.0 offers 480p to 4k, Fast and Mini offer 480p and 720p. Fast is tuned for speed, Mini for the fastest and lowest-cost generation.

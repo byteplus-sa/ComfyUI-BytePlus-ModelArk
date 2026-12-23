@@ -5,6 +5,27 @@ import test from "node:test";
 const source = readFileSync(new URL("../web/js/byteplus_media_inputs.js", import.meta.url));
 const { MEDIA_INPUTS, migrateMediaInputs } = await import(`data:text/javascript;base64,${source.toString("base64")}`);
 
+test("saved 2.6 Flash graphs gain MP4 once without shifting seed, reference controls or links", () => {
+    const prefix = ["Seedance 2.6 Flash", "a bird", "1080p"];
+    const tail = [123, "fixed", true, 3, false];
+    for (const [type, controls, rest] of [
+        ["BytePlusSeedance2TextToVideo", ["16:9", 8, true], tail],
+        ["BytePlusSeedance2FirstLastFrame", [8, true], [123, "fixed", true, "", "", 3, false]],
+        ["BytePlusSeedance2Reference", ["16:9", 8, true, "extend"], [false, true, ...tail]],
+    ]) {
+        const node = { type, id: 2, inputs: [{ name: "seed", link: 1 }], widgets_values: [...prefix, ...controls, ...rest] };
+        const subgraph = { nodes: [node], links: [[1, 1, 0, 2, 0, "INT"]] };
+        const graph = { definitions: { subgraphs: [subgraph] } };
+        migrateMediaInputs(graph);
+        migrateMediaInputs(graph);
+        assert.deepEqual(node.widgets_values, [...prefix, ...controls, "mp4", ...rest]);
+        assert.equal(node.inputs[subgraph.links[0][4]].name, "seed");
+        node.widgets_values = [...prefix, ...controls, "mov", ...rest];
+        migrateMediaInputs(graph);
+        assert.deepEqual(node.widgets_values, [...prefix, ...controls, "mov", ...rest]);
+    }
+});
+
 test("old media names migrate without shifting widget values or links", () => {
     for (const [type, [combo, names]] of Object.entries(MEDIA_INPUTS)) {
         const values = ["model or mode", 42, "fixed"];

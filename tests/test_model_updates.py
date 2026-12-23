@@ -223,6 +223,7 @@ class ModelConfigurationTests(unittest.TestCase):
             with self.subTest(model=key):
                 self.assertIn(key, nodes_video.BytePlusVideoQueryTasks.MODELS)
                 self.assertEqual(nodes_video.resolve_query_models(key), [model_id])
+                self.assertNotIn(key, models_config.SEEDANCE_DRAFT_FINAL_RESOLUTIONS)
 
     def test_seedance25_flash_catalog_and_limits(self):
         model = "dreamina-seedance-2-5-flash"
