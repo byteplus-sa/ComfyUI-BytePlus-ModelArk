@@ -10,8 +10,27 @@ export const MEDIA_INPUTS = {
     BytePlusSeedance2Reference: ["model", ["reference_images", "reference_videos", "reference_audios"]],
 };
 
+// In 0.18.0 and 0.18.1 Flash used the service default. Insert the new
+// widget before the saved seed (or auto_downscale on Reference).
+const FLASH_FORMAT_INDEX = {
+    BytePlusSeedance2TextToVideo: 6,
+    BytePlusSeedance2FirstLastFrame: 5,
+    BytePlusSeedance2Reference: 7,
+};
+
+function migrateFlashFormat(node) {
+    const values = node.widgets_values;
+    if (!Array.isArray(values) || values[0] !== "Seedance 2.6 Flash") return;
+    const index = FLASH_FORMAT_INDEX[node.type];
+    if (index === undefined) return;
+    const nextType = node.type === "BytePlusSeedance2Reference" ? "boolean" : "number";
+    if (typeof values[index] !== nextType || node.inputs?.some(input => input.name === "model.output_format")) return;
+    values.splice(index, 0, "mp4");
+}
+
 export function migrateMediaInputs(graph) {
     for (const node of graph?.nodes ?? []) {
+        migrateFlashFormat(node);
         const rule = MEDIA_INPUTS[node.type];
         if (!rule || !Array.isArray(node.inputs)) continue;
         const [combo, names] = rule;

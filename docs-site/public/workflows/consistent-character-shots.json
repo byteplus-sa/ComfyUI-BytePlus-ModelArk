@@ -95,7 +95,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedream",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.1"
+        "ver": "0.18.2"
       },
       "widgets_values": [
         "",
@@ -223,7 +223,7 @@
       "properties": {
         "Node name for S&R": "BytePlusCreateImageAsset",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.1"
+        "ver": "0.18.2"
       },
       "widgets_values": [
         "",
@@ -309,7 +309,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.1"
+        "ver": "0.18.2"
       },
       "widgets_values": [
         "Seedance 2.6",
@@ -404,7 +404,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.1"
+        "ver": "0.18.2"
       },
       "widgets_values": [
         "Seedance 2.6",
@@ -499,7 +499,7 @@
       "properties": {
         "Node name for S&R": "BytePlusSeedance2Reference",
         "cnr_id": "ComfyUI-BytePlus-ModelArk",
-        "ver": "0.18.1"
+        "ver": "0.18.2"
       },
       "widgets_values": [
         "Seedance 2.6",

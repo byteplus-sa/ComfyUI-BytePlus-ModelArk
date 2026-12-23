@@ -28,10 +28,10 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ### Notes on inputs
 
-- **Model options** match [Text to Video](../seedance-2-5-text-to-video/). Select MP4 or MOV on 2.6, 2.5 or 2.5 Flash. The 2.6 Flash option uses the service default format. Check [API access](../../models/) before connecting media to 2.6 Flash.
+- **Model options** match [Text to Video](../seedance-2-5-text-to-video/). Choose MP4 or MOV on Seedance 2.6, 2.5 and both Flash variants.
 - **Drafts:** Seedance 2.5 Draft renders a 480p preview for [Draft to Final Video](../seedance-2-5-draft-to-final/).
-- **task_type:** `auto` lets the model infer the task and ignores the ratio and duration widgets, sending adaptive ratio and automatic duration. `reference` makes a new video with the ratio and duration you set. `edit` changes a connected reference video; the result keeps the source clip's length and aspect ratio, and `duration` and `ratio` are ignored. `extend` continues a connected video for the duration you set; the prompt should say "extend forward", "extend backward" or "continue", and the result holds only the new segment, not the source clip.
-- **auto is risky with a video:** with a reference video connected, `auto` can be rejected after generation has started. Set `reference`, `edit` or `extend` instead. Every value except `auto` is validated when the task is submitted, so a mismatch fails before generation starts.
+- **Choose a task.** With `task_type` set to `auto`, the model infers the task, ratio and duration. Use `reference` to set the ratio and duration yourself. Use `edit` to keep the source clip’s length and aspect ratio. Use `extend` to generate only the new segment for the duration you set. In the prompt, say "extend forward", "extend backward" or "continue".
+- **Match your prompt to the task.** The node rejects unknown `task_type` values before uploading media. For video inputs, choose the task explicitly so ModelArk can check its requirements at submission. A conflicting prompt can still cause an error after the task starts.
 - **Slots:** `image_N`, `video_N`, `audio_N` take connected media on the left and stay connected when you change models. The selected model's limits still apply. `asset_N` takes an asset ID, `asset://<asset_id>` or an https link to an image, video or audio file. A link is recognized by its file extension, or else by the content type its host returns. Asset IDs are looked up in your asset library, which needs the IAM keys in **Settings → BytePlus**. See [Create Image Asset](../create-image-asset/), [Asset Library](../asset-library/) and [Reference media](../../concepts/reference-media/).
 - **Naming in the prompt:** connected media comes first, so `image_1` is `@Image 1` and `video_1` is `@Video 1`. `asset_N` entries continue the count of their type. You can also write `asset1`, `asset2` and so on; the node replaces them with the matching label.
 - **Several videos:** raise `generation_count`. The tasks run in parallel and generation N uses `seed` + N.
@@ -48,7 +48,7 @@ The node bills for every video it generates and waits until the task finishes. I
 
 ## Limits and tips
 
-- Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on 2.0. Connected media and `asset_N` entries count together.
+- Standard 2.6 and 2.5 accept up to 30 images, 10 videos and 10 audio clips. Both Flash variants accept up to 10 images, 5 videos and 5 audio clips. Seedance 2.0 accepts up to 9 images, 3 videos and 3 audio clips. Connected media and `asset_N` entries count together.
 - Connect at least one reference or supply an asset or link. The 2.5 and 2.6 options accept audio alone. Seedance 2.0 needs an image or video.
 - Reference videos go through Comfy.org storage: log in to your Comfy.org account in ComfyUI. This does not work with `--disable-api-nodes`. To skip the upload, pass a link or an asset ID in `asset_N`.
 - Each reference video needs 300 to 6000 px per side, at least 407,696 pixels, an aspect ratio of 0.4 to 2.5, 24 to 60 fps, at most 200 MB and at least 2 s. The node allows up to 8,847,360 pixels on 2.6 and 2.5, or 8,295,044 on 2.0. `auto_downscale` shrinks oversize videos and `auto_upscale` enlarges small ones.

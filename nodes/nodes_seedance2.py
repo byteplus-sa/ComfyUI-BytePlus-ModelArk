@@ -57,6 +57,7 @@ from .models_config import (
     SEEDANCE2_CORE_DRAFT_OPTIONS,
     SEEDANCE2_CORE_MODEL_OPTIONS,
     SEEDANCE2_REF_VIDEO_DOWNSCALE_TARGETS,
+    SEEDANCE_2_6_FLASH_UI_MODEL,
     SEEDANCE_OMNI_MODELS,
     SEEDANCE_OMNI_TASK_TYPES,
     SEEDANCE_OUTPUT_FORMATS,
@@ -93,8 +94,8 @@ from .nodes_video import (
 )
 
 SEEDANCE_MODEL_TOOLTIP = (
-    "Seedance 2.6 supports 720p, 1080p and 4K with MP4 or MOV output. "
-    "Seedance 2.6 Flash supports 720p and 1080p. Its API access is pending. "
+    "Seedance 2.6 supports 720p, 1080p and 4K. "
+    "Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. "
     "Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
     "All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview "
     "for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds."
@@ -107,9 +108,9 @@ DRAFT_TASK_ID_OUTPUT_TOOLTIP = (
 RATIO_OPTIONS = ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"]
 FORBIDDEN_PROMPT_PARAMS = ["resolution", "ratio", "dur", "frames", "seed", "generate_audio"]
 TASK_TYPE_TOOLTIP = (
-    "What to do with the reference media. Every value except auto is "
-    "validated when the task is submitted, so mismatched settings fail before "
-    "generation starts. auto: the model infers the task from the prompt and "
+    "Choose auto, reference, edit or extend. The node checks the selection before upload. "
+    "The service also checks whether the prompt matches the task. "
+    "With auto, the model infers the task from the prompt and "
     "inputs; the ratio and duration widgets are ignored and the API receives "
     "adaptive ratio and automatic duration. reference: generate a new video "
     "guided by the reference images, videos, and audio with the ratio and duration "
@@ -135,7 +136,7 @@ REFERENCE_ASSETS_TOOLTIP = (
     "Asset IDs (or asset://<asset_id>) from your private asset library, or https:// links to "
     "image, video or audio files. Including connected inputs, standard Seedance 2.6 and 2.5 take "
     "30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips "
-    "on Flash (provisional for 2.6 Flash) and 9, 3 and 3 on Seedance 2.0. Refer to a slot in "
+    "on either Flash model and 9, 3 and 3 on Seedance 2.0. Refer to a slot in "
     "the prompt as assetN (for example asset1); it is rewritten to the matching Image / Video / Audio label."
 )
 
@@ -285,6 +286,8 @@ def _omni_text_inputs(label, with_ratio=True, with_task_type=False):
                 "output_format",
                 options=list(SEEDANCE_OUTPUT_FORMATS),
                 default="mp4",
+                # API workflows exported before 0.18.2 omit this Flash field.
+                optional=_model_key(label) == SEEDANCE_2_6_FLASH_UI_MODEL,
                 tooltip="Container format of the output video.",
             )
         )
@@ -413,9 +416,14 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
     extra_api_params) for the shared executor. Automatic reference tasks and
     edit use adaptive ratio and duration -1; extend uses adaptive ratio.
     """
-    task_type = model.get("task_type", "auto") or "auto"
+    task_type = model.get("task_type")
+    omni_reference = reference_mode and _uses_omni_controls(label)
+    if task_type is None:
+        task_type = "auto"
+    elif not omni_reference or not isinstance(task_type, str) or task_type not in SEEDANCE_OMNI_TASK_TYPES:
+        raise BytePlusException(get_text("err_seedance2_task_type_unsupported"))
     auto_duration = False
-    if task_type == "edit" or (_uses_omni_controls(label) and reference_mode and task_type == "auto"):
+    if omni_reference and task_type in ("auto", "edit"):
         ratio, auto_duration = "adaptive", True
     elif task_type == "extend":
         ratio = "adaptive"
@@ -432,20 +440,15 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
         extra["omni_reference_task_type"] = task_type
     if _is_draft(label):
         extra["draft"] = True
-    return model.get("duration"), auto_duration, ratio, extra
+    duration = validate_seedance2_duration(_model_key(label), model.get("duration"), auto_duration)
+    return duration, auto_duration, ratio, extra
 
 
-async def _generate(cls, client, model, label, content, prompt, ratio, seed, watermark, extras):
+async def _generate(cls, client, model, label, content, prompt, params, seed, extras):
     """Submit, poll and collect through BytePlusVideoBase; returns core's outputs plus ours."""
     model_key = _model_key(label)
-    reference_mode = any(
-        item.get("role") in ("reference_image", "reference_video", "reference_audio") for item in content
-    )
-    duration, auto_duration, ratio, extra_api_params = build_seedance2_request_params(
-        model, label, ratio, watermark, reference_mode=reference_mode
-    )
+    duration, auto_duration, ratio, extra_api_params = params
     resolution = model.get("resolution")
-    duration = validate_seedance2_duration(model_key, duration, auto_duration)
     helper = BytePlusVideoBase()
     result = await helper._common_generation_logic(
         client,
@@ -857,9 +860,8 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
             label,
             content=[],
             prompt=prompt,
-            ratio=model.get("ratio"),
+            params=build_seedance2_request_params(model, label, model.get("ratio"), watermark),
             seed=seed,
-            watermark=watermark,
             extras=extras,
         )
 
@@ -997,9 +999,8 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
             label,
             content=content,
             prompt=prompt,
-            ratio=request_ratio,
+            params=build_seedance2_request_params(model, label, request_ratio, watermark),
             seed=seed,
-            watermark=watermark,
             extras=extras,
         )
 
@@ -1071,6 +1072,8 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
         validate_draft_output(cls, label)
         model_key = _model_key(label)
         uses_omni = _uses_omni_controls(label)
+        # Validate linked controls before resolving assets or uploading reference videos.
+        params = build_seedance2_request_params(model, label, model.get("ratio"), watermark, reference_mode=True)
         resolution = model.get("resolution")
         limits = VIDEO_2_MODEL_REFERENCE_LIMITS[model_key]
         max_seconds = REF_MEDIA_MAX_DURATION_OMNI if uses_omni else REF_MEDIA_MAX_DURATION
@@ -1221,9 +1224,8 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             label,
             content=content,
             prompt=prompt,
-            ratio=model.get("ratio"),
+            params=params,
             seed=seed,
-            watermark=watermark,
             extras=extras,
         )
 
