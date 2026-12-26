@@ -47,7 +47,7 @@ The node bills for every final video it renders and waits until the task finishe
 
 ## Limits and tips
 
-- A draft can be rendered for 7 days after it was created. After that, generate a new draft.
+- Draft IDs created at or after 10:00 on October 28, 2026 (UTC+8) are valid for **14 days** from creation. Earlier draft IDs are valid for **7 days**.
 - The draft task must have succeeded. A task that is still queued or running, or that failed, is refused with its status.
 - Only drafts are accepted: a task that is already a final video, or a task that is not 480p, is refused.
 - Keep the same Seedance 2.5 endpoint override in **Settings > BytePlus** that you used for the draft. Leave it empty if the draft used the model directly. Changing this setting can cause an endpoint mismatch.
@@ -62,7 +62,7 @@ The node bills for every final video it renders and waits until the task finishe
 |---|---|
 | `Enter a draft task ID` | Connect the `draft_task_id` output of a Draft run, or paste an ID. |
 | `is not a draft` | Use the `draft_task_id` of a Seedance 2.5 Draft run. |
-| `is more than 7 days old` | The draft is too old to render. Generate a new draft. |
+| `Draft task … is more than … days old. Generate a new draft.` | The [draft ID has expired](../../concepts/draft-mode/#task-id-validity). Generate a new 480p draft before requesting the final. |
 | `Render the final video after the draft has succeeded` | The draft is still queued or running. Wait for it to finish, then run again. |
 | `The final must use the same Seedance 2.5 endpoint` | Restore the draft's endpoint override in Settings, or clear it if the draft used the model directly. Reuse the existing draft ID. |
 

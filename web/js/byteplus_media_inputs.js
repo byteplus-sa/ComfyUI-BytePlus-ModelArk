@@ -18,51 +18,78 @@ const FLASH_FORMAT_INDEX = {
     BytePlusSeedance2Reference: 7,
 };
 
-function migrateFlashFormat(node) {
+function planSavedWidgets(node, changes) {
     const values = node.widgets_values;
-    if (!Array.isArray(values) || values[0] !== "Seedance 2.6 Flash") return;
+    if (!Array.isArray(values)) return;
+    // The original 5.5 portrait preset is still valid as an explicit size.
+    if (node.type === "BytePlusSeedream" && values[1] === "seedream 5.5" &&
+        values[2] === "(1K) 864x1152 (3:4)" && values[3] === 864 && values[4] === 1152) {
+        changes.push(() => { values[2] = "Custom"; });
+    }
+    // Early 5.5 graphs saved prompt optimization and background in reverse
+    // order. Match only that pair, with or without a control after seed.
+    if (node.type === "BytePlusSeedream" && values[1] === "seedream 5.5" && values[5] === "standard") {
+        const index = typeof values[7] === "boolean" ? 10 : 11;
+        if (["png", "jpeg"].includes(values[index - 1]) && ["auto", "opaque", "transparent"].includes(values[index])) {
+            changes.push(() => { [values[5], values[index]] = [values[index], values[5]]; });
+        }
+    }
+    if (values[0] !== "Seedance 2.6 Flash") return;
     const index = FLASH_FORMAT_INDEX[node.type];
-    if (index === undefined) return;
+    if (!Number.isInteger(index)) return;
     const nextType = node.type === "BytePlusSeedance2Reference" ? "boolean" : "number";
     if (typeof values[index] !== nextType || node.inputs?.some(input => input.name === "model.output_format")) return;
-    values.splice(index, 0, "mp4");
+    changes.push(() => values.splice(index, 0, "mp4"));
 }
 
-export function migrateMediaInputs(graph) {
+function planMigration(graph, changes) {
+    const remaps = new Map();
     for (const node of graph?.nodes ?? []) {
-        migrateFlashFormat(node);
-        const rule = MEDIA_INPUTS[node.type];
-        if (!rule || !Array.isArray(node.inputs)) continue;
-        const [combo, names] = rule;
+        planSavedWidgets(node, changes);
+        if (!Object.hasOwn(MEDIA_INPUTS, node.type) || !Array.isArray(node.inputs)) continue;
+        const [combo, names] = MEDIA_INPUTS[node.type];
+        const prefix = `${combo}.`;
         const slots = new Map();
         const remap = [];
         const inputs = [];
         for (const [index, input] of node.inputs.entries()) {
-            const prefix = `${combo}.`;
-            const child = input.name.startsWith(prefix) ? input.name.slice(prefix.length) : null;
-            const name = child && names.includes(child.split(".")[0]) ? child : input.name;
+            const name = input.name.startsWith(prefix) ? input.name.slice(prefix.length) : input.name;
+            const dot = name.indexOf(".");
+            remap[index] = inputs.length;
+            if (!names.includes(dot < 0 ? name : name.slice(0, dot))) {
+                inputs.push(input);
+                continue;
+            }
             const previous = slots.get(name);
-            if (previous !== undefined) {
-                const kept = inputs[previous];
-                if (kept.link != null && input.link != null && kept.link !== input.link) {
-                    throw new Error(`BytePlus: ${name} has two connected sources. Disconnect one before upgrading this workflow.`);
-                }
-                if (input.link != null) inputs[previous] = { ...input, name };
-                remap[index] = previous;
-            } else {
-                remap[index] = inputs.length;
+            if (previous === undefined) {
                 slots.set(name, inputs.length);
-                inputs.push({ ...input, name });
+                inputs.push(name === input.name ? input : { ...input, name });
+                continue;
             }
-        }
-        for (const link of graph.links ?? []) {
-            if (Array.isArray(link)) {
-                if (String(link[3]) === String(node.id)) link[4] = remap[link[4]] ?? link[4];
-            } else if (String(link.target_id) === String(node.id)) {
-                link.target_slot = remap[link.target_slot] ?? link.target_slot;
+            const kept = inputs[previous];
+            if (kept.link != null && input.link != null && kept.link !== input.link) {
+                throw new Error(`BytePlus: ${name} has two connected sources. Disconnect one before upgrading this workflow.`);
             }
+            if (input.link != null) inputs[previous] = { ...input, name };
+            remap[index] = previous;
         }
-        node.inputs = inputs;
+        if (inputs.length !== node.inputs.length) remaps.set(String(node.id), remap);
+        changes.push(() => { node.inputs = inputs; });
     }
-    for (const subgraph of graph?.definitions?.subgraphs ?? []) migrateMediaInputs(subgraph);
+    // Only collapsed ports shift slots. Visit each affected graph's links once.
+    if (remaps.size) changes.push(() => {
+        for (const link of graph.links ?? []) {
+            const [target, slot] = Array.isArray(link) ? [3, 4] : ["target_id", "target_slot"];
+            const index = remaps.get(String(link[target]))?.[link[slot]];
+            if (Number.isInteger(index)) link[slot] = index;
+        }
+    });
+    for (const subgraph of graph?.definitions?.subgraphs ?? []) planMigration(subgraph, changes);
+}
+
+export function migrateMediaInputs(graph) {
+    // Reject conflicting sources anywhere in the workflow before editing any node.
+    const changes = [];
+    planMigration(graph, changes);
+    for (const apply of changes) apply();
 }

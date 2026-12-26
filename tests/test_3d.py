@@ -5,34 +5,20 @@ archive extraction and outputs. Fake Ark clients only; nothing calls the API.
   COMFYUI_ROOT=/path/to/ComfyUI python -m unittest tests.test_3d
 """
 
+import asyncio
 import importlib
 import io
 import os
 import shutil
-import sys
 import tempfile
-import types
 import unittest
 import zipfile
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
-
-    comfy.cli_args.args.cpu = True
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
     nodes_3d = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_3d")
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
     import torch
@@ -40,8 +26,6 @@ if COMFY_ROOT:
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -211,6 +195,16 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(zipfile.is_zipfile(model_path))
         self.assertFalse(os.path.exists(os.path.join(self.folder, "model.usdc")))
 
+    def test_usdz_preserves_archive_bytes_regardless_of_members_or_extension_case(self):
+        for name in ("model.usdc", "nested/model.usda", "model.obj"):
+            for suffix in ("usdz", "USDZ"):
+                payload = make_zip({name: b"model", "texture.png": b"pixels"})
+                source = self.write("model.download", payload)
+                model, _ = nodes_3d.load_result(source, self.folder, "t1", "usdz", f"result.{suffix}")
+                self.assertEqual(model.format, "usdz")
+                self.assertEqual(model.get_bytes(), payload)
+                self.assertFalse(os.path.exists(os.path.join(self.folder, "texture.png")))
+
     def test_plain_file_that_is_not_a_zip_is_used_as_is(self):
         path = self.write("model.glb", b"glTF....")
         model, _ = nodes_3d.load_result(path, self.folder, "t1", "glb")
@@ -279,6 +273,25 @@ class TaskFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls.created[0]["model"], "hyper3d-gen2-260112")
         self.assertEqual(calls.created[0]["seed"], 7)
 
+    async def test_missing_submit_handle_and_invalid_status_cannot_leave_a_run_waiting(self):
+        for invalid in (None, "", [], 42, "echoed-mesh-key"):
+            client, calls = fake_tasks(["succeeded"])
+            client.api_key = "mesh-key"
+            create = mock.Mock(return_value=SimpleNamespace(id=invalid))
+            client.ark.content_generation.tasks.create = create
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(nodes_3d.BytePlusException):
+                    await nodes_3d.submit_task(client, hyper_request())
+                create.assert_called_once()
+                self.assertEqual(calls.polls, 0)
+                limit = nodes_3d.SEEDANCE_MAX_POLL_ERRORS
+                client, calls = fake_tasks([invalid] * limit + ["succeeded"])
+                with self.assertRaisesRegex(nodes_3d.BytePlusException, "task-1") as caught:
+                    await nodes_3d.wait_for_task(client, "task-1")
+                self.assertEqual(str(caught.exception).count("[BytePlus]"), 1)
+                self.assertEqual(calls.polls, limit)
+                self.assertFalse(calls.created)
+
     async def test_submit_error_becomes_a_byteplus_error(self):
         client, _ = fake_tasks(["succeeded"], create_error=RuntimeError("boom"))
         with self.assertRaises(nodes_3d.BytePlusException):
@@ -323,6 +336,42 @@ class TaskFlowTests(unittest.IsolatedAsyncioTestCase):
             client, _ = fake_tasks([status])
             with self.subTest(status=status), self.assertRaises(nodes_3d.BytePlusException):
                 await nodes_3d.wait_for_task(client, "task-1")
+
+    async def test_lookup_must_belong_to_the_submitted_task(self):
+        for as_mapping in (True, False):
+            client, calls = fake_tasks(["succeeded"])
+            response = dict(id="other", status="succeeded", content={"file_url": "https://example.com/other.glb"})
+            client.ark.content_generation.tasks.get = mock.Mock(
+                return_value=response if as_mapping else SimpleNamespace(**response)
+            )
+            with self.assertRaisesRegex(nodes_3d.BytePlusException, "task-1"):
+                await nodes_3d.wait_for_task(client, "task-1")
+            self.assertFalse(calls.created)
+
+    async def test_transient_failure_budget_resets_after_valid_status(self):
+        limit = nodes_3d.SEEDANCE_MAX_POLL_ERRORS
+        for code in (408, 409, 429, 500, 503):
+            error = RuntimeError("temporary")
+            error.status_code = code
+            errors = [error] * (limit - 1)
+            client, calls = fake_tasks([*errors, "running", *errors, "succeeded"])
+            self.assertTrue(await nodes_3d.wait_for_task(client, "task-1"))
+            self.assertEqual(calls.polls, limit * 2)
+            client, calls = fake_tasks([*errors, error, "succeeded"])
+            with self.assertRaises(nodes_3d.BytePlusException):
+                await nodes_3d.wait_for_task(client, "task-1")
+            self.assertEqual(calls.polls, limit)
+            self.assertFalse(calls.created)
+
+    async def test_async_cancellation_always_attempts_remote_cleanup_once(self):
+        for status in ("queued", "running"):
+            client, calls = fake_tasks([status])
+            with (
+                mock.patch.object(nodes_3d, "sleep_interruptible", side_effect=asyncio.CancelledError),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                await nodes_3d.wait_for_task(client, "task-1")
+            self.assertEqual(calls.deleted, ["task-1"])
 
     async def test_transient_poll_errors_are_retried_and_permanent_ones_are_not(self):
         client, calls = fake_tasks([RuntimeError("blip"), "succeeded"])

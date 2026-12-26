@@ -48,7 +48,7 @@ Use it to describe pictures, write or rewrite prompts for other nodes, or answer
 
 - Up to 20 images and 4 videos per request. Every image of a connected batch counts toward the 20.
 - Audio is limited to 4 clips and 120 minutes in total, and only on Seed 2.0 Lite and Mini.
-- Images, videos and audio are uploaded to Ark Files and kept for `file_expire_seconds` (1 to 30 days). Uploads are reused when the content has not changed. This node needs no Comfy.org login.
+- Images, videos and audio are uploaded to Ark Files and kept for `file_expire_seconds` (1 to 30 days). Reuse requires matching content, credentials, region, preprocessing and retention period. Changing the period starts a separate upload. Each file keeps its original expiry so another running workflow can still use it. This node needs no Comfy.org login.
 - `fps` sets how many frames per second the model samples from each video.
 - `seed` only decides whether ComfyUI runs the node again. The answers are not deterministic, even with the same seed.
 - Activate each model in the ModelArk console for the region you use.

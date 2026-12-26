@@ -2478,6 +2478,14 @@
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
+   },
+   {
+    "name": "project_name",
+    "type": "text",
+    "required": false,
+    "advanced": true,
+    "tooltip": "ModelArk project used for asset ID lookups. Match the project in Asset Library. Blank uses default.",
+    "default": "default"
    }
   ],
   "outputs": [
@@ -2609,7 +2617,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -2773,7 +2781,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -2938,7 +2946,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -3074,7 +3082,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -3240,7 +3248,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -3742,6 +3750,14 @@
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
+   },
+   {
+    "name": "project_name",
+    "type": "text",
+    "required": false,
+    "advanced": true,
+    "tooltip": "ModelArk project used for asset ID lookups. Match the project in Asset Library. Blank uses default.",
+    "default": "default"
    }
   ],
   "outputs": [
@@ -3791,7 +3807,7 @@
     "type": "text",
     "required": true,
     "advanced": false,
-    "tooltip": "The draft_task_id output of a BytePlus Seedance 2.5 node run with Seedance 2.5 Draft, or pasted draft task IDs (one per line, or separated by commas). Set that node's seed control to fixed, otherwise the next run generates a new draft instead of reusing the one you reviewed. A draft can be rendered for 7 days after it was created.",
+    "tooltip": "The draft_task_id output of a BytePlus Seedance 2.5 node run with Seedance 2.5 Draft, or pasted draft task IDs (one per line, or separated by commas). Set that node's seed control to fixed, otherwise the next run generates a new draft instead of reusing the one you reviewed. Draft IDs created from October 28, 2026 at 10:00 UTC+8 are valid for 14 days. Earlier IDs are valid for 7 days.",
     "default": ""
    },
    {
@@ -5018,7 +5034,7 @@
         "type": "choice",
         "required": false,
         "advanced": true,
-        "tooltip": "",
+        "tooltip": "The service detects Chinese or English automatically. Saved choices cannot force a language.",
         "default": "auto",
         "options": [
          "auto",
@@ -5031,7 +5047,7 @@
         "type": "text",
         "required": false,
         "advanced": true,
-        "tooltip": "Public UTF-8 target-language SRT URL; skips translation. Each segment must be at most 15 seconds. Cannot combine with glossaries.",
+        "tooltip": "Public UTF-8 target-language SRT URL. Skips translation and subtitle output. Use segments up to 15 seconds and leave glossaries empty.",
         "default": ""
        },
        {

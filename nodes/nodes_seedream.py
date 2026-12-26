@@ -52,7 +52,7 @@ from .seedream_utils import (
     _bbox_dict,
     _collect_image_tensors,
     _image_to_png_data_uri,
-    _prepare_multi_image_inputs,
+    _encode_references,
     _save_layer_pngs,
     _split_rgba,
     request_url_images,
@@ -397,12 +397,14 @@ def build_seedream_plan(model_config, prompt):
         model_config.get("width", 2048),
         model_config.get("height", 2048),
     )
-    max_images = int(model_config.get("max_images", 1)) if caps["batch"] else 1
+    generation_count = checked_generation_count(model_config.get("generation_count"))
+    max_images = _optional_value(model_config, "max_images", 1) if caps["batch"] else 1
+    if isinstance(max_images, bool) or not isinstance(max_images, int) or not 1 <= max_images <= SEEDREAM_MAX_TOTAL_IMAGES:
+        raise BytePlusException(get_text("seedream_err_max_images", maximum=SEEDREAM_MAX_TOTAL_IMAGES))
     thinking = bool(model_config.get("thinking", True))
     prompt_optimization = _prompt_optimization_mode(model_config, caps)
 
-    images = model_config.get("images") or {}
-    ref_tensors = _collect_image_tensors(images)
+    ref_tensors = _collect_image_tensors(model_config.get("images"))
     n_refs = len(ref_tensors)
     if n_refs > caps["max_refs"]:
         raise BytePlusException(
@@ -451,7 +453,7 @@ def build_seedream_plan(model_config, prompt):
             ref_tensors[0], model_config.get("reference_mask"), with_alpha=True
         )
     else:
-        _, image_param = _prepare_multi_image_inputs(images)
+        image_param = _encode_references(ref_tensors)
 
     optimize_prompt_options = None
     if n_refs == 0 and caps["thinking"]:
@@ -475,7 +477,7 @@ def build_seedream_plan(model_config, prompt):
         "seed": int(model_config.get("seed", 42)) if caps.get("send_seed", True) else None,
         "watermark": bool(model_config.get("watermark", False)),
         "fail_on_partial": bool(model_config.get("fail_on_partial", False)) and caps["batch"],
-        "generation_count": checked_generation_count(model_config.get("generation_count")),
+        "generation_count": generation_count,
         "output_format": output_format,
         "transparent": transparent,
         "preserve_alpha": is_url_model and output_format == "png" and background != "opaque",
@@ -587,7 +589,7 @@ class BytePlusSeedream(EndpointDefaultsRerun, comfy_io.ComfyNode):
         executor = BytePlusGenerationExecutor(
             client, cls.hidden.unique_id, ignore_errors=node_count > 1
         )
-        partial_failures = []
+        partial_failures: list[dict] = []
         stop = threading.Event()
 
         async def _generate_single(idx, session):
@@ -861,7 +863,7 @@ def _layer_separation_outputs():
 def _z_index_of(item):
     """Core's z_index_of: the layer's z_index, or _NO_Z_INDEX when missing/unreadable."""
     value = getattr(item, "z_index", None)
-    if isinstance(value, bool):
+    if isinstance(value, bool) or (isinstance(value, float) and not math.isfinite(value)):
         return _NO_Z_INDEX
     if isinstance(value, (int, float)):
         return int(value)
@@ -1153,7 +1155,8 @@ class BytePlusSeedreamLayerSeparation(EndpointDefaultsRerun, comfy_io.ComfyNode)
         image = image if image.ndim >= 4 else image.unsqueeze(0)
         height, width = int(image.shape[1]), int(image.shape[2])
         _check_aspect_ratio(image, "seedream_layers_err_aspect")
-        if "max_ref_pixels" in caps and height * width > caps["max_ref_pixels"]:
+        max_ref_pixels = caps.get("max_ref_pixels")
+        if isinstance(max_ref_pixels, int) and height * width > max_ref_pixels:
             raise BytePlusException(get_text("seedream_err_ref_dimensions", index=1))
         if width * height < LAYER_MIN_PIXELS:
             raise BytePlusException(

@@ -97,8 +97,8 @@ def safe_error(value, api_key=""):
 
 
 def request_size(body):
-    # Match aiohttp's default JSON serializer, including escaped non-ASCII text.
-    if len(json.dumps(body).encode("utf-8")) > MAX_REQUEST_BYTES:
+    # aiohttp uses json.dumps with ASCII escapes, so each character is one wire byte.
+    if len(json.dumps(body)) > MAX_REQUEST_BYTES:
         invalid("Request exceeds 64 MB. Use public URLs instead of connected audio or images.")
 
 
@@ -167,9 +167,9 @@ def build_request(
             invalid("Select a supported target language and Chinese, English or automatic source language.")
         if dialogue_enhancement not in ENHANCEMENT_LEVELS:
             invalid("Select a supported dialogue enhancement level.")
+        # Keep accepting saved source choices. Both translation paths auto-detect
+        # speech and reject a source_language field (Singapore, 2026-12-26).
         config = {"target_language": target_language}
-        if source_language != "auto":
-            config["source_language"] = source_language
         if dialogue_enhancement != "off":
             config["dialogue_enhancement"] = dialogue_enhancement
         if not isinstance(glossaries, str):
@@ -197,9 +197,12 @@ def build_request(
     includes = []
     if include_video:
         includes.append("video_url")
-    if include_subtitles:
+    # Custom SRT supplies the timing and text. The API returns no subtitle
+    # files in this mode, even if requested (generate-audio-api, "include").
+    returns_subtitles = mode != "video translation" or not custom_subtitle_url
+    if include_subtitles and returns_subtitles:
         includes.extend(("subtitles.srt", "subtitles.jsonl"))
-    if include_source_subtitles:
+    if include_source_subtitles and returns_subtitles:
         includes.extend(("subtitles_source.srt", "subtitles_source.jsonl"))
     if includes:
         body["include"] = includes

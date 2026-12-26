@@ -48,7 +48,7 @@ The node bills for every video it generates and waits until the task finishes. I
 ## Limits and tips
 
 - For a draft, pick **Seedance 2.5 Draft**, set `control after generate` under `seed` to `fixed` and run. Send `draft_task_id` to **Draft to Final Video**. A fixed seed keeps the node from generating a new draft instead of reusing the one you reviewed. See [Draft mode](../../concepts/draft-mode/).
-- A draft can be rendered for 7 days after it was created. Select `1080p` or `4k` on the Draft to Final node; keep the draft inputs unchanged.
+- You can render a new draft for [14 days after creation](../../concepts/draft-mode/#task-id-validity). Select `1080p` or `4k` on the Draft to Final node; keep the draft inputs unchanged.
 - **Interrupt** can miss a queued task. Running tasks finish and are billed. Before you retry, check the task ID in [Video Query Tasks](../video-query-tasks/). See [Interrupts and cancelling](../../concepts/interrupts/).
 - The node keeps waiting until the task ends and shows its queued or running status under the node. It has no time limit of its own.
 - With `generation_count` above 1, every video is billed. See [Billing and cost](../../concepts/billing-and-cost/).

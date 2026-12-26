@@ -14,34 +14,15 @@ import importlib
 import json
 import os
 import shutil
-import sys
 import tempfile
-import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
-    import comfy.model_management  # noqa: E402
+    import comfy.model_management
 
     nodes_mediakit = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_mediakit")
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
@@ -50,10 +31,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -64,20 +42,31 @@ REPAIR = {"periodic_stutter": "repair", "align_source_fps": False, "insert_frame
 DETECT = {"periodic_stutter": "detect only"}
 
 
-def make_video(path, width, height, fps, seconds, channel):
+def make_video(path, width, height, fps, seconds, channel, *, offset=0, audio=False):
     import av
     import numpy
 
     with av.open(path, "w") as container:
         stream = container.add_stream("libx264", rate=fps)
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        if audio:
+            sound = container.add_stream("aac", rate=16000)
+            sound.layout = "mono"
         for i in range(int(fps * seconds)):
             frame = numpy.zeros((height, width, 3), numpy.uint8)
             frame[..., channel] = 60 + (i * 5) % 150
-            for packet in stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")):
+            video = av.VideoFrame.from_ndarray(frame, format="rgb24")
+            video.pts = i + offset
+            for packet in stream.encode(video):
                 container.mux(packet)
         for packet in stream.encode():
             container.mux(packet)
+        if audio:
+            samples = numpy.zeros((1, int(seconds * 16000)), numpy.int16)
+            block = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
+            block.sample_rate = 16000
+            for packet in (*sound.encode(block), *sound.encode()):
+                container.mux(packet)
 
 
 class FakeMediaKit:
@@ -100,7 +89,7 @@ class FakeMediaKit:
         status = self.statuses.pop(0) if self.statuses else "completed"
         if isinstance(status, tuple):  # (http_status, body)
             return status
-        task = {"success": True, "task_id": "amk-tool-enhance-video-1", "status": status}
+        task = {"success": True, "task_id": path.rsplit("/", 1)[-1], "status": status}
         if status == "completed":
             task["result"] = self.result
         if status == "failed":
@@ -219,6 +208,137 @@ class RequestTests(unittest.TestCase):
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = nodes_mediakit.MediaKitClient("test-key")
+
+    def test_all_error_fields_hide_signed_urls_and_headers(self):
+        for field in ("message", "param", "code", "request_id"):
+            for value in ("https://cdn.example/private?auth=hidden", "Authorization: Bearer hidden"):
+                with self.subTest(field=field, value=value):
+                    error = {field: value}
+                    message = nodes_mediakit.describe_mediakit_error(error, 400, error.get("request_id"))
+                    self.assertNotIn("hidden", message)
+
+    async def test_missing_or_malformed_status_does_not_poll_forever(self):
+        for status in (None, "", " ", 7, [], {}):
+            fake = FakeMediaKit(task_statuses=[(200, {"success": True, "status": status}), "completed"])
+            with self.subTest(status=status), mock.patch.object(nodes_mediakit, "_send", fake):
+                with self.assertRaises(nodes_shared.BytePlusException):
+                    await nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
+                self.assertEqual(len(fake.calls), 1)
+
+    async def test_unknown_task_status_is_private_and_stops_without_resubmitting(self):
+        for status in ("cancelled", "Expired", "private-state", "https://cdn.example/?signature=private"):
+            fake = FakeMediaKit(task_statuses=[status, "completed"])
+            with (
+                self.subTest(status=status),
+                mock.patch.object(nodes_mediakit, "_send", fake),
+                mock.patch.object(nodes_mediakit, "send_node_text") as progress,
+                mock.patch.object(nodes_mediakit, "sleep_interruptible") as delay,
+            ):
+                with self.assertRaises(nodes_shared.BytePlusException) as error:
+                    await nodes_mediakit.submit_and_wait(
+                        self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
+                    )
+                self.assertNotIn(status, str(error.exception))
+                self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
+                progress.assert_not_called()
+                delay.assert_not_awaited()
+
+    async def test_poll_normalizes_progress_aliases_and_terminal_states(self):
+        aliases = ("queued", "pending", "running", "processing")
+        for terminal in ("completed", "failed"):
+            final = {"success": terminal == "completed", "status": f" {terminal.upper()} "}
+            states = [f" {status.title()} " for status in aliases]
+            fake = FakeMediaKit(task_statuses=[*states, (200, final)])
+            with (
+                self.subTest(terminal=terminal),
+                mock.patch.object(nodes_mediakit, "_send", fake),
+                mock.patch.object(nodes_mediakit, "send_node_text") as progress,
+            ):
+                poll = nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
+                if terminal == "failed":
+                    with self.assertRaisesRegex(nodes_shared.BytePlusException, "task t1 failed"):
+                        await poll
+                else:
+                    self.assertEqual((await poll)["status"], terminal)
+                self.assertEqual(len(fake.calls), len(states) + 1)
+                for status, call in zip(aliases, progress.call_args_list, strict=True):
+                    self.assertIn(status, call.args[1])
+
+    async def test_rejected_task_ids_are_never_logged_polled_or_resubmitted(self):
+        for value in (
+            None,
+            4,
+            True,
+            ["id"],
+            {"id": "x"},
+            "",
+            " ",
+            ".",
+            "..",
+            "a/b",
+            "a%2Fb",
+            "a?b",
+            "a#b",
+            "a\nb",
+            "https://cdn.example/task",
+            f"echo-{self.client.api_key}",
+        ):
+            fake = FakeMediaKit(task_statuses=["completed"], submit=(200, {"success": True, "task_id": value}))
+            with (
+                self.subTest(value=value),
+                mock.patch.object(nodes_mediakit, "_send", fake),
+                mock.patch.object(nodes_mediakit, "log_msg") as log,
+            ):
+                with self.assertRaises(nodes_shared.BytePlusException) as error:
+                    await nodes_mediakit.submit_and_wait(
+                        self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
+                    )
+                with self.assertRaises(nodes_shared.BytePlusException):
+                    await nodes_mediakit.wait_for_mediakit_task(self.client, value, poll_seconds=0)
+                if isinstance(value, str) and len(value) > 2:
+                    self.assertNotIn(value, str(error.exception))
+                self.assertEqual([method for method, *_ in fake.calls], ["POST"])
+                log.assert_not_called()
+
+    async def test_unreserved_task_id_is_polled_verbatim(self):
+        for task_id in ("t1", "amk-1_x.v2~", ".part", "~token"):
+            fake = FakeMediaKit(task_statuses=["completed"], submit=(200, {"success": True, "task_id": task_id}))
+            with self.subTest(task_id=task_id), mock.patch.object(nodes_mediakit, "_send", fake):
+                task = await nodes_mediakit.submit_and_wait(
+                    self.client, "/tools/enhance-video-smoothness", {}, None, "smooth_task_submitted"
+                )
+                self.assertEqual(task["task_id"], task_id)
+                self.assertEqual(fake.calls[-1][:2], ("GET", f"/tasks/{task_id}"))
+
+    async def test_poll_cannot_reassign_the_submitted_task(self):
+        for status in ("running", "failed", "completed"):
+            for other in ("other", "", 42):
+                reply = {"success": True, "task_id": other, "status": status}
+                fake = FakeMediaKit(task_statuses=[(200, reply), "completed"])
+                with (
+                    self.subTest(status=status, other=other),
+                    mock.patch.object(nodes_mediakit, "_send", fake),
+                    mock.patch.object(nodes_mediakit, "sleep_interruptible"),
+                ):
+                    with self.assertRaisesRegex(nodes_shared.BytePlusException, "task_id"):
+                        await nodes_mediakit.submit_and_wait(
+                            self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
+                        )
+                    self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
+
+    async def test_image_retry_never_replays_an_ambiguous_failure_after_throttling(self):
+        for throttles in range(nodes_mediakit.IMAGE_RATE_LIMIT_RETRIES + 1):
+            for failure in (400, 408, 409, 500, 503):
+                with self.subTest(throttles=throttles, failure=failure):
+                    replies = [(429, {})] * throttles + [(failure, {}), (200, {"success": True})]
+                    with (
+                        mock.patch.object(nodes_mediakit, "_send", side_effect=replies) as send,
+                        mock.patch.object(nodes_mediakit, "sleep_interruptible"),
+                        self.assertRaises(nodes_mediakit.RetryableRequestError) as raised,
+                    ):
+                        await nodes_mediakit.enhance_image_request(self.client, {})
+                    self.assertEqual(raised.exception.status, failure)
+                    self.assertEqual(send.await_count, throttles + 1)
 
     async def test_errors_are_readable(self):
         fake = FakeMediaKit(
@@ -607,11 +727,91 @@ class NodeTests(NodeFixture):
         self.assertEqual(nodes_mediakit.comparison_size(3840, 2160), (1920, 1080))
         self.assertEqual(nodes_mediakit.comparison_size(640, 360), (640, 360))
 
+    def test_preview_pair_selects_the_next_frame_even_when_the_video_skips_it(self):
+        import av
+        import numpy
+
+        # Fast source and slow output. Some source frames never appear in the
+        # video, and the desired still can even be beyond the output duration.
+        make_video(self.source, 160, 128, 30, 2, 0)
+        make_video(self.enhanced, 320, 256, 12, 1, 2)
+        with av.open(self.source) as source, av.open(self.enhanced) as result:
+            streams = [list(clip.decode(video=0)) for clip in (source, result)]
+        for target in (None, -1.0, 0, 0.01, 1 / 12, 0.51, 1.25, 4):
+            with self.subTest(target=target):
+                _, *stills = nodes_mediakit.build_comparison(self.source, self.enhanced, target)
+                time = 0.5 if target is None or target < 0 else target
+                for frames, still in zip(streams, stills, strict=True):
+                    chosen = next((frame for frame in frames if frame.time >= time), frames[-1])
+                    rgb = chosen.reformat(width=320, height=256, format="rgb24").to_ndarray()
+                    numpy.testing.assert_array_equal(still.numpy(), rgb[None].astype(numpy.float32) / 255)
+
+    def test_independent_container_timestamps_do_not_shift_comparisons_or_stills(self):
+        import av
+        import numpy
+
+        def render(left, right):
+            make_video(self.source, 160, 128, 24, 1, 0, offset=left)
+            make_video(self.enhanced, 160, 128, 24, 1, 2, offset=right)
+            path, *stills = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
+            with av.open(path) as clip:
+                frames = [f.to_ndarray(format="rgb24") for f in clip.decode(video=0)]
+            return numpy.stack(frames), *(frame.numpy() for frame in stills)
+
+        baseline = render(0, 0)
+        for left, right in ((1, 2), (12, 0), (0, 12), (12, 12), (24, 12)):
+            with self.subTest(source=left, result=right):
+                for actual, expected in zip(render(left, right), baseline, strict=True):
+                    numpy.testing.assert_array_equal(actual, expected)
+
+    def test_audio_can_start_before_the_video_without_losing_the_last_frames(self):
+        import av
+        import numpy
+
+        make_video(self.source, 160, 128, 24, 1, 0)
+        make_video(self.enhanced, 160, 128, 24, 1, 2, offset=12, audio=True)
+        path, _, still = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
+        with av.open(self.enhanced) as clip:
+            first = next(clip.decode(video=0))
+            self.assertEqual(first.time, 0.5)
+            self.assertEqual(clip.streams.audio[0].start_time, 0)
+            numpy.testing.assert_array_equal(
+                still.numpy(), first.to_ndarray(format="rgb24")[None].astype(numpy.float32) / 255
+            )
+        with av.open(path) as clip:
+            self.assertEqual(sum(1 for _ in clip.decode(video=0)), 36)
+
+    async def test_comparison_source_copy_failure_removes_only_the_partial_file(self):
+        for error in (OSError, comfy.model_management.InterruptProcessingException):
+
+            def fail(path, error=error):
+                with open(path, "wb") as partial:
+                    partial.write(b"partial")
+                raise error()
+
+            with self.subTest(error=error), self.assertRaises(error):
+                await nodes_mediakit.source_file(SimpleNamespace(save_to=fail), "", "comparison")
+            self.assertEqual(set(os.listdir(self.tmp.name)), {"source.mp4", "enhanced.mp4"})
+
     def test_frame_without_timestamp_has_a_clear_comparison_error(self):
-        frame = SimpleNamespace(time=None)
-        container = SimpleNamespace(seek=lambda offset: None, decode=lambda stream: iter([frame]))
-        with self.assertRaisesRegex(nodes_mediakit.BytePlusException, "without a valid timestamp"):
-            next(nodes_mediakit._comparison_frames(container, object()))
+        for timestamp in (None, float("inf"), float("-inf"), float("nan")):
+            frame = SimpleNamespace(time=timestamp)
+            container = SimpleNamespace(seek=lambda offset: None, decode=mock.Mock(return_value=iter([frame])))
+            with (
+                self.subTest(timestamp=timestamp),
+                self.assertRaisesRegex(nodes_mediakit.BytePlusException, "without a valid timestamp"),
+            ):
+                next(nodes_mediakit._comparison_frames(container, object()))
+
+    def test_comparison_frame_budget_stops_unbounded_decoders(self):
+        for count in (239, 240, 241):
+            frames = [SimpleNamespace(time=i / 240) for i in range(count)]
+            container = SimpleNamespace(seek=lambda offset: None, decode=mock.Mock(return_value=iter(frames)))
+            with self.subTest(count=count), mock.patch.object(nodes_mediakit, "COMPARISON_MAX_DURATION_SECONDS", 1):
+                decoded = nodes_mediakit._comparison_frames(container, object())
+                self.assertEqual([next(decoded) for _ in range(min(count, 240))], frames[:240])
+                with self.assertRaises(StopIteration if count <= 240 else nodes_mediakit.BytePlusException):
+                    next(decoded)
 
 
 @requires_comfyui
@@ -854,7 +1054,10 @@ class SmoothnessNodeTests(NodeFixture):
         import av
 
         with av.open(path) as container:
-            frames = [f.to_ndarray(format="rgb24") for f in container.decode(container.streams.video[0])]
+            frames = []
+            for index, frame in enumerate(container.decode(container.streams.video[0])):
+                self.assertAlmostEqual(frame.time, index / 24)
+                frames.append(frame.to_ndarray(format="rgb24"))
         self.assertEqual(len(frames), 24)  # the repaired clip's timing (source is 12 fps)
         first = frames[0]
         self.assertEqual(first.shape, (360, 1280, 3))
@@ -1077,6 +1280,26 @@ class ImageEnhanceNodeTests(unittest.IsolatedAsyncioTestCase):
         # Downloaded images are deleted once loaded.
         self.assertEqual([n for n in os.listdir(self.tmp.name) if n.startswith("download_")], [])
 
+    async def test_bad_optional_image_id_does_not_hide_paid_result_or_reach_metadata(self):
+        for value in ("private/segment", self.client.api_key):
+            self.fake.submit[1]["task_id"] = value
+            with self.subTest(value=value):
+                with self.assertLogs(nodes_shared.logger, level="INFO") as logs:
+                    enhanced, _, response = (await self.run_node(image_url="https://cdn.example/in.jpg")).args
+                self.assertEqual(tuple(enhanced.shape), (1, 60, 80, 3))
+                self.assertNotIn("task_id", json.loads(response))
+                self.assertNotIn(value, str(logs.output))
+
+    async def test_remote_format_cannot_select_the_video_limit_or_control_a_file_path(self):
+        for reported in ("mp4", "nested/path", "PNG", "image/jpeg"):
+            with self.subTest(reported=reported):
+                self.fake.submit[1]["result"] = {**self.RESULT, "image_format": reported}
+                result = await self.run_node(image_url="https://cdn.example/in.jpg")
+                self.assertEqual(tuple(result.args[0].shape), (1, 60, 80, 3))
+                _, ext = self.downloads[-2]
+                self.assertNotEqual(ext, "mp4")
+                self.assertTrue(ext.isalnum())
+
     async def test_checks_before_any_upload(self):
         with self.assertRaisesRegex(Exception, "not both"):
             await self.run_node(image=solid(40, 30, 0), image_url="https://cdn.example/in.jpg")
@@ -1086,6 +1309,12 @@ class ImageEnhanceNodeTests(unittest.IsolatedAsyncioTestCase):
             await self.run_node(image_url="file:///tmp/a.png")
         with self.assertRaisesRegex(Exception, "16-1440 px on the short side"):
             await self.run_node(image=solid(1500, 1500, 0))
+        for width, height, batch in ((40, 30, 0), (0, 30, 1), (40, 0, 1)):
+            with (
+                self.subTest(width=width, height=height, batch=batch),
+                self.assertRaises(nodes_shared.BytePlusException),
+            ):
+                await self.run_node(image=solid(width, height, 0, batch=batch), tool_version={"tool_version": "max"})
         self.assertEqual((self.fake.calls, self.uploads), ([], []))
 
     async def test_failure_is_readable(self):
@@ -1102,6 +1331,47 @@ class ImageEnhanceNodeTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(Exception, "AbilityError.*between 0 and 8.*r2"):
             await self.run_node(image_url="https://cdn.example/in.jpg")
+
+    async def test_stop_before_the_first_image_cannot_start_billing(self):
+        import comfy.model_management as mm
+
+        mm.interrupt_current_processing()
+        try:
+            with self.assertRaises(mm.InterruptProcessingException):
+                await self.run_node(image_url="https://storage.example/upload.png")
+            self.assertFalse(self.fake.calls)
+        finally:
+            mm.interrupt_current_processing(False)
+
+    async def test_stop_with_waiting_images_never_reaches_a_second_paid_call(self):
+        import comfy.model_management
+
+        for batch in (2, 6):
+            for signal in (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
+                ready = asyncio.Event()
+                uploaded = []
+                billed = []
+
+                async def stage(*args, ready=ready, uploaded=uploaded, batch=batch):
+                    uploaded.append(1)
+                    if len(uploaded) == min(batch, nodes_mediakit.IMAGE_MAX_PARALLEL):
+                        ready.set()
+                    return "https://storage.example/upload.png"
+
+                async def send(*args, ready=ready, billed=billed, signal=signal, **kwargs):
+                    billed.append(1)
+                    await ready.wait()
+                    raise signal()
+
+                with (
+                    self.subTest(batch=batch, signal=signal),
+                    mock.patch.object(nodes_mediakit, "upload_image_source", stage),
+                    mock.patch.object(self, "fake", send),
+                    self.assertRaises(signal),
+                ):
+                    await asyncio.wait_for(self.run_node(image=solid(40, 30, 0, batch=batch)), 5)
+                self.assertEqual(len(billed), 1)
+                self.assertFalse(nodes_mediakit.IMAGE_SYNC_LOCKS)
 
     async def test_an_interrupt_stops_the_rest_of_the_batch(self):
         import comfy.model_management

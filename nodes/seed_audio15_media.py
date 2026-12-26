@@ -13,7 +13,6 @@ import comfy.model_management
 import folder_paths
 import torch
 from comfy_api.input_impl import VideoFromFile
-from comfy_api.latest import Types as comfy_types
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_duration, audio_to_wav_bytes, decode_audio_bytes
@@ -21,7 +20,9 @@ from .core_style import PublicOnlyResolver
 from .nodes_shared import (
     BytePlusException,
     _tensor2images,
+    encode_video_mp4,
     get_text,
+    run_file_worker,
     upload_bytes_to_comfy_storage,
     video_source_size_bytes,
     wait_interruptible,
@@ -222,11 +223,10 @@ def prepare_content(options):
 
 def video_data(video):
     """Check the exact MP4 bytes to upload, including trims, crops and re-encoding."""
-    with io.BytesIO() as buffer:
-        video.save_to(buffer, format=comfy_types.VideoContainer.MP4, codec=comfy_types.VideoCodec.H264)
-        if buffer.getbuffer().nbytes > MAX_PUBLIC_VIDEO_BYTES:
-            invalid("Encoded video exceeds 200 MB. Use a smaller clip or an authorized TOS video URI.")
-        return buffer.getvalue()
+    data = encode_video_mp4(video)
+    if len(data) > MAX_PUBLIC_VIDEO_BYTES:
+        invalid("Encoded video exceeds 200 MB. Use a smaller clip or an authorized TOS video URI.")
+    return data
 
 
 async def upload_video(node_cls, video):
@@ -289,7 +289,7 @@ async def download_artifact(url, kind):
                 await wait_interruptible(bounded())
         if kind == "video":
             value = VideoFromFile(path)
-            await wait_interruptible(asyncio.to_thread(value.get_dimensions))
+            await wait_interruptible(run_file_worker(value.get_dimensions))
             keep = True
             return value
 
@@ -298,7 +298,7 @@ async def download_artifact(url, kind):
                 data = handle.read()
             return data.decode("utf-8-sig") if kind == "subtitle" else decode_audio_bytes(data)
 
-        return await wait_interruptible(asyncio.to_thread(read_artifact))
+        return await wait_interruptible(run_file_worker(read_artifact))
     finally:
         if not keep:
             with contextlib.suppress(OSError):

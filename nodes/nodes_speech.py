@@ -79,10 +79,11 @@ from .nodes_shared import (
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
-    _tensor2images,
+    _first_rgb_image,
     gather_cancelling,
     get_text,
     log_msg,
+    safe_diagnostic,
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
 )
@@ -97,11 +98,13 @@ from .utils_download import validate_public_url
 from .seed_speech_voices import DEFAULT_TTS_VOICE, TTS_2_VOICE_IDS, TTS_2_VOICES
 from .speech_api import (
     SeedSpeechClient,
+    _as_int,
     b64decode_audio,
     check_code,
     describe_speech_error,
     download_bytes,
     iter_json_objects,
+    speech_error,
     speech_poll,
     speech_post,
 )
@@ -163,7 +166,7 @@ def fit_image_pixels(image, min_pixels=SEED_AUDIO_IMAGE_MIN_PIXELS, max_pixels=S
 
 def _image_to_jpeg_base64(image):
     with io.BytesIO() as buffer:
-        _tensor2images(fit_image_pixels(image))[0].convert("RGB").save(buffer, format="JPEG", quality=95)
+        _first_rgb_image(fit_image_pixels(image)).save(buffer, format="JPEG", quality=95)
         data = buffer.getvalue()
     if len(data) > SEED_AUDIO_REF_MAX_BYTES:
         raise BytePlusException(
@@ -200,7 +203,7 @@ async def upload_to_comfy_storage(node_cls, kind, data, filename, mime_type):
 
 def context_image_jpeg(image, max_bytes=500 * 1024):
     """JPEG within the ASR visual-context limit (500 KB), downscaled if needed."""
-    picture = _tensor2images(image)[0].convert("RGB")
+    picture = _first_rgb_image(image)
     scale = min(1.0, (SEED_ASR_CONTEXT_IMAGE_MAX_PIXELS / float(picture.width * picture.height)) ** 0.5)
     for quality in (90, 80, 70, 60, 50):
         size = (max(1, int(picture.width * scale)), max(1, int(picture.height * scale)))
@@ -1593,6 +1596,29 @@ async def _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
 # Voice cloning (Voice Replication 2.0)
 
 
+def _voice_result(operation, response, ids):
+    result = response.json()
+    if not isinstance(result, dict) or ("code" in result and _as_int(result["code"]) is None):
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+    if result.get("error"):
+        raise speech_error(operation, response)
+    check_code(operation, response, result.get("code"), result.get("message"))
+
+    # A custom voice may also have a provider-assigned slot. Prefer its explicit custom ID.
+    def matches(entry, *, slot=None):
+        if "custom_speaker_id" in ids and entry.get("custom_speaker_id") not in (None, ""):
+            return entry["custom_speaker_id"] == ids["custom_speaker_id"]
+        return entry.get("speaker_id") in (None, "", slot, *ids.values())
+
+    models = result.get("speaker_status")
+    if not matches(result) or (
+        isinstance(models, list)
+        and any(not matches(item, slot=result.get("speaker_id")) for item in models if isinstance(item, dict))
+    ):
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+    return result
+
+
 def _voice_ids(speaker_id):
     """Request IDs: voice slot (S_...) as speaker_id, or a postpaid custom voice ID."""
     speaker = (speaker_id or "").strip()
@@ -1640,13 +1666,27 @@ def build_voice_clone_request(
     return speaker, body, ids
 
 
-def _voice_demo_url(result):
-    if result.get("demo_audio"):
-        return result["demo_audio"]
-    for item in result.get("speaker_status") or []:
-        if isinstance(item, dict) and item.get("demo_audio"):
-            return item["demo_audio"]
-    return ""
+def _voice_outputs(result, ids):
+    """Keep signed demos and arbitrary provider echoes out of saved workflow metadata."""
+    numeric = ("code", "status", "available_training_times", "create_time", "language", "model_type")
+
+    def metadata(entry):
+        fields = {key: entry[key] for key in numeric if type(entry.get(key)) is int}
+        for key in ("speaker_id", "custom_speaker_id"):
+            if entry.get(key) in ids.values():
+                fields[key] = entry[key]
+        message = entry.get("message")
+        if isinstance(message, str) and message.lower() in ("", "ok", "success"):
+            fields["message"] = message
+        return fields
+
+    status = metadata(result)
+    demo = result.get("demo_audio")
+    if isinstance(result.get("speaker_status"), list):
+        models = [item for item in result["speaker_status"] if isinstance(item, dict)]
+        status["speaker_status"] = [metadata(item) for item in models]
+        demo = demo or next((item["demo_audio"] for item in models if item.get("demo_audio")), None)
+    return _validated_url(demo, "demo_audio"), json.dumps(status, ensure_ascii=False)
 
 
 def _silence(seconds=0.5, sample_rate=24000):
@@ -1720,6 +1760,11 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
         demo_text="",
         disable_volume_normalization=False,
     ) -> comfy_io.NodeOutput:
+        # The speaker ID is logged, returned and sometimes created as a new remote ID.
+        if speaker_id and (
+            safe_diagnostic(speaker_id) != speaker_id or (speech_client.api_key and speech_client.api_key in speaker_id)
+        ):
+            raise BytePlusException(get_text("voice_clone_custom_id_invalid", value="[redacted]"))
         speaker, body, ids = await asyncio.to_thread(
             build_voice_clone_request,
             speaker_id,
@@ -1731,12 +1776,16 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
         )
         operation = "Voice clone"
         response = await speech_post(speech_client, SEED_VOICE_CLONE_PATH, body, operation=operation)
-        result = response.json() or {}
-        check_code(operation, response, result.get("code"), result.get("message"))
+        result = _voice_result(operation, response, ids)
         log_msg("voice_clone_started", speaker=speaker)
         waited = 0
-        while result.get("status") not in SEED_VOICE_READY_STATUSES:
-            status = result.get("status")
+        while True:
+            # A submission can acknowledge the request without a status. A poll must report one.
+            status = result.get("status", 1 if not waited else None)
+            if type(status) is not int:
+                raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+            if status in SEED_VOICE_READY_STATUSES:
+                break
             if status == SEED_VOICE_FAILED_STATUS:
                 raise BytePlusException(
                     get_text(
@@ -1747,6 +1796,8 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
                 )
             if status == SEED_VOICE_NOT_FOUND_STATUS and waited:
                 raise BytePlusException(get_text("voice_clone_not_found", speaker=speaker))
+            if status not in (SEED_VOICE_NOT_FOUND_STATUS, 1):
+                raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
             if waited >= SEED_VOICE_TRAINING_TIMEOUT_SECONDS:
                 raise BytePlusException(
                     get_text("voice_clone_timeout", speaker=speaker, seconds=SEED_VOICE_TRAINING_TIMEOUT_SECONDS)
@@ -1756,18 +1807,18 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
             response = await speech_poll(
                 speech_client, SEED_VOICE_STATUS_PATH, ids, operation=operation, poll_seconds=SEED_VOICE_POLL_SECONDS
             )
-            result = response.json() or {}
-            check_code(operation, response, result.get("code"), result.get("message"))
-        log_msg("voice_clone_ready", speaker=speaker, status=result.get("status"))
+            result = _voice_result(operation, response, ids)
+        log_msg("voice_clone_ready", speaker=speaker, status=status)
 
-        demo_url = _voice_demo_url(result)
+        demo_url, status_json = _voice_outputs(result, ids)
         if demo_url:
+            if speech_client.api_key and speech_client.api_key in demo_url:
+                raise BytePlusException(get_text("speech_bad_url", field="demo_audio"))
             demo = await asyncio.to_thread(decode_audio_bytes, await download_bytes(demo_url, operation))
         else:
             log_msg("voice_clone_no_demo", speaker=speaker)
             demo = _silence()
-        status_json = {k: v for k, v in result.items() if k != "demo_audio"}
-        return comfy_io.NodeOutput(speaker, demo, json.dumps(status_json, ensure_ascii=False))
+        return comfy_io.NodeOutput(speaker, demo, status_json)
 
 
 NODES = [BytePlusSeedAudio, BytePlusSeedTTS, BytePlusSeedASR, BytePlusSeedVoiceClone]

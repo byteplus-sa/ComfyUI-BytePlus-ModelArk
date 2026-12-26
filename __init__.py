@@ -10,49 +10,29 @@ _original_format_exception = traceback.format_exception
 _original_logging_error = logging.error
 
 
+def _suppressed_exception(args, kwargs):
+    """Handle traceback's (exc) and (type, value, tb) signatures without testing truthiness."""
+    exc = args[1] if len(args) > 1 else kwargs.get("value")
+    if args and isinstance(args[0], BaseException):
+        exc = args[0]
+    if isinstance(exc, BaseException) and getattr(exc, "byteplus_suppress_traceback", False):
+        return exc
+    return None
+
+
 def _byteplus_print_exception(*args, **kwargs):
-    """
-    Print only the message (no traceback) for plugin exceptions marked with
-    byteplus_suppress_traceback.
-    """
-    exc = None
-    if len(args) > 0:
-        if isinstance(args[0], BaseException):
-            exc = args[0]
-        elif isinstance(args[0], type) and issubclass(args[0], BaseException) and len(args) > 1:
-            exc = args[1]
-
-    if exc and getattr(exc, "byteplus_suppress_traceback", False):
-        f = kwargs.get("file")
-        if not f:
-            f = sys.stderr
-
-        print(f"{exc}", file=f)
-        return
-
-    return _original_print_exception(*args, **kwargs)
+    exc = _suppressed_exception(args, kwargs)
+    if exc is None:
+        return _original_print_exception(*args, **kwargs)
+    stream = args[4] if len(args) > 4 else kwargs.get("file")
+    print(str(exc), file=sys.stderr if stream is None else stream)
 
 
 def _byteplus_format_exception(*args, **kwargs):
-    """
-    Format plugin exceptions marked with byteplus_suppress_traceback as the
-    message only.
-    """
-    exc = None
-    if args and isinstance(args[0], BaseException):
-        # Python 3.10+ form: format_exception(exc, limit=..., chain=...). ComfyUI reaches it
-        # through traceback.format_exc(), which uses this form on Python 3.13.
-        exc = args[0]
-    elif len(args) >= 2:
-        # Legacy form: format_exception(type, value, tb).
-        exc = args[1]
-    elif isinstance(kwargs.get("value"), BaseException):
-        exc = kwargs["value"]
-
-    if exc and getattr(exc, "byteplus_suppress_traceback", False):
-        return [f"{exc}\n"]
-
-    return _original_format_exception(*args, **kwargs)
+    exc = _suppressed_exception(args, kwargs)
+    if exc is None:
+        return _original_format_exception(*args, **kwargs)
+    return [f"{exc}\n"]
 
 
 def _byteplus_logging_error(msg, *args, **kwargs):
@@ -60,10 +40,12 @@ def _byteplus_logging_error(msg, *args, **kwargs):
     Suppress ComfyUI's "!!! Exception during processing !!!" log line for
     plugin exceptions, whose message is already shown.
     """
-    if isinstance(msg, str) and msg.startswith("!!! Exception during processing !!!"):
-        exc_type, exc_value, exc_tb = sys.exc_info()
-        if exc_value and getattr(exc_value, "byteplus_suppress_traceback", False):
-            return
+    if (
+        isinstance(msg, str)
+        and msg.startswith("!!! Exception during processing !!!")
+        and getattr(sys.exc_info()[1], "byteplus_suppress_traceback", False)
+    ):
+        return
 
     return _original_logging_error(msg, *args, **kwargs)
 

@@ -10,11 +10,33 @@ test module that loads the pack calls this from setUpModule.
 """
 
 import importlib
+import inspect
 import os
+import sys
 import tempfile
+import types
+import unittest
 from unittest import mock
 
 PACKAGE_NAME = "byteplus_plugin_test"
+COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+
+if COMFY_ROOT:
+    # Preload ComfyUI's utils before any other module can shadow it. Set CPU
+    # mode before importing model_management, which otherwise probes CUDA.
+    if COMFY_ROOT not in sys.path:
+        sys.path.insert(0, COMFY_ROOT)
+    importlib.import_module("utils")
+    import comfy.cli_args
+
+    comfy.cli_args.args.cpu = True
+    if PACKAGE_NAME not in sys.modules:
+        package = types.ModuleType(PACKAGE_NAME)
+        package.__path__ = [PLUGIN_ROOT]
+        sys.modules[PACKAGE_NAME] = package
+
 CREDENTIAL_ENV_VARS = (
     "BYTEPLUS_API_KEY",
     "BYTEPLUS_REGION",
@@ -57,3 +79,12 @@ def isolate_credentials():
         folder.cleanup()
 
     return undo
+
+
+def assert_matches_sdk(method, kwargs):
+    """Bind requests against the real SDK signature, including decorated methods."""
+    fn = inspect.unwrap(method)
+    for cell in fn.__closure__ or ():
+        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
+            fn = cell.cell_contents
+    inspect.signature(fn).bind(None, **kwargs)

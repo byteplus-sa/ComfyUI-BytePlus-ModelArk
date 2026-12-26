@@ -54,14 +54,14 @@ The supplied guide describes restricted early-test access and a planned December
 - **Audio reference:** connect authorized voice clips in slots 1-6, or use each slot's URL. In a multi-voice prompt, identify the speakers with tags such as `@audio1` and `@audio2`, in slot order.
 - **Image reference:** connect one character image or use `ref_image_url`, then describe the voice and lines in the prompt.
 - **Video to audio:** connect `video` or set `video_url`, describe the script and timing, and optionally add reference voices. Enable `include_video` to request the video with generated audio.
-- **Video translation:** provide one Chinese or English video and choose `target_language`, such as `fr`. There is no prompt. Enable `include_video`, `include_subtitles` and, when needed, `include_source_subtitles`.
+- **Video translation:** choose `target_language`, such as `fr`. ModelArk automatically detects Chinese or English in the video. A saved `source_language` setting cannot force the language. No text prompt is sent.
 - **Stem separation:** connect `audio` or set `audio_url`, then describe the tracks to extract, for example vocals, background music and sound effects.
 
 **Reference and output options**
 
 - **Voice references:** fill slots 1-6 in order without gaps. Each slot accepts one connected audio clip or its URL, not both. Voice tags are optional for a single clip. With multiple clips, use at least one tag in your prompt. Each tag must match a filled slot. Use `@audio1` for the first clip, up to `@audio6` for the sixth. Speaker IDs and Files API IDs are not exposed by this node.
 - **Video-guided audio:** use your prompt to describe the exact script, delivery and timing. The video provides visual rhythm; reference audio can provide the voice. This mode uses `reference_video`, not the translation role.
-- **Translation:** use one Chinese or English source video and choose the target language. API-format workflows must supply `mode.target_language`; an absent or invalid target is rejected, never silently changed to English. Use `auto` for source-language detection. No text prompt is sent. A glossary accepts up to 20 source/target pairs. A custom target-language SRT URL skips machine translation; do not combine it with `glossaries`.
+- **Translation:** API-format workflows must supply a valid `mode.target_language`. You can provide up to 20 glossary pairs. To supply your own dialogue and timing, set `custom_subtitle_url` to a public target-language SRT and leave `glossaries` empty. This skips machine translation.
 - **Separation:** describe the tracks you need in the prompt. A public WAV/MP3 URL avoids the Base64 overhead of connected audio, especially for long sources.
 - **Output options:** enable video output only in a video mode. Source subtitle output is translation-only. Set Ogg Opus to 48000 Hz; keep speed, loudness and pitch at zero for translation and separation.
 
@@ -73,7 +73,7 @@ The supplied guide describes restricted early-test access and a planned December
 
 - `audio`, `track_type`, `track_description`, `duration` and `audio_url` are aligned lists containing every returned track in provider order. Separation may return vocals, effects and music; the node does not assume their order.
 - Connect **Preview Audio** to listen, **Save Audio** to keep tracks, and **Save Video** for requested video output. The node does not save into your output folder.
-- Subtitle outputs contain the downloaded SRT and JSONL text, including source-language files when requested. Outputs not requested are empty, and an unrequested video skips downstream consumers.
+- Use `include_subtitles` for SRT and JSONL text. For translation, `include_source_subtitles` also requests the source text. With a custom SRT, both sets of subtitle outputs stay empty even if enabled. You can still request the dubbed video with `include_video`. An unrequested video skips downstream consumers.
 - `response` retains provider metadata, usage and temporary artifact URLs. A missing or malformed track blocks only that track, preserving the positions of other tracks. If a download fails, use its URL or the response to recover it before expiry, without another generation request.
 
 ## Limits and tips

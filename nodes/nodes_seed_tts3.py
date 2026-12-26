@@ -371,9 +371,14 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
         speech_ms = len(pcm) * 1000 / (2 * int(sample_rate)) - body["silence_duration"]
         last_cue_ms = max((segment["end_ms"] for segment in segments), default=0)
         srt = build_srt(segments) if speech_ms - last_cue_ms <= 5000 else ""
+        subtitles = json.dumps({"raw": alignments, "segments": segments}, ensure_ascii=False)
+        # Check the rendered metadata, including extra word fields and joined text.
+        key = speech_client.api_key
+        if key and (key in session_id or json.dumps(key, ensure_ascii=False)[1:-1] in subtitles):
+            raise BytePlusException(get_text("tts3_stream_invalid"))
         return comfy_io.NodeOutput(
             await asyncio.to_thread(pcm16_to_audio, pcm, int(sample_rate)),
-            json.dumps({"raw": alignments, "segments": segments}, ensure_ascii=False),
+            subtitles,
             srt,
             session_id,
         )

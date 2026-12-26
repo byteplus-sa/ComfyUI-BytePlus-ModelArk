@@ -46,8 +46,13 @@ Keep the Seedance 2.5 endpoint override in **Settings > BytePlus** the same as w
 - Only Seedance 2.5 Draft produces a `draft_task_id`. If you connect that output while another model is selected, the node tells you to pick Seedance 2.5 Draft or disconnect it.
 - With `generation_count` above 1, you get one ID per line.
 - You can also paste draft task IDs into the Draft to Final node, one per line, to render a draft from an earlier session.
-- A draft can be rendered for **7 days** after it was created. Older drafts are refused.
 - The draft must have succeeded first. A failed or unfinished draft cannot be rendered.
+
+## Task ID validity
+
+Seedance draft task IDs created at or after 10:00 on October 28, 2026 (UTC+8) are valid for **14 days** from creation. Earlier drafts and all other Seedance video task IDs are valid for **7 days** from creation. Once a draft ID expires, generate a new draft.
+
+See the ModelArk API guides for [creating](https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api) and [looking up](https://docs.byteplus.com/en/docs/modelark/get-video-generation-task-api) video tasks.
 
 ## Cost
 

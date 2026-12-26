@@ -11,27 +11,11 @@ import types
 import unittest
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PACKAGE_NAME = "byteplus_plugin_test"
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to run Seed Audio 1.5 tests.")
-
-if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    importlib.import_module("utils")
-    import comfy.cli_args
-
-    comfy.cli_args.args.cpu = True
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -212,12 +196,22 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             body["dubbing_config"],
             {
                 "target_language": "fr",
-                "source_language": "en",
                 "dialogue_enhancement": "medium",
                 "custom_subtitle": {"format": "srt", "url": "https://media.example.com/target.srt"},
             },
         )
-        self.assertEqual(len(body["include"]), 5)
+        self.assertEqual(body["include"], ["video_url"])
+        self.assertEqual(
+            self.api.build_request(
+                "video translation",
+                content,
+                target_language="fr",
+                include_video=True,
+                include_subtitles=True,
+                include_source_subtitles=True,
+            )["include"],
+            ["video_url", "subtitles.srt", "subtitles.jsonl", "subtitles_source.srt", "subtitles_source.jsonl"],
+        )
         for language in self.api.TARGET_LANGUAGES:
             with self.subTest(language=language):
                 self.assertEqual(
@@ -233,6 +227,34 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             )["dubbing_config"]["glossaries"][0]["target"],
             "BytePlus",
         )
+
+    async def test_saved_source_language_choices_never_override_provider_detection(self):
+        # Both translation paths reject dubbing_config.source_language, even for English.
+        for source in ("auto", "en", "zh", None):
+            for custom in ("", "https://media.example.com/target.srt"):
+                mode = {
+                    "mode": "video translation",
+                    "video_url": "https://media.example.com/source.mp4",
+                    "target_language": "fr",
+                    "source_language": source,
+                    "custom_subtitle_url": custom,
+                }
+                expected = {"target_language": "fr"}
+                if custom:
+                    expected["custom_subtitle"] = {"format": "srt", "url": custom}
+                with (
+                    self.subTest(source=source, custom=bool(custom)),
+                    mock.patch.object(self.api, "_send", new_callable=mock.AsyncMock, return_value=self.wire()) as send,
+                    mock.patch.object(
+                        self.media, "download_artifact", new_callable=mock.AsyncMock, return_value=self.audio()
+                    ),
+                ):
+                    result = await self.run_node(mode, include_subtitles=True, include_source_subtitles=True)
+                    send.assert_awaited_once()
+                    self.assertEqual(send.call_args.args[2]["dubbing_config"], expected)
+                    if custom:
+                        self.assertNotIn("include", send.call_args.args[2])
+                        self.assertEqual(tuple(result.result[2:6]), ("", "", "", ""))
 
     def test_separation_request_has_one_source_and_no_generation_controls(self):
         mode = {

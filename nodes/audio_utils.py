@@ -1,4 +1,5 @@
 import io
+import math
 import wave
 
 import numpy
@@ -8,27 +9,40 @@ import torch.nn.functional as F
 from .nodes_shared import BytePlusException, get_text
 
 
-def audio_waveform(audio):
-    """
-    First clip of a ComfyUI AUDIO as ([channels, samples] float tensor on CPU,
-    sample_rate). Raises BytePlusException for anything else.
-    """
+def _sample_rate(value):
+    try:
+        rate = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise BytePlusException(get_text("speech_audio_invalid")) from None
+    if (
+        rate <= 0
+        or isinstance(value, (bool, numpy.bool_))
+        or (isinstance(value, (float, numpy.floating)) and value != rate)
+    ):
+        raise BytePlusException(get_text("speech_audio_invalid"))
+    return rate
+
+
+def _audio_input(audio):
+    """Validate shape and rate without copying sample data just to inspect the duration."""
     if not isinstance(audio, dict):
         raise BytePlusException(get_text("speech_audio_invalid"))
     waveform = audio.get("waveform")
-    sample_rate = int(audio.get("sample_rate", audio.get("sampler_rate", 0)) or 0)
-    if not isinstance(waveform, torch.Tensor) or sample_rate <= 0:
+    if not isinstance(waveform, torch.Tensor) or waveform.ndim not in (2, 3) or not waveform.numel():
         raise BytePlusException(get_text("speech_audio_invalid"))
-    if waveform.ndim == 2:
-        waveform = waveform[None]
-    if waveform.ndim != 3 or waveform.shape[0] < 1 or waveform.shape[-1] < 1:
-        raise BytePlusException(get_text("speech_audio_invalid"))
-    return waveform[0].detach().cpu().float(), sample_rate
+    return waveform, _sample_rate(audio.get("sample_rate", audio.get("sampler_rate")))
+
+
+def audio_waveform(audio):
+    """First clip of a ComfyUI AUDIO as ([channels, samples] float tensor on CPU, sample_rate)."""
+    waveform, sample_rate = _audio_input(audio)
+    clip = waveform[0] if waveform.ndim == 3 else waveform
+    return clip.detach().cpu().float(), sample_rate
 
 
 def audio_duration(audio):
-    waveform, sample_rate = audio_waveform(audio)
-    return float(waveform.shape[-1]) / float(sample_rate)
+    waveform, sample_rate = _audio_input(audio)
+    return waveform.shape[-1] / sample_rate
 
 
 def _resample(waveform, source_rate, target_rate):
@@ -51,7 +65,7 @@ def audio_to_wav_bytes(audio, sample_rate=None, mono=False):
     waveform, source_rate = audio_waveform(audio)
     if mono and waveform.shape[0] > 1:
         waveform = waveform.mean(dim=0, keepdim=True)
-    target_rate = int(sample_rate or source_rate)
+    target_rate = source_rate if sample_rate is None else _sample_rate(sample_rate)
     waveform = _resample(waveform, source_rate, target_rate)
     samples = (torch.clamp(waveform, -1.0, 1.0).numpy() * 32767.0).astype(numpy.int16)
     with io.BytesIO() as buffer:
@@ -65,13 +79,17 @@ def audio_to_wav_bytes(audio, sample_rate=None, mono=False):
 
 def pcm16_to_audio(data, sample_rate, channels=1):
     """Raw little-endian 16-bit PCM -> ComfyUI AUDIO."""
+    if type(channels) is not int or channels <= 0:
+        raise BytePlusException(get_text("speech_audio_invalid"))
+    sample_rate = _sample_rate(sample_rate)
     frame_bytes = 2 * channels
     usable = len(data) - len(data) % frame_bytes
     if usable <= 0:
         raise BytePlusException(get_text("speech_audio_decode_failed", e="no audio samples"))
-    samples = numpy.frombuffer(data[:usable], dtype="<i2").astype(numpy.float32) / 32768.0
-    waveform = torch.from_numpy(samples.reshape(-1, channels).T.copy())
-    return {"waveform": waveform[None], "sample_rate": int(sample_rate)}
+    # Deinterleave directly into the final, writable channel-first buffer.
+    samples = numpy.frombuffer(data, dtype="<i2", count=usable // 2).reshape(-1, channels)
+    waveform = numpy.multiply(samples.T, 1.0 / 32768.0, dtype=numpy.float32, order="C")
+    return {"waveform": torch.from_numpy(waveform)[None], "sample_rate": sample_rate}
 
 
 _SAMPLE_SCALES = {"u8": None, "s16": 32768.0, "s32": 2147483648.0, "flt": 1.0, "dbl": 1.0}
@@ -110,12 +128,23 @@ def decode_audio_bytes(data):
 
 def _time_ms(item, ms_key, seconds_key):
     value = item.get(ms_key)
-    if isinstance(value, (int, float)) and value >= 0:
+    if type(value) in (int, float) and 0 <= value < math.inf:
         return int(value)
     value = item.get(seconds_key)
-    if isinstance(value, (int, float)) and value >= 0:
-        return int(round(value * 1000))
+    if type(value) in (int, float) and 0 <= value * 1000 < math.inf:
+        return round(value * 1000)
     return None
+
+
+def _timed_word(words):
+    for word in words:
+        if not isinstance(word, dict):
+            continue
+        start = _time_ms(word, "start_time", "startTime")
+        end = _time_ms(word, "end_time", "endTime")
+        if start is not None and end is not None:
+            return start, end
+    return None, None
 
 
 def subtitle_segments(items):
@@ -129,29 +158,34 @@ def subtitle_segments(items):
     for item in items or []:
         if not isinstance(item, dict):
             continue
-        words = [w for w in item.get("words") or [] if isinstance(w, dict)]
         text = item.get("text")
-        if not text:
-            text = "".join(str(w.get("word") or w.get("text") or "") for w in words)
         start = _time_ms(item, "start_time", "startTime")
         end = _time_ms(item, "end_time", "endTime")
-        timed = [(_time_ms(w, "start_time", "startTime"), _time_ms(w, "end_time", "endTime")) for w in words]
-        timed = [t for t in timed if t[0] is not None and t[1] is not None]
-        if start is None and timed:
-            start = timed[0][0]
-        if end is None and timed:
-            end = timed[-1][1]
+        if not text or start is None or end is None:
+            words = item.get("words")
+            if not isinstance(words, (list, tuple)):
+                continue
+            if not text:
+                text = "".join(str(w.get("word") or w.get("text") or "") for w in words if isinstance(w, dict))
+            if start is None:
+                start, _ = _timed_word(words)
+            if end is None:
+                _, end = _timed_word(reversed(words))
         text = str(text or "").strip()
         if start is None or end is None or not text:
             continue
         additions = item.get("additions") if isinstance(item.get("additions"), dict) else {}
+        speaker = additions.get("speaker")
+        if speaker is None or speaker == "":
+            speaker = item.get("speaker")
+        channel = additions.get("channel_id")
         segments.append(
             {
                 "start_ms": start,
                 "end_ms": max(end, start),
                 "text": text,
-                "speaker": str(additions.get("speaker") or item.get("speaker") or ""),
-                "channel": str(additions.get("channel_id") or ""),
+                "speaker": str(speaker) if speaker is not None else "",
+                "channel": str(channel) if channel is not None else "",
             }
         )
     return segments

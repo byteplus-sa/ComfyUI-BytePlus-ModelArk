@@ -46,6 +46,7 @@ Connect a local `video` or paste a public link in `video_url`. The node bills fo
 
 ## Limits and tips
 
+- If a task ends with `InternalError` at 128 px, confirm the task failed and keep the source video. The same four-second clip failed twice at 128 px and succeeded at 480 px in testing. To try a different size, run only the enhancement on the saved clip. A new task can incur a charge.
 - Every execution sends a new task, so it bills even with the same settings and the same video. ComfyUI's own cache still skips the node when nothing changed. A submit that fails with a network error, a timeout, 429 or 5xx is retried with the same task token, so it does not create a second task.
 - Billing rules from the tooltips: frame rates above 30 fps cost 2x and above 60 fps 4x, sources wider or taller than about 2.2:1 are billed one resolution tier higher, and `professional` takes about 3x longer and costs 10x more than `standard`.
 - The node polls every 10 seconds and has no time limit of its own, because `professional` runs can take a long time. Interrupting a run stops the node's wait. The node sends no cancel request, so a submitted task may still finish and be billed.

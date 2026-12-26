@@ -157,18 +157,16 @@ async def _bounded_chunks(response, max_bytes):
         yield chunk
 
 
-def _image_bytes_to_tensor(image_data: bytes) -> torch.Tensor:
-    i = PIL.Image.open(io.BytesIO(image_data))
-    image = i.convert("RGB")
-    image = numpy.array(image).astype(numpy.float32) / 255.0
-    return torch.from_numpy(image)[None,]
+def _image_bytes_to_tensor(image_data: bytes, mode: str = "RGB") -> torch.Tensor:
+    """Decode RGB or RGBA as a single floating point image in [0, 1]."""
+    with PIL.Image.open(io.BytesIO(image_data)) as source:
+        pixels = numpy.array(source if source.mode == mode else source.convert(mode), dtype=numpy.float32)
+    pixels /= 255.0
+    return torch.from_numpy(pixels)[None,]
 
 
 def _image_bytes_to_rgba_tensor(image_data: bytes) -> torch.Tensor:
-    """Decode image bytes to a (1, H, W, 4) RGBA tensor in [0, 1]."""
-    image = PIL.Image.open(io.BytesIO(image_data)).convert("RGBA")
-    array = numpy.array(image).astype(numpy.float32) / 255.0
-    return torch.from_numpy(array)[None,]
+    return _image_bytes_to_tensor(image_data, "RGBA")
 
 
 async def download_url_to_rgba_tensor_async(session: aiohttp.ClientSession, url: str) -> torch.Tensor | None:

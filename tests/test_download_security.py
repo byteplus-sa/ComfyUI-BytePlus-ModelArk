@@ -1,30 +1,17 @@
 import asyncio
 import importlib
-import os
 from pathlib import Path
 import socket
-import sys
 import tempfile
 import types
 import unittest
 from unittest import mock
 
-import aiohttp
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
-
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
 if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
+    import aiohttp
 
-    comfy.cli_args.args.cpu = True
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [str(Path(__file__).resolve().parents[1])]
-        sys.modules[PACKAGE_NAME] = package
     downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
     http_requests = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
@@ -34,8 +21,6 @@ if COMFY_ROOT:
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 

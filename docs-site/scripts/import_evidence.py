@@ -6,63 +6,22 @@ src/data/evidence.json (which case ran each template, how long it took).
   ~/ComfyUI-Installs/ComfyUI/ComfyUI/.venv/bin/python scripts/import_evidence.py /path/to/e2e-report/2026-10-03
 
 The report folder is not part of the repository (it is git-ignored); only the converted images
-and short clips are committed. Needs Pillow and ffmpeg.
+and short clips are committed. Match case IDs from evidence.json, preserving entries absent
+from this report. Name the folder YYYY-MM-DD to record a test date. Needs Pillow and ffmpeg.
 """
 
 import json
-import os
+import math
+import re
 import subprocess
 import sys
+from datetime import date
+from pathlib import Path
 
-from PIL import Image
+from redact_results import render_panel, site_path, staged
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SITE = os.path.dirname(HERE)
+SITE = Path(__file__).resolve().parents[1]
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
-TEST_DATE = "2026-10-03"
-
-# template title -> case that is shown on its page
-PRIMARY = {
-    "Seedream": "tpl-13-seedream",
-    "Seedance 2": "tpl-10-seedance-2",
-    "Seed": "tpl-08-seed",
-    "Text to Image to Video": "tpl-14-text-to-image-to-video",
-    "Seedream Layer Separation": "tpl-12-layer-separation",
-    "Image Quality Enhance": "tpl-03-image-quality-enhance",
-    "Generate and Enhance": "tpl-02-generate-enhance",
-    "2.6 Model Updates": "tpl-01-model-updates",
-    "Seedance Video Extension": "tpl-11-video-extension",
-    "Seedance Task Query": "cov-query",
-    "Image Edit": "image-edit",
-    "Image Variations": "image-variations",
-    "Image to Draft to 1080p": "image-reference-draft-final",
-    "Image to Video - Seedance 2.6 and 2.0": "image-to-video-models",
-    "vCube Video Enhance": "tpl-18-vcube",
-    "Video Smoothness Enhance": "tpl-15-video-smoothness",
-    "Seed Prompt Writer": "tpl-05-seed-prompt-writer",
-    "Seed Audio": "tpl-04-seed-audio",
-    "Seed Speech TTS and ASR": "tpl-06-seed-speech-tts-asr",
-    "Seed Voice Clone": "tpl-07-seed-voice-clone",
-    "Virtual Portrait - Existing Asset": "tpl-16-vp-existing-asset",
-    "Virtual Portrait - New Asset": "tpl-17-vp-new-asset",
-    "Video and Audio Assets": "cov-assets",
-    "Image to UGC Video": "show-ugc",
-    "Product Ad in One Click": "show-ad",
-    "Old Photo to Living Memory": "show-memory",
-    "Podcast Clip": "show-podcast",
-    "Multilingual Dubbing": "show-dub",
-    "Product Lookbook": "show-lookbook",
-    "Sound Design": "show-sound",
-    "Consistent Character Shots": "show-character",
-}
-
-
-# further live runs of the same template (other groups, other options) quoted on its page
-EXTRA = {
-    "generate-and-enhance": ["tpl-02b-generate-enhance-video"],
-    "seedance-2": ["tpl-10b-seedance-2-draft-final", "tpl-10c-seedance-2-flf", "tpl-10d-seedance-2-reference"],
-    "virtual-portrait-existing-asset": ["tpl-16b-vp-lookup-by-name"],
-}
 
 
 def load_json(path):
@@ -70,96 +29,115 @@ def load_json(path):
         return json.load(file)
 
 
-def to_webp(src, dst, max_width):
-    image = Image.open(src).convert("RGB")
-    if image.width > max_width:
-        image = image.resize((max_width, round(image.height * max_width / image.width)), Image.LANCZOS)
-    image.save(dst, "WEBP", quality=86, method=6)
+def transcode(source, target, *options):
+    subprocess.run(
+        [FFMPEG, "-nostdin", "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", source, *options, target],
+        check=True,
+    )
+
+
+def report_case(report, case):
+    if not isinstance(case, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", case):
+        raise ValueError("Invalid evidence case name")
+    folder = report / case
+    if folder.is_symlink() or (folder / "result.json").is_symlink():
+        raise ValueError("Expected a local report case")
+    if not folder.exists():
+        return None
+    result = load_json(folder / "result.json")
+    if not isinstance(result, dict):
+        raise ValueError(f"Invalid result for {case}")
+    status = result.get("status")
+    if not isinstance(status, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", status):
+        raise ValueError(f"Invalid result status for {case}")
+    seconds = result.get("seconds")
+    if seconds is None:
+        seconds = 0
+    if type(seconds) not in (int, float) or not 0 <= seconds < math.inf:
+        raise ValueError(f"Invalid result duration for {case}")
+    return {"status": status, "seconds": round(seconds)}
 
 
 def main(report):
-    templates = load_json(os.path.join(SITE, "src/data/templates.json"))
-    assets = os.path.join(SITE, "src/assets/templates")
-    media_dir = os.path.join(SITE, "public/media")
-    os.makedirs(media_dir, exist_ok=True)
-    evidence = {}
-    for t in templates:
-        case = PRIMARY[t["title"]]
-        folder = os.path.join(report, case)
-        result = load_json(os.path.join(folder, "result.json"))
-        entry = {
-            "case": case,
-            "status": result["status"],
-            "seconds": round(result.get("seconds") or 0),
-            "tested": TEST_DATE,
-            "media": [],
-        }
-        # The workflow screenshots (<slug>-workflow.webp) are taken from the template files, not from the run:
-        # see scripts/capture/README.md. The result image is the run's outputs panel.
+    with staged(SITE) as (pending, _):
+        evidence = load_json(site_path(SITE, "src/data/evidence.json"))
+        updated = import_report(Path(report), evidence, pending)
+        catalog = pending / "src/data/evidence.json"
+        catalog.parent.mkdir()
+        catalog.write_text(json.dumps(evidence, indent=1), encoding="utf-8")
+    print(updated, "cases updated across", len(evidence), "templates")
+
+
+def import_report(report, evidence, pending):
+    if not report.is_dir() or report.is_symlink():
+        raise ValueError("Expected a local report folder")
+    assets = pending / "src/assets/templates"
+    media_dir = pending / "public/media"
+    try:
+        tested = date.fromisoformat(report.name).isoformat()
+    except ValueError:
+        tested = None
+    updated = 0
+    # The catalog already maps slugs to case IDs. Reports cover different template
+    # subsets, so never reconstruct unrelated results from a title or a guessed date.
+    for slug, entry in evidence.items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", slug):
+            raise ValueError("Invalid evidence slug")
+        for extra in entry["extra_runs"]:
+            run = report_case(report, extra["case"])
+            if run:
+                extra.update(run)
+                updated += 1
+        if "case" not in entry and entry.get("status") == "not_run":
+            continue
+        case = entry.get("case")
+        result = report_case(report, case)
+        if result is None:
+            continue
+        folder = report / case
+        updated += 1
+        entry.update(result, tested=tested, media=[])
         if result["status"] == "success":
-            to_webp(os.path.join(folder, "panel.png"), os.path.join(assets, t["slug"] + "-result.webp"), 1800)
-            outputs = os.path.join(folder, "outputs")
-            names = sorted(os.listdir(outputs)) if os.path.isdir(outputs) else []
-            videos = [n for n in names if n.endswith(".mp4")]
-            audios = [n for n in names if n.endswith((".mp3", ".wav", ".flac"))]
+            panel, outputs = folder / "panel.png", folder / "outputs"
+            if not panel.is_file() or panel.is_symlink() or outputs.is_symlink():
+                raise ValueError("Expected local result media")
+            files = sorted(outputs.iterdir()) if outputs.exists() else []
+            if any(path.is_symlink() for path in files):
+                raise ValueError("Unexpected symbolic link in result media")
+            files = [path for path in files if path.is_file()]
+            media_dir.mkdir(parents=True, exist_ok=True)
+            clip = None
+            videos = [f for f in files if f.suffix == ".mp4"]
+            audios = [f for f in files if f.suffix in (".mp3", ".wav", ".flac")]
             if videos:
-                dst = os.path.join(media_dir, t["slug"] + ".mp4")
-                subprocess.run(
-                    [
-                        FFMPEG,
-                        "-y",
-                        "-loglevel",
-                        "error",
-                        "-i",
-                        os.path.join(outputs, videos[-1]),
-                        "-vf",
-                        "scale=-2:540",
-                        "-c:v",
-                        "libx264",
-                        "-crf",
-                        "30",
-                        "-preset",
-                        "slow",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "64k",
-                        "-movflags",
-                        "+faststart",
-                        dst,
-                    ],
-                    check=True,
+                clip = media_dir / f"{slug}.mp4"
+                transcode(
+                    videos[-1],
+                    clip,
+                    "-vf",
+                    "scale=-2:540",
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    "30",
+                    "-preset",
+                    "slow",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "64k",
+                    "-movflags",
+                    "+faststart",
                 )
-                entry["media"].append({"type": "video", "path": f"media/{t['slug']}.mp4"})
+                entry["media"].append({"type": "video", "path": f"media/{slug}.mp4"})
+            render_panel(panel, assets / f"{slug}-result.webp", slug, clip, max_width=1800)
             for i, name in enumerate(audios[:2]):
-                dst = os.path.join(media_dir, f"{t['slug']}-{i}.mp3")
-                subprocess.run(
-                    [
-                        FFMPEG,
-                        "-y",
-                        "-loglevel",
-                        "error",
-                        "-i",
-                        os.path.join(outputs, name),
-                        "-ac",
-                        "1",
-                        "-b:a",
-                        "48k",
-                        dst,
-                    ],
-                    check=True,
-                )
-                entry["media"].append({"type": "audio", "path": f"media/{t['slug']}-{i}.mp3"})
-        entry["extra_runs"] = []
-        for extra in EXTRA.get(t["slug"], []):
-            run = load_json(os.path.join(report, extra, "result.json"))
-            entry["extra_runs"].append(
-                {"case": extra, "status": run["status"], "seconds": round(run.get("seconds") or 0)}
-            )
-        evidence[t["slug"]] = entry
-    with open(os.path.join(SITE, "src/data/evidence.json"), "w", encoding="utf-8") as file:
-        json.dump(evidence, file, indent=1)
-    print(len(evidence), "templates;", sum(len(e["media"]) for e in evidence.values()), "media files")
+                dst = media_dir / f"{slug}-{i}.mp3"
+                transcode(name, dst, "-ac", "1", "-b:a", "48k")
+                entry["media"].append({"type": "audio", "path": f"media/{slug}-{i}.mp3"})
+    if not updated:
+        raise ValueError("No matching cases. Check the report path and the case IDs in evidence.json.")
+    return updated
 
 
 if __name__ == "__main__":

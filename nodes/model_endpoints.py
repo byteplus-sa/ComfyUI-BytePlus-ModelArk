@@ -19,13 +19,17 @@ ENDPOINT_MODELS = {
 }
 
 
-def _endpoint(name):
+def _endpoint(name, file_values=None):
+    if file_values is None:
+        file_values = credentials.read_env_file()
     variable = credentials.ENDPOINT_VARS[name]
-    value = credentials.get_setting(variable)
+    value = credentials.get_setting(variable, file_values=file_values)
     if value and not credentials.valid_endpoint_id(value):
         raise BytePlusException(get_text("err_endpoint_invalid", variable=variable))
     if value and any(
-        credentials.get_setting(other) == value for other in credentials.ENDPOINT_VARS.values() if other != variable
+        credentials.get_setting(other, file_values=file_values) == value
+        for other in credentials.ENDPOINT_VARS.values()
+        if other != variable
     ):
         raise BytePlusException(get_text("err_endpoint_duplicate"))
     return value
@@ -42,11 +46,18 @@ def request_model_id(model_id):
 def canonical_model_id(model_id):
     """Recover a known endpoint's capability identity (including draft metadata)."""
     if str(model_id).startswith("ep-"):
+        file_values = credentials.read_env_file()
         for name, canonical in ENDPOINT_MODELS.items():
-            if credentials.get_setting(credentials.ENDPOINT_VARS[name]) == model_id:
-                _endpoint(name)
+            if credentials.get_setting(credentials.ENDPOINT_VARS[name], file_values=file_values) == model_id:
+                _endpoint(name, file_values)
                 return canonical
     return model_id
+
+
+def _route_fingerprint(name, fallback):
+    # A Settings save can rotate the region and endpoint together.
+    settings = credentials.read_env_file()
+    return credentials.get_default_region(settings), _endpoint(name, settings) or fallback
 
 
 class EndpointDefaultsRerun:
@@ -59,9 +70,10 @@ class EndpointDefaultsRerun:
         if isinstance(model, str):
             key = SEEDANCE2_CORE_MODEL_OPTIONS.get(model, model)
             model_id = SEEDREAM_MODELS.get(key, VIDEO_MODEL_MAP.get(key, key))
-            if model_id in ENDPOINT_MODELS.values():
-                return (credentials.get_default_region(), request_model_id(model_id))
+            for name, canonical in ENDPOINT_MODELS.items():
+                if model_id == canonical:
+                    return _route_fingerprint(name, model_id)
         if kwargs.get("draft_task_id") is not None:
             # The draft's model is only known at execution time.
-            return (credentials.get_default_region(), _endpoint("seedance_2_5"))
+            return _route_fingerprint("seedance_2_5", "")
         return 0

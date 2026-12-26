@@ -165,10 +165,6 @@ async def handle_save(request):
             and value != credentials.get_setting(variable)
         ):
             return _error("cred_endpoint_env_conflict", 409, variable=variable)
-        if value and any(
-            credentials.get_setting(other) == value for other in credentials.ENDPOINT_VARS.values() if other != variable
-        ):
-            return _error("cred_endpoint_duplicate")
         updates[variable] = value
         message_key = "cred_endpoint_saved" if value else "cred_endpoint_cleared"
     elif credential in ("modelark", "speech", "mediakit", "omnihuman"):
@@ -234,6 +230,8 @@ async def handle_save(request):
 
     try:
         path = await asyncio.to_thread(credentials.update_env_file, updates)
+    except credentials.DuplicateEndpointError:
+        return _error("cred_endpoint_duplicate")
     except ValueError:  # e.g. a value with a line break
         return _error("cred_bad_request")
     except OSError as e:

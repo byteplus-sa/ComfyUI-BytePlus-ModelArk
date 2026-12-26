@@ -52,7 +52,7 @@ Paid requests are not repeated after an uncertain failure because a repeat could
 |---|---|---|
 | `Task is currently running and cannot be cancelled (409). It keeps running and will be billed; only queued tasks can be cancelled.` | You interrupted a running task. | Find it later with **Video Query Tasks**. |
 | `Waiting for … min already.` | The node adds this hint after 20 minutes of waiting. | Keep waiting. A running task is billed even if you interrupt. |
-| `No task found for …` | The ID is unknown. ModelArk keeps tasks for 7 days. | Copy the Task ID from the console, or the `draft_task_id` of a draft run. |
+| `No task found for …` | The ID may be unknown or [expired](../concepts/draft-mode/#task-id-validity). | Copy the Task ID from the console, or the `draft_task_id` of a draft run. |
 | `… With a reference video connected, set task_type to reference, edit or extend instead of auto.` | `auto` with a reference video can be rejected. | Set `task_type` to `reference`, `edit` or `extend`. |
 | `Task … is not a draft.` | The ID is not from a Draft model. | Use the `draft_task_id` of a Seedance 2.5 Draft run. |
 

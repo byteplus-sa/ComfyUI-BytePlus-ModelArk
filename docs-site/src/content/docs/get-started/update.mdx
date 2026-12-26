@@ -12,6 +12,12 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
+## Source changes since v0.18.2
+
+- The current source adds `project_name` for Seedance [asset lookups](../../concepts/reference-media/) and honors the [14-day window for new drafts](../../concepts/draft-mode/#task-id-validity). The v0.18.2 tag still checks drafts against a seven-day limit.
+- On ComfyUI 0.31 the updated editor sets the bit depth for [Image to UGC Video](../../templates/image-to-ugc-video/) automatically. With v0.18.2 or a direct API prompt on that core, set `CreateVideo.bit_depth` to the number `8`.
+- For [Seed Audio 1.5](../../nodes/seed-audio-1-5/) translation, the current source lets ModelArk detect the language and skips subtitle requests when you supply a custom SRT. With v0.18.2, leave `source_language` on `auto`.
+
 ## Seedance 2.6 Flash in v0.18.2
 
 - Collect pending results or save their task IDs before restarting ComfyUI. Reload the browser and choose **Seedance 2.6 Flash** in [Text to Video](../../nodes/seedance-2-5-text-to-video/), [First-Last-Frame to Video](../../nodes/seedance-2-5-first-last-frame/) or [Reference to Video](../../nodes/seedance-2-5-reference/).
@@ -82,7 +88,7 @@ Version **0.12.0** adds `1080p` and `4k` choices to [Seedance 2.5 Draft to Final
 - Restart ComfyUI and reload the browser after updating. Keep the draft node on **Seedance 2.5 Draft** at 480p, with a fixed seed.
 - Select `4k` on the final node to render the reviewed draft at 4K. Draft and final are separate billed tasks.
 - Keep the Seedance 2.5 endpoint override in Settings unchanged between draft and final. For pasted IDs, restore the endpoint that created the draft, or leave it empty if the draft used the model directly.
-- No new key, model ID or automatic paid retry is introduced. Draft IDs remain valid for seven days.
+- No new key, model ID or automatic paid retry is introduced. Version 0.12.0 applied a seven-day limit to drafts. [New draft IDs are valid for 14 days](../../concepts/draft-mode/#task-id-validity).
 
 ## OmniHuman avatar generation
 

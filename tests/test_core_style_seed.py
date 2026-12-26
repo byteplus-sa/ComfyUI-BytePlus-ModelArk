@@ -10,40 +10,29 @@ Needs a ComfyUI checkout and a Python env with torch and the BytePlus SDK:
 import asyncio
 import base64
 import importlib
-import inspect
 import io
 import json
 import os
 import sys
 import tempfile
-import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    PLUGIN_ROOT,
+    assert_matches_sdk as sdk_accepts,
+    isolate_credentials,
+    requires_comfyui,
+)
+
 WORKFLOW_DIR = os.path.join(PLUGIN_ROOT, "example_workflows")
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
 SEED_MAX = 2147483647
 SEED_TOOLTIP = "Seed controls whether the node should re-run; results are non-deterministic regardless of seed."
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     from comfy_api.latest import io as comfy_io
 
     constants = importlib.import_module(f"{PACKAGE_NAME}.nodes.constants")
@@ -61,10 +50,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -116,15 +102,6 @@ def option_children(schema_input, key):
 def load_workflow(name):
     with open(os.path.join(WORKFLOW_DIR, name), encoding="utf-8") as f:
         return json.load(f)
-
-
-def sdk_accepts(method, kwargs):
-    """Bind request kwargs to the real SDK method (a wrong name fails here, not only live)."""
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 def sine_audio(seconds=1.0, sample_rate=24000, channels=1):

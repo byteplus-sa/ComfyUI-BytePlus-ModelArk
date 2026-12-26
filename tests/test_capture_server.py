@@ -1,6 +1,7 @@
 import http.client
 import http.server
 import importlib.util
+import itertools
 import json
 import os
 import tempfile
@@ -156,12 +157,22 @@ class CaptureServerTests(unittest.TestCase):
         self.assertEqual(status, 403)
 
     def test_workflow_reads_require_origin_and_token(self):
-        for headers in ({}, {"Origin": self.server.allowed_origin}):
-            status, _, _ = self.request("GET", "/workflows/seedream.json", headers=headers)
-            self.assertEqual(status, 403)
-        status, _, body = self.request("GET", "/workflows/seedream.json", headers=self.authorized())
-        self.assertEqual(status, 200)
-        self.assertIsInstance(json.loads(body), dict)
+        valid = self.authorized()
+        for host, origin, token in itertools.product(
+            (None, "other.invalid"),
+            (None, "null", valid["Origin"]),
+            (None, "expired", valid["X-BytePlus-Capture-Token"]),
+        ):
+            headers = {"Host": host, "Origin": origin, "X-BytePlus-Capture-Token": token}
+            headers = {k: v for k, v in headers.items() if v is not None}
+            with self.subTest(host=host, origin=origin, token_supplied=token is not None):
+                status, _, body = self.request("GET", "/workflows/seedream.json", headers=headers)
+                if headers == valid:
+                    self.assertEqual(status, 200)
+                    self.assertIsInstance(json.loads(body), dict)
+                else:
+                    self.assertEqual(status, 403)
+                    self.assertEqual(body, b"")
 
     def test_duplicate_host_or_token_headers_are_rejected(self):
         for header, value in (

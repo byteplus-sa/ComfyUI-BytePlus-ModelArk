@@ -16,29 +16,15 @@ import os
 import stat
 import sys
 import tempfile
-import types
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
     from multidict import CIMultiDict
-
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
 
     credentials = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials")
     credentials_routes = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials_routes")
@@ -61,10 +47,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -882,6 +865,26 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         status, _ = await self.save({"credential": "endpoint", "endpoint": "seedance_2_5"})
         self.assertEqual(status, 400)
         self.assertEqual(credentials.get_setting("BYTEPLUS_SEEDANCE_2_5_ENDPOINT"), "ep-existing")
+
+    async def test_concurrent_endpoint_saves_cannot_assign_one_route_to_two_models(self):
+        # Both requests enter the write step before either update reaches disk.
+        barrier = threading.Barrier(2, timeout=10)
+        write = credentials.update_env_file
+
+        def simultaneous(updates):
+            barrier.wait()
+            return write(updates)
+
+        with mock.patch.object(credentials, "update_env_file", simultaneous):
+            responses = await asyncio.gather(
+                *(
+                    self.save({"credential": "endpoint", "endpoint": key, "value": "ep-shared"})
+                    for key in ("seedance_2_0", "seedance_2_5")
+                )
+            )
+        self.assertCountEqual((status for status, _ in responses), [200, 400])
+        routes = [model_endpoints.request_model_id(model) for model in model_endpoints.ENDPOINT_MODELS.values()]
+        self.assertEqual(routes.count("ep-shared"), 1)
 
     async def test_endpoint_environment_conflict_and_duplicate(self):
         os.environ["BYTEPLUS_SEEDANCE_2_0_ENDPOINT"] = "ep-env"

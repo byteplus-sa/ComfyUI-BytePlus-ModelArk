@@ -1,233 +1,105 @@
 import { app } from "../../../scripts/app.js";
 import { migrateMediaInputs } from "./byteplus_media_inputs.js";
-
-function isVueNodesEnabled() {
-    try {
-        const setting = app?.extensionManager?.setting;
-        if (typeof setting?.get === "function") {
-            return setting.get("Comfy.VueNodes.Enabled") === true;
-        }
-        const settings = app?.ui?.settings;
-        return settings?.getSettingValue?.("Comfy.VueNodes.Enabled", false) === true;
-    } catch {
-        return false;
-    }
-}
-
-// Root graph without triggering the "accessed before initialization" error
-// that app.rootGraph logs while the app is still starting.
-function getRootGraph() {
-    if ("rootGraphOrUndefined" in app) return app.rootGraphOrUndefined;
-    if (app.isGraphReady === false) return undefined;
-    return app.rootGraph ?? app.graph;
-}
+import { getRootGraph, isBytePlusNode, isVueNodesEnabled, VUE_NODES_SETTING } from "./byteplus_ui.js";
 
 function markDirty(node) {
-    const graph = node?.graph ?? getRootGraph();
-    graph?.setDirtyCanvas?.(true, true);
+    (node.graph ?? getRootGraph())?.setDirtyCanvas?.(true, true);
 }
 
-// The renderer can be switched without a reload, so the setting is read
-// whenever a rule is applied (and all rules re-run when it changes).
-const VUE_NODES_SETTING = "Comfy.VueNodes.Enabled";
-
-function isBytePlusNode(node) {
-    return typeof node?.comfyClass === "string" && node.comfyClass.startsWith("BytePlus");
-}
-
-// Every node in the root graph and in subgraph definitions.
-function allGraphNodes() {
-    const root = getRootGraph();
-    if (!root) return [];
-    const nodes = [...(root.nodes ?? root._nodes ?? [])];
-    const subgraphs = root.subgraphs;
-    if (subgraphs && typeof subgraphs.values === "function") {
-        for (const subgraph of subgraphs.values()) {
-            nodes.push(...(subgraph?.nodes ?? subgraph?._nodes ?? []));
-        }
-    }
-    return nodes;
-}
-
-/**
- * Widgets whose value changes drive visibility rules
- * @type {string[]}
- */
-const TARGET_WIDGETS = ['reasoning_mode'];
-
-/**
- * Extra space kept below the last widget
- * @type {number}
- */
-const BOTTOM_PADDING = 8;
-
-/**
- * Find a widget by name
- * @param {object} node - node instance
- * @param {string} name - widget name
- * @returns {object|null} the widget, or null
- */
-function findWidgetByName(node, name) {
-    if (!node.widgets) return null;
-    return node.widgets.find((w) =>
-        w.name === name || String(w.name || '').endsWith(`.${name}`)
-    );
+function findWidget(node, name) {
+    return node.widgets?.find(w => w.name === name || String(w.name || "").endsWith(`.${name}`));
 }
 
 function getWidgetBaseName(widget) {
-    return String(widget?.name || '').split('.').pop();
+    return String(widget?.name || "").split(".").pop();
 }
 
-/**
- * Whether an input with this name exists and is linked
- * @param {object} node - node instance
- * @param {string} name - widget name
- * @returns {boolean} true if linked
- */
-function isWidgetLinked(node, name) {
-    return node.inputs ? node.inputs.some((input) => input.name === name && input.link != null) : false;
-}
-
-/**
- * Whether this frontend has the widget visibility API (a `hidden` setter that
- * hides the widget on the canvas, in Vue nodes and in the side panel).
- * @param {object} widget - widget
- * @returns {boolean}
- */
+// Older Vue nodes ignore a plain hidden flag. Newer frontends expose a setter
+// which hides the widget in both renderers and the side panel.
 function hasVisibilityApi(widget) {
-    let proto = Object.getPrototypeOf(widget);
-    while (proto) {
+    for (let proto = Object.getPrototypeOf(widget); proto; proto = Object.getPrototypeOf(proto)) {
         const descriptor = Object.getOwnPropertyDescriptor(proto, "hidden");
         if (descriptor) return typeof descriptor.set === "function";
-        proto = Object.getPrototypeOf(proto);
     }
     return false;
 }
 
-function isHiddenWidget(widget) {
-    return widget?.hidden === true || widget?.type === "hidden";
-}
-
-/**
- * Show or hide a widget. Uses `widget.hidden`, which the canvas honours on all
- * supported frontends. Vue nodes only honour it on frontends with the
- * visibility API; on older ones the widget is disabled instead.
- * @param {object} node - node instance
- * @param {object} widget - target widget
- * @param {boolean} show - whether to show it
- * @returns {boolean} whether visibility changed
- */
-function toggleWidget(node, widget, show) {
-    if (!widget) return false;
-
-    // A widget whose input is linked is always shown (and re-shown when linked)
-    if (isWidgetLinked(node, widget.name)) show = true;
-
-    if (isVueNodesEnabled() && !hasVisibilityApi(widget)) {
-        // Nodes 2.0 on frontends without a visibility API: disable instead of hide.
-        let changed = setWidgetDisabled(widget, !show);
-        if (widget.hidden === true) {
-            widget.hidden = false;
-            changed = true;
-        }
-        if (changed) markDirty(node);
-        return changed;
-    }
-
-    // Clear a disable left over from Nodes 2.0 mode before hiding.
-    let changed = setWidgetDisabled(widget, false);
-    const hidden = !show;
-    if ((widget.hidden === true) !== hidden) {
-        widget.hidden = hidden;
-        changed = true;
-    }
-    return changed;
-}
-
-// Only ever undo a disable this extension applied.
+// Never enable an input disabled by the frontend or another extension.
 function setWidgetDisabled(widget, disabled) {
-    if (!disabled && !widget._byteplusDisabled) return false;
+    if (!widget._byteplusDisabled &&
+        (!disabled || widget.disabled || widget.options?.disabled || widget.inputEl?.disabled)) return false;
     const changed = widget.disabled !== disabled || widget.options?.disabled !== disabled;
     widget.disabled = disabled;
-    widget.options = widget.options || {};
+    widget.options ??= {};
     widget.options.disabled = disabled;
     if (widget.inputEl) widget.inputEl.disabled = disabled;
     widget._byteplusDisabled = disabled;
     return changed;
 }
 
-/**
- * Resize the node height, keeping any extra height the user added
- * @param {object} node - node instance
- * @param {number} [extraHeight=0] - extra height the user added manually
- */
-function updateNodeHeight(node, extraHeight = 0) {
-    if (isVueNodesEnabled()) return;
-    if (node.flags?.collapsed) return;
+// Only the last visible Classic widget gets the eight-pixel bottom margin.
+function applyBottomPadding(widgets) {
+    let last;
+    for (const widget of widgets) {
+        if (widget.hidden !== true && widget.type !== "hidden") last = widget;
+    }
+    let changed = false;
+    for (const widget of widgets) {
+        if (widget !== last && widget.hasBottomPadding) {
+            widget.computeSize = widget.origComputeSizeBeforePadding;
+            delete widget.origComputeSizeBeforePadding;
+            delete widget.hasBottomPadding;
+            changed = true;
+        }
+    }
+    if (!last || last.hasBottomPadding) return changed;
+    const original = last.computeSize;
+    last.origComputeSizeBeforePadding = original;
+    last.computeSize = function (...args) {
+        const [width, height] = original?.apply(this, args) ?? [0, 20];
+        return [width, height + 8];
+    };
+    last.hasBottomPadding = true;
+    return true;
+}
 
-    // Minimum required size
-    const size = node.computeSize();
-
-    // Add back the user's extra height
-    const targetHeight = size[1] + extraHeight;
-
-    node.setSize([node.size[0], targetHeight]);
+function updateReasoningEffort(node, mode) {
+    const effort = findWidget(node, "reasoning_effort");
+    if (!effort) return;
+    const vue = isVueNodesEnabled();
+    const resize = !vue && node.size && node.computeSize && !node.flags?.collapsed && !node._isConfiguring;
+    const extra = resize ? Math.max(0, node.size[1] - node.computeSize()[1]) : 0;
+    const linked = node.inputs?.some(input => input.name === effort.name && input.link != null);
+    const inactive = mode.value === "disabled" && !linked;
+    const disableOnly = vue && !hasVisibilityApi(effort);
+    let changed = setWidgetDisabled(effort, inactive && disableOnly);
+    const hidden = inactive && !disableOnly;
+    if ((effort.hidden === true) !== hidden) {
+        effort.hidden = hidden;
+        changed = true;
+    }
+    if (!vue && applyBottomPadding(node.widgets)) changed = true;
+    if (!changed) return;
+    if (resize) node.setSize([node.size[0], node.computeSize()[1] + extra]);
     markDirty(node);
 }
 
-/**
- * Add bottom padding to the last visible widget
- * @param {object} node - node instance
- * @returns {boolean} whether anything changed
- */
-function applyBottomPadding(node) {
-    if (isVueNodesEnabled()) return false;
-    if (!node.widgets) return false;
-
-    // 1. Find the last visible widget
-    let lastWidget = null;
-    for (let i = node.widgets.length - 1; i >= 0; i--) {
-        if (!isHiddenWidget(node.widgets[i])) {
-            lastWidget = node.widgets[i];
-            break;
-        }
-    }
-
-    let changed = false;
-
-    // 2. Remove padding added earlier to other widgets
-    node.widgets.forEach(w => {
-        if (w !== lastWidget && w.hasBottomPadding) {
-            w.computeSize = w.origComputeSizeBeforePadding;
-            delete w.origComputeSizeBeforePadding;
-            delete w.hasBottomPadding;
-            changed = true;
-        }
-    });
-
-    if (!lastWidget) return changed;
-
-    // 3. Pad the current last widget
-    if (!lastWidget.hasBottomPadding) {
-        if (!lastWidget.computeSize) {
-            // No computeSize: use a default guess
-            lastWidget.computeSize = () => [0, 20];
-        }
-
-        lastWidget.origComputeSizeBeforePadding = lastWidget.computeSize;
-        const originalMethod = lastWidget.computeSize;
-
-        lastWidget.computeSize = function (...args) {
-            const size = originalMethod.apply(this, args);
-            // Return a new array with the padding added to the height
-            return [size ? size[0] : 0, (size ? size[1] : 20) + BOTTOM_PADDING];
+// Chain callbacks so Vue's value store stays intact. Programmatic changes do
+// not fire callbacks, so also refresh after load and renderer or link changes.
+function refreshReasoning(node) {
+    if (node.comfyClass !== "BytePlusSeed") return;
+    const mode = findWidget(node, "reasoning_mode");
+    if (!mode) return;
+    if (!mode._byteplusWatcherInstalled) {
+        mode._byteplusWatcherInstalled = true;
+        const original = mode.callback;
+        mode.callback = function (...args) {
+            const result = original?.apply(this, args);
+            updateReasoningEffort(node, mode);
+            return result;
         };
-
-        lastWidget.hasBottomPadding = true;
-        changed = true;
     }
-
-    return changed;
+    updateReasoningEffort(node, mode);
 }
 
 // Nodes with a DynamicCombo input whose saved values need re-applying after load.
@@ -265,111 +137,70 @@ function restoreDynamicComboWidgetValues(node, values) {
     }
 }
 
-// DynamicCombo children are created after configure: restore their values,
-// re-install watchers once they exist, and keep the saved node size.
+// DynamicCombo children are created after configure. Keep the saved size.
 function refreshAfterConfigure(node, data) {
     const values = data?.widgets_values;
-    const restoreValues = () => {
-        if (DYNAMIC_COMBO_NODES.has(node.comfyClass) && Array.isArray(values) && values.length > 1) {
-            restoreDynamicComboWidgetValues(node, values);
-        }
+    const restore = DYNAMIC_COMBO_NODES.has(node.comfyClass) && Array.isArray(values) && values.length > 1;
+    const refresh = () => {
+        if (restore) restoreDynamicComboWidgetValues(node, values);
+        refreshReasoning(node);
     };
-    queueMicrotask(restoreValues);
+    if (restore) queueMicrotask(() => restoreDynamicComboWidgetValues(node, values));
+    if (restore || node.comfyClass === "BytePlusSeed") setTimeout(refresh, 0);
     setTimeout(() => {
-        restoreValues();
-        installWidgetWatchers(node);
-        applyAllWidgetRules(node);
-    }, 0);
-    setTimeout(() => {
-        restoreValues();
-        installWidgetWatchers(node);
-        applyAllWidgetRules(node);
+        refresh();
         if (Array.isArray(data?.size) && data.size.length >= 2) {
             node.setSize?.([data.size[0], data.size[1]]);
         }
     }, 120);
 }
 
-/**
- * Apply widget visibility rules
- * @param {object} node - node instance
- * @param {object} widget - widget that changed
- */
-function widgetLogic(node, widget) {
-    const widgetName = getWidgetBaseName(widget);
-    // Measure the extra height the user added before the layout changes, so it
-    // can be restored after resizing.
-    let extraHeight = 0;
-    if (!isVueNodesEnabled() && node.size && node.computeSize && !node.flags?.collapsed) {
-        extraHeight = Math.max(0, node.size[1] - node.computeSize()[1]);
-    }
-
-    let shouldResize = false;
-
-    // BytePlus LLM: effort only applies while thinking is on
-    if (node.comfyClass === "BytePlusSeed" && widgetName === 'reasoning_mode') {
-        const isThinkingEnabled = widget.value !== "disabled";
-        const effortWidget = findWidgetByName(node, 'reasoning_effort');
-        if (toggleWidget(node, effortWidget, isThinkingEnabled)) shouldResize = true;
-    }
-
-    const paddingChanged = applyBottomPadding(node);
-
-    // Skip resizing while loading a workflow so the saved size is kept
-    if (node._isConfiguring) return;
-
-    if (shouldResize || paddingChanged) {
-        updateNodeHeight(node, extraHeight);
-    }
-}
-
-function getWatchedWidgets(node) {
-    return (node.widgets || []).filter(w => TARGET_WIDGETS.includes(getWidgetBaseName(w)));
-}
-
-/**
- * Re-evaluate every visibility rule, e.g. after values were set by code
- * (workflow load, DynamicCombo restore), which does not fire widget callbacks.
- */
-function applyAllWidgetRules(node) {
-    getWatchedWidgets(node).forEach(w => widgetLogic(node, w));
-}
-
-/**
- * Re-run the visibility rules when a watched widget changes. Chains
- * widget.callback, which both the canvas and Vue nodes call on user edits.
- * (Redefining widget.value would bypass the frontend's widget value store.)
- */
-function installWidgetWatchers(node) {
-    getWatchedWidgets(node).forEach(w => {
-        if (w._byteplusWatcherInstalled) return;
-        w._byteplusWatcherInstalled = true;
-        widgetLogic(node, w);
-
-        const originalCallback = w.callback;
-        w.callback = function (...args) {
-            const result = originalCallback?.apply(this, args);
-            widgetLogic(node, w);
-            return result;
-        };
-    });
-}
-
-// Re-apply every rule after the renderer is switched, so widgets disabled in
-// Nodes 2.0 (or hidden on the canvas) get the other mode's treatment.
 function onRendererChanged() {
     setTimeout(() => {
-        for (const node of allGraphNodes()) {
-            if (isBytePlusNode(node)) applyAllWidgetRules(node);
+        const root = getRootGraph();
+        if (!root) return;
+        for (const graph of [root, ...(root.subgraphs?.values?.() ?? [])]) {
+            for (const node of graph.nodes ?? graph._nodes ?? []) refreshReasoning(node);
         }
     }, 150);
+}
+
+// Core 0.31 reads bit_depth as an integer. The UGC template's later
+// auto/sRGB setting means 8-bit. Leave other CreateVideo graphs alone.
+let integerVideoDepth = false;
+
+function restoreVoiceoverDepth(graph) {
+    const videos = graph?.nodes?.filter(({ type, widgets_values: values }) =>
+        type === "CreateVideo" && values?.[1] === "auto" && values[2] === "sRGB" && values[3] === "none");
+    if (!videos?.length) return;
+    const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+    const links = new Map((graph.links ?? []).map(link =>
+        Array.isArray(link) ? [link[0], link[1]] : [link.id, link.origin_id]));
+    function source(node, name) {
+        const id = node.inputs?.find(input => input.name === name)?.link;
+        return id == null ? undefined : nodes.get(links.get(id));
+    }
+    for (const video of videos) {
+        const frames = source(video, "images");
+        if (frames?.type === "GetVideoComponents" && frames === source(video, "fps") &&
+            source(frames, "video")?.type === "BytePlusSeedance2Reference" &&
+            source(video, "audio")?.type === "BytePlusSeedTTS" &&
+            !video.inputs.some(input => input.name === "bit_depth" && input.link != null)) {
+            video.widgets_values[1] = 8;
+        }
+    }
 }
 
 app.registerExtension({
     name: "ComfyUI.BytePlus.DynamicWidgets",
 
+    beforeRegisterNodeDef(_nodeType, data) {
+        if (data.name === "CreateVideo") integerVideoDepth = data.input?.optional?.bit_depth?.[0] === "INT";
+    },
+
     beforeConfigureGraph(graphData) {
         migrateMediaInputs(graphData);
+        if (integerVideoDepth) restoreVoiceoverDepth(graphData);
     },
 
     async setup() {
@@ -378,28 +209,28 @@ app.registerExtension({
 
     nodeCreated(node) {
         if (!isBytePlusNode(node)) return;
-
-        // Wrap configure to know when a workflow is being loaded
         const origConfigure = node.configure;
         node.configure = function (data) {
             this._isConfiguring = true;
-            const r = origConfigure ? origConfigure.apply(this, arguments) : undefined;
-            refreshAfterConfigure(this, data);
-            delete this._isConfiguring;
-            return r;
+            try {
+                const result = origConfigure?.apply(this, arguments);
+                refreshAfterConfigure(this, data);
+                return result;
+            } finally {
+                delete this._isConfiguring;
+            }
         };
 
-        // A widget converted to a linked input is never hidden, so re-evaluate
-        // the rules when links change.
+        if (node.comfyClass !== "BytePlusSeed") return;
         const onConnectionsChange = node.onConnectionsChange;
         node.onConnectionsChange = function () {
-            const r = onConnectionsChange ? onConnectionsChange.apply(this, arguments) : undefined;
-            if (!this._isConfiguring) applyAllWidgetRules(this);
-            return r;
+            const result = onConnectionsChange?.apply(this, arguments);
+            if (!this._isConfiguring) refreshReasoning(this);
+            return result;
         };
 
-        installWidgetWatchers(node);
-        setTimeout(() => installWidgetWatchers(node), 0);
-        setTimeout(() => installWidgetWatchers(node), 120);
+        refreshReasoning(node);
+        setTimeout(() => refreshReasoning(node), 0);
+        setTimeout(() => refreshReasoning(node), 120);
     }
 });

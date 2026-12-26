@@ -15,33 +15,26 @@ import json
 import os
 import socket
 import sys
-import time
 import types
 import unittest
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 from fractions import Fraction
+from itertools import permutations
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    PLUGIN_ROOT,
+    assert_matches_sdk,
+    isolate_credentials,
+    requires_comfyui,
+)
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
+    import comfy.model_management
 
     models_config = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
     executor = importlib.import_module(f"{PACKAGE_NAME}.nodes.executor")
@@ -55,10 +48,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -70,6 +60,7 @@ ASSET_ENV_KEYS = (
     "BYTEPLUS_SESSION_TOKEN",
 )
 EXTRAS = ["generation_count", "non_blocking"]
+ASSET_CONSUMERS = {"BytePlusSeedance2FirstLastFrame", "BytePlusSeedance2Reference"}
 SEEDANCE26_IDS = {
     "Seedance 2.6": "dreamina-seedance-2-6-261215",
     "Seedance 2.6 Flash": "dreamina-seedance-2-6-flash-261215",
@@ -85,17 +76,6 @@ MODEL_LABELS = [
 ]
 SEEDANCE_TEXT = ["prompt", "resolution", "ratio", "duration", "generate_audio"]
 REFERENCE_TAIL = ["reference_images", "reference_videos", "reference_audios", "reference_assets"]
-
-
-def assert_matches_sdk(method, kwargs):
-    """Bind request kwargs to the real SDK signature (fakes alone accept anything)."""
-    import inspect
-
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 def v1_inputs(node_cls):
@@ -251,6 +231,32 @@ class GatherCancellingTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertCountEqual(log, ["a cancelled", "b cancelled"])
 
+    async def test_failed_batch_construction_never_starts_the_earlier_paid_jobs(self):
+        create = mock.AsyncMock()
+
+        def jobs():
+            yield create()
+            raise ValueError("invalid next reference")
+
+        with self.assertRaises(ValueError):
+            await nodes_shared.gather_cancelling(jobs())
+        await asyncio.sleep(0)
+        create.assert_not_awaited()
+
+    async def test_stop_is_checked_on_fast_completion_and_while_all_children_wait(self):
+        mm = comfy.model_management
+        self.addCleanup(mm.interrupt_current_processing, False)
+        for stalled in (False, True):
+            mm.interrupt_current_processing(False)
+
+            async def work(stalled=stalled):
+                mm.interrupt_current_processing()
+                if stalled:
+                    await asyncio.Event().wait()
+
+            with self.subTest(stalled=stalled), self.assertRaises(mm.InterruptProcessingException):
+                await asyncio.wait_for(nodes_shared.gather_cancelling([work()], return_exceptions=True), 3)
+
     async def test_other_errors_are_returned_when_collecting(self):
         async def fails():
             raise ValueError("boom")
@@ -334,11 +340,11 @@ class SchemaTests(unittest.TestCase):
             nodes_seedance2.BytePlusSeedance2TextToVideo: (["model", "seed", "watermark"], EXTRAS),
             nodes_seedance2.BytePlusSeedance2FirstLastFrame: (
                 ["model", "seed", "watermark"],
-                ["first_frame", "last_frame", "first_frame_asset_id", "last_frame_asset_id", *EXTRAS],
+                ["first_frame", "last_frame", "first_frame_asset_id", "last_frame_asset_id", *EXTRAS, "project_name"],
             ),
             nodes_seedance2.BytePlusSeedance2Reference: (
                 ["model", "seed", "watermark"],
-                ["reference_images", "reference_videos", "reference_audios", *EXTRAS],
+                ["reference_images", "reference_videos", "reference_audios", *EXTRAS, "project_name"],
             ),
             nodes_seedance2.BytePlusSeedanceDraftToFinal: (
                 ["draft_task_id", "watermark"],
@@ -353,6 +359,9 @@ class SchemaTests(unittest.TestCase):
                 for name in EXTRAS:
                     spec = (req.get(name) or opt.get(name))[1]
                     self.assertTrue(spec.get("advanced"), name)
+                if node_cls.NODE_ID in ASSET_CONSUMERS:
+                    kind, project = opt["project_name"]
+                    self.assertEqual((kind, project["default"], project["advanced"]), ("STRING", "default", True))
                 self.assertTrue((req.get("watermark") or opt.get("watermark"))[1].get("advanced"))
 
     def test_seed_is_core_seed_widget(self):
@@ -738,6 +747,8 @@ class SchemaTests(unittest.TestCase):
 
         for ours_cls, core_cls in pairs:
             _i, req, opt = v1_inputs(ours_cls)
+            if ours_cls.NODE_ID in ASSET_CONSUMERS:
+                self.assertEqual(opt.pop("project_name")[0], "STRING")
             moved = set(REFERENCE_TAIL[:3]) if ours_cls is nodes_seedance2.BytePlusSeedance2Reference else set()
             ours = {**req, **opt}
             core_info = core_cls.GET_NODE_INFO_V1()
@@ -865,6 +876,9 @@ class TemplateSchemaTests(unittest.TestCase):
             checked.add(node["type"])
             label = node["widgets_values"][0] if node["type"] != "BytePlusSeedanceDraftToFinal" else None
             expected = self.frontend_order(node_cls, label)
+            if node["type"] in ASSET_CONSUMERS:
+                # Existing templates omit only the new trailing optional widget.
+                self.assertEqual(expected.pop(), ("project_name", "STRING"))
             inputs = [i for i in node["inputs"] if not i["name"].startswith("model.reference_")]
             self.assertEqual([i["name"] for i in inputs], [name for name, _type in expected], node["type"])
             for item, (_name, type_) in zip(inputs, expected, strict=True):
@@ -1158,6 +1172,34 @@ class TextToVideoTests(_ExecutorHarness):
             await self.run_node(self.T2V, model=self.model("Seedance 2.5 Flash"), seed=1, prompt=linked)
         self.assertEqual(self.submitted, [])
 
+    async def test_non_blocking_requeue_waits_for_media_delivery_before_forgetting_accepted_tasks(self):
+        model = self.model("Seedance 2.5 Flash")
+        for error in (comfy.model_management.InterruptProcessingException, asyncio.CancelledError, OSError):
+            with self.subTest(error=error):
+                nodes_video.NON_BLOCKING_TASK_CACHE.clear()
+                before = len(self.submitted)
+                first = await self.run_node(self.T2V, model=model, seed=1)
+                (tid,) = json.loads(first.args[3])["task_ids"]
+                self.task_lookups[tid] = SimpleNamespace(
+                    id=tid, status="succeeded", content=SimpleNamespace(video_url="https://storage.example/paid.mp4")
+                )
+                with mock.patch.object(nodes_video, "download_video_to_temp", side_effect=error()):
+                    if error is OSError:
+                        result = await self.run_node(self.T2V, model=model, seed=2)
+                        self.assertIsInstance(result.args[0], ExecutionBlocker)
+                    else:
+                        with self.assertRaises(error):
+                            await self.run_node(self.T2V, model=model, seed=2)
+                with (
+                    mock.patch.object(nodes_video, "download_video_to_temp", return_value="paid.mp4"),
+                    mock.patch.object(nodes_video, "extract_last_frame_tensor", return_value=image(16, 16)),
+                ):
+                    result = await self.run_node(self.T2V, model=model, seed=3)
+                self.assertEqual(len(self.submitted), before + 1)
+                self.assertEqual([t["id"] for t in json.loads(result.args[3])], [tid])
+                self.assertEqual(len(result.args[0]), 1)
+                self.assertFalse(nodes_video.NON_BLOCKING_TASK_CACHE)
+
     async def test_flash_non_blocking_rerun_collects_the_existing_task(self):
         model = self.model("Seedance 2.5 Flash")
         first = await self.run_node(self.T2V, model=model, seed=1)
@@ -1281,6 +1323,66 @@ class TextToVideoTests(_ExecutorHarness):
 
 
 @requires_comfyui
+class AssetProjectTests(_ExecutorHarness):
+    def setUp(self):
+        super().setUp()
+        self.client.asset_credentials = {"access_key": "AK", "secret_key": "SK"}
+        self.lookup = mock.Mock(return_value={"Status": "Active", "AssetType": "Image"})
+        library = mock.patch.object(nodes_assets, "AssetLibrary", return_value=SimpleNamespace(call=self.lookup))
+        library.start()
+        self.addCleanup(library.stop)
+
+    def consumers(self, include_last):
+        model = {"model": "Seedance 2.5", "prompt": "walk", "resolution": "720p", "duration": 4, "generate_audio": True}
+        frames = {"first_frame_asset_id": "asset-first"}
+        assets = {"asset_1": "asset-first"}
+        if include_last:
+            frames["last_frame_asset_id"] = assets["asset_2"] = "asset://asset-last"
+        yield nodes_seedance2.BytePlusSeedance2FirstLastFrame, {"model": model, **frames}
+        yield nodes_seedance2.BytePlusSeedance2Reference, {"model": {**model, "reference_assets": assets}}
+
+    async def test_project_scopes_every_lookup_without_changing_paid_request(self):
+        for node, inputs in self.consumers(include_last=True):
+            baseline = None
+            for kwargs, expected in (
+                ({}, "default"),
+                ({"project_name": None}, "default"),
+                ({"project_name": ""}, "default"),
+                ({"project_name": " \t "}, "default"),
+                ({"project_name": " team-a "}, "team-a"),
+                ({"project_name": "team-b"}, "team-b"),
+            ):
+                with self.subTest(node=node.NODE_ID, project=kwargs):
+                    nodes_video.NON_BLOCKING_TASK_CACHE.clear()
+                    self.lookup.reset_mock()
+                    before = len(self.submitted)
+                    await self.run_node(node, **inputs, **kwargs)
+                    self.assertCountEqual(
+                        self.lookup.call_args_list,
+                        [
+                            mock.call("GetAsset", {"Id": key, "ProjectName": expected})
+                            for key in ("asset-first", "asset-last")
+                        ],
+                    )
+                    self.assertEqual(len(self.submitted), before + 1)
+                    if baseline is None:
+                        baseline = self.submitted[-1]
+                        self.assertNotIn("project_name", baseline)
+                        self.assertNotIn("ProjectName", baseline)
+                    self.assertEqual(self.submitted[-1], baseline)
+
+    async def test_denied_project_never_retries_in_default_or_submits(self):
+        self.lookup.side_effect = nodes_assets.AssetApiError("AccessDenied", status=403)
+        for node, inputs in self.consumers(include_last=False):
+            with self.subTest(node=node.NODE_ID):
+                self.lookup.reset_mock()
+                with self.assertRaisesRegex(nodes_assets.AssetApiError, "AccessDenied"):
+                    await self.run_node(node, **inputs, project_name=" team-a ")
+                self.lookup.assert_called_once_with("GetAsset", {"Id": "asset-first", "ProjectName": "team-a"})
+                self.assertEqual(self.submitted, [])
+
+
+@requires_comfyui
 class FirstLastFrameTests(_ExecutorHarness):
     def setUp(self):
         super().setUp()
@@ -1297,6 +1399,21 @@ class FirstLastFrameTests(_ExecutorHarness):
 
     def frames(self):
         return [item for item in self.submitted[0]["content"] if item["type"] == "image_url"]
+
+    async def test_unbatched_frames_match_the_single_image_batch(self):
+        # The frame validator accepts both HWC and BHWC. Neither must turn a
+        # single image into its first scanline during resize or JPEG encoding.
+        for model in ("Seedance 2.0", "Seedance 2.5", "Seedance 2.6 Flash"):
+            with self.subTest(model=model):
+                picture = image(640, 480)
+                encoded = []
+                for frame in (picture, picture[0]):
+                    nodes_video.NON_BLOCKING_TASK_CACHE.clear()
+                    self.submitted.clear()
+                    await self.run_node(self.FLF, model=self.model(model, resolution="480p"), seed=1, first_frame=frame)
+                    encoded.append(self.frames()[0]["image_url"]["url"])
+                self.assertEqual(data_uri_size(encoded[1]), data_uri_size(encoded[0]))
+                self.assertEqual(encoded[1], encoded[0])
 
     async def test_seedance20_local_frames_are_presized_and_adaptive(self):
         await self.run_node(
@@ -1478,6 +1595,57 @@ class ReferenceTests(_ExecutorHarness):
                 values["output_format"] = "mp4"
         values.update(overrides)
         return values
+
+    async def test_expiring_upload_urls_do_not_replace_a_pending_reference_task(self):
+        def clip(data):
+            video = nodes_video.VideoFromFile(io.BytesIO(data))
+            video.get_dimensions = lambda: (1280, 720)
+            video.get_duration = lambda: 4
+            video.get_frame_rate = lambda: Fraction(24)
+            return video
+
+        async def queue(*contents):
+            videos = {f"video_{i + 1}": clip(data) for i, data in enumerate(contents)}
+            model = self.model(task_type="reference", reference_videos=videos)
+            result = await self.run_node(self.REF, model=model, seed=1)
+            return json.loads(result.args[3])["task_ids"][0]
+
+        for index, pair in enumerate(((b"a", b"b"), (b"b", b"a"), (b"b", b"c")), 1):
+            tid = await queue(*pair)
+            self.assertEqual(len(self.submitted), index)
+            self.task_lookups[tid] = SimpleNamespace(id=tid, status="queued")
+            nodes_video.COMFY_VIDEO_UPLOAD_CACHE.clear()
+            self.assertEqual(await queue(*pair), tid)
+            self.assertEqual(len(self.submitted), index)
+            self.assertEqual(len(self.uploads), 2 * index)
+            wire = self.submitted[-1]["content"]
+            self.assertEqual(
+                [x["video_url"]["url"] for x in wire if x["type"] == "video_url"],
+                [f"https://storage.example/ref-{n}.mp4" for n in (2 * index - 1, 2 * index)],
+            )
+
+        # A failed upload for a different request cannot invalidate the paid handle.
+        with mock.patch.object(nodes_video, "upload_video_to_comfy_storage", side_effect=OSError()):
+            with self.assertRaises(nodes_shared.BytePlusException):
+                await queue(b"changed", b"clip")
+        self.assertEqual(await queue(*pair), tid)
+        with mock.patch.object(nodes_video.BytePlusVideoBase, "_build_comfy_video_upload_cache_key", return_value=None):
+            with self.assertRaisesRegex(nodes_shared.BytePlusException, tid):
+                await queue(*pair)
+        self.assertEqual(await queue(*pair), tid)
+        self.assertEqual(len(self.submitted), 3)
+
+    async def test_requeue_preserves_user_supplied_video_urls_as_request_inputs(self):
+        for idx, url in enumerate(("https://cdn.example/one.mp4", "https://cdn.example/two.mp4"), 1):
+            model = self.model(task_type="reference", reference_assets={"asset_1": url})
+            result = await self.run_node(self.REF, model=model, seed=1)
+            (tid,) = json.loads(result.args[3])["task_ids"]
+            self.task_lookups[tid] = SimpleNamespace(id=tid, status="queued")
+            again = await self.run_node(self.REF, model=model, seed=2)
+            self.assertEqual(json.loads(again.args[3])["task_ids"], [tid])
+            self.assertEqual(len(self.submitted), idx)
+            self.assertEqual(self.submitted[-1]["content"][-1]["video_url"]["url"], url)
+        self.assertFalse(self.uploads)
 
     async def test_seedance25_reference_supports_4k(self):
         await self.run_node(
@@ -2064,6 +2232,44 @@ class ReferenceTests(_ExecutorHarness):
                     await self.run_node(self.REF, model=model, seed=1)
                 self.assertIn(message, str(ctx.exception))
 
+    async def test_combined_duration_is_inclusive_to_one_frame_or_sample(self):
+        import torch
+
+        # The limits include a 0.2s container tolerance. Derive endpoints in
+        # integer frames or samples to avoid asserting the same floating-point sum.
+        for model, first, limit in (("Seedance 2.0", 60, 380), ("Seedance 2.5", 52, 755)):
+            for kind, scale in (("video", 1), ("audio", 640)):
+                for delta in (-1, 0, 1):
+                    nodes_video.NON_BLOCKING_TASK_CACHE.clear()
+                    self.submitted.clear()
+                    self.uploads.clear()
+                    lengths = (first * scale, (limit - first) * scale + delta)
+                    with self.subTest(model=model, kind=kind, delta=delta):
+                        if kind == "video":
+                            inputs = {
+                                "reference_videos": {
+                                    f"video_{i}": FakeVideo(fps=25, duration=n / 25) for i, n in enumerate(lengths, 1)
+                                }
+                            }
+                        else:
+                            inputs = {
+                                "reference_videos": {"video_1": FakeVideo()},
+                                "reference_audios": {
+                                    f"audio_{i}": {"waveform": torch.zeros(1, 1, n), "sample_rate": 16000}
+                                    for i, n in enumerate(lengths, 1)
+                                },
+                            }
+                        request = self.model(model, **inputs)
+                        if delta > 0:
+                            with self.assertRaisesRegex(
+                                nodes_shared.BytePlusException, f"Total reference {kind} duration"
+                            ):
+                                await self.run_node(self.REF, model=request, seed=1)
+                            self.assertFalse(self.uploads)
+                        else:
+                            await self.run_node(self.REF, model=request, seed=1)
+                        self.assertEqual(len(self.submitted), int(delta <= 0))
+
     async def test_reference_media_minimum_is_two_seconds(self):
         """BytePlus: reference videos and audios must be at least 2 s long."""
         self.assertEqual(nodes_seedance2.REF_MEDIA_MIN_DURATION, 2.0)
@@ -2149,8 +2355,11 @@ class ReferenceTests(_ExecutorHarness):
                     self.assertEqual(request["model"], SEEDANCE26_IDS[label])
 
     async def test_seedance26_validates_linked_reference_controls_before_upload(self):
-        for label in SEEDANCE26_IDS:
+        for label in ("Seedance 2.5", "Seedance 2.5 Flash", *SEEDANCE26_IDS):
             for fields in (
+                {"resolution": "144p"},
+                {"task_type": 0},
+                {"task_type": ["edit"]},
                 {"task_type": "unknown"},
                 {"task_type": ""},
                 {"task_type": False},
@@ -2359,6 +2568,66 @@ class DraftToFinalTests(_ExecutorHarness):
             [request["content"][0]["draft_task"]["id"] for request in self.submitted], ["cgt-a", "cgt-b"]
         )
 
+    async def test_draft_expiry_depends_on_creation_time_not_the_lookup_date(self):
+        change = datetime(2026, 10, 28, 2, tzinfo=timezone.utc).timestamp()
+        for offset, days in ((-1, 7), (0, 14), (1, 14)):
+            created = int(change + offset)
+            self.draft("dreamina-seedance-2-5-260628", "cgt-window", created_at=created)
+            expires = created + days * 86400
+            for delta in (-1, 0, 1):
+                with (
+                    self.subTest(created=created, delta=delta),
+                    mock.patch.object(nodes_seedance2.time, "time", return_value=expires + delta),
+                ):
+                    if delta < 0:
+                        _, _, task = await nodes_seedance2.describe_drafts(self.client, ["cgt-window"])
+                        self.assertEqual(task.id, "cgt-window")
+                    else:
+                        with self.assertRaisesRegex(nodes_shared.BytePlusException, f"{days} days"):
+                            await nodes_seedance2.describe_drafts(self.client, ["cgt-window"])
+
+    async def test_invalid_draft_ids_stop_the_entire_batch_before_lookup(self):
+        tasks = self.client.ark.content_generation.tasks
+        with mock.patch.object(tasks, "get", wraps=tasks.get) as lookup:
+            for invalid in (
+                "..",
+                ".",
+                "/bad",
+                "draft#fragment",
+                "https://example.org/?signature=private",
+                "a b",
+                "x%2Fy",
+            ):
+                with self.subTest(invalid=invalid):
+                    with self.assertRaises(nodes_shared.BytePlusException) as caught:
+                        await self.run_node(self.D2F, draft_task_id=f"cgt-first,{invalid}")
+                    self.assertNotIn("signature=private", str(caught.exception))
+            lookup.assert_not_called()
+        self.assertFalse(self.submitted)
+
+    async def test_malformed_draft_metadata_cannot_authorize_a_paid_final(self):
+        secret = "https://example.org/?signature=private"
+        self.client.api_key = "draft-credential"
+        echo = f"echo-{self.client.api_key}"
+        cases = {
+            "status": (None, "", 5, secret),
+            "draft": (0, "false"),
+            "created_at": (True, float("nan"), float("inf"), 10**400, "invalid"),
+            "output_format": (secret, ["mov"]),
+            "model": (secret, echo),
+            "draft_task_id": (secret, echo),
+        }
+        for field, values in cases.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    task = self.draft("dreamina-seedance-2-5-260628", "cgt-test")
+                    setattr(task, field, value)
+                    with self.assertRaises(nodes_shared.BytePlusException) as caught:
+                        await self.run_node(self.D2F, draft_task_id="cgt-test")
+                    self.assertNotIn("signature=private", str(caught.exception))
+                    self.assertNotIn(self.client.api_key, str(caught.exception))
+                    self.assertFalse(self.submitted)
+
     async def test_pending_4k_final_is_collected_without_resubmission(self):
         self.draft("dreamina-seedance-2-5-260628", resolution="480p")
         await self.run_node(self.D2F, draft_task_id="cgt-draft-1", resolution="4k")
@@ -2399,11 +2668,13 @@ class DraftToFinalTests(_ExecutorHarness):
         self.assertEqual(self.submitted[0]["model"], "dreamina-seedance-2-5-260627")
 
     async def test_single_draft_rejects_an_out_of_range_billed_count_before_lookup(self):
-        with (
-            mock.patch.object(nodes_seedance2, "describe_drafts") as lookup,
-            self.assertRaisesRegex(nodes_seedance2.BytePlusException, "generation_count"),
-        ):
-            await self.run_node(self.D2F, draft_task_id="cgt-draft", generation_count=17)
+        with mock.patch.object(nodes_seedance2, "describe_drafts") as lookup:
+            for count in (-1, 0, 1.5, 17, True, "many"):
+                with (
+                    self.subTest(count=count),
+                    self.assertRaisesRegex(nodes_seedance2.BytePlusException, "generation_count"),
+                ):
+                    await self.run_node(self.D2F, draft_task_id="cgt-draft", generation_count=count)
         lookup.assert_not_awaited()
         self.assertFalse(self.submitted)
 
@@ -2419,6 +2690,21 @@ class DraftToFinalTests(_ExecutorHarness):
                 [{"type": "draft_task", "draft_task": {"id": "cgt-b"}}],
             ],
         )
+
+    async def test_draft_batch_never_substitutes_another_version_or_task(self):
+        current = "dreamina-seedance-2-5-260628"
+        for models in permutations((current, "dreamina-seedance-2-5-260627")):
+            self.draft(models[0], "cgt-a")
+            self.draft(models[1], "cgt-b")
+            with self.assertRaises(nodes_shared.BytePlusException):
+                await self.run_node(self.D2F, draft_task_id="cgt-a\ncgt-b")
+        for task_id in ("cgt-a", "cgt-b"):
+            self.draft(current, "cgt-a")
+            self.draft(current, "cgt-b")
+            self.task_lookups[task_id].id = "other"
+            with self.assertRaises(nodes_shared.BytePlusException):
+                await self.run_node(self.D2F, draft_task_id="cgt-a\ncgt-b")
+        self.assertEqual(self.submitted, [])
 
     async def test_mixed_endpoint_and_catalog_drafts_are_rejected_before_submission(self):
         with mock.patch.dict(os.environ, {"BYTEPLUS_SEEDANCE_2_5_ENDPOINT": "ep-draft"}):
@@ -2437,7 +2723,7 @@ class DraftToFinalTests(_ExecutorHarness):
         self.draft("seedance-1-5-pro-251215", "cgt-15")
         self.draft("dreamina-seedance-2-5-premium-260915", "cgt-premium")
         self.task_lookups["cgt-missing"] = RuntimeError("ResourceNotFound: task not found")
-        # `draft` is only documented for 1.5 Pro: a task without it is still checked.
+        # Older responses can omit the draft flag. Check final IDs and resolution too.
         final = self.draft("dreamina-seedance-2-5-260628", "cgt-final")
         del final.draft
         final.draft_task_id = "cgt-ok"
@@ -2446,7 +2732,10 @@ class DraftToFinalTests(_ExecutorHarness):
         del not_480p.draft
         not_480p.resolution = "720p"
         old = self.draft("dreamina-seedance-2-5-260628", "cgt-old")
-        old.created_at = time.time() - 8 * 24 * 3600
+        old.created_at = datetime(2026, 10, 20, tzinfo=timezone.utc).timestamp()
+        clock = mock.patch.object(nodes_seedance2.time, "time", return_value=old.created_at + 8 * 86400)
+        clock.start()
+        self.addCleanup(clock.stop)
         cases = [
             ("cgt-final", "is a final video rendered from draft cgt-ok"),
             ("cgt-720p", "is not a draft"),

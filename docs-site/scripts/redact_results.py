@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
 Mask account-specific IDs (asset IDs, group IDs, task IDs) in the result images of the live run
-and collapse empty video areas. Run after scripts/import_evidence.py (which overwrites the images).
+and collapse empty video areas. The importer runs the same processing on fresh panels.
 
   ~/ComfyUI-Installs/ComfyUI/ComfyUI/.venv/bin/python scripts/redact_results.py
 
 Each rule: image slug, box (x0, y0, x1, y1) of the line to replace, text to draw instead.
 """
 
+import hashlib
 import io
-import os
+import json
 import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageDraw, ImageFont
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-ASSETS = os.path.join(os.path.dirname(HERE), "src", "assets", "templates")
-FONT = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 19)
+SITE = Path(__file__).resolve().parents[1]
 
 RULES = {
     "video-and-audio-assets": [
@@ -43,6 +43,8 @@ COLLAPSE = {"vcube-video-enhance", "video-smoothness-enhance", "virtual-portrait
 
 def collapse_empty(im, min_run=90, keep=14):
     """Cut runs of empty (single colour) rows, such as video frames that did not render."""
+    from PIL import Image
+
     px = im.load()
     w, h = im.size
     bg = px[w - 3, h // 2]
@@ -67,16 +69,26 @@ def collapse_empty(im, min_run=90, keep=14):
     return out
 
 
-def add_frames(im, slug, count=3, width=440):
+def add_frames(im, clip, count=3, width=440):
     """Append frames of the sample clip (public/media/<slug>.mp4) where the run's panel had none to show."""
-    clip = os.path.join(os.path.dirname(ASSETS), "..", "..", "public", "media", f"{slug}.mp4")
-    clip = os.path.normpath(clip)
-    if not os.path.exists(clip):
-        return im
+    from PIL import Image
+
     duration = float(
         subprocess.run(
-            ["/opt/homebrew/bin/ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip],
+            [
+                "/opt/homebrew/bin/ffprobe",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                clip,
+            ],
             capture_output=True,
+            check=True,
             text=True,
         ).stdout.strip()
         or 0
@@ -89,6 +101,8 @@ def add_frames(im, slug, count=3, width=440):
                 "/opt/homebrew/bin/ffmpeg",
                 "-v",
                 "error",
+                "-protocol_whitelist",
+                "file",
                 "-ss",
                 f"{t:.2f}",
                 "-i",
@@ -104,6 +118,7 @@ def add_frames(im, slug, count=3, width=440):
                 "-",
             ],
             capture_output=True,
+            check=True,
         ).stdout
         if raw:
             frames.append(Image.open(io.BytesIO(raw)).convert("RGB"))
@@ -120,18 +135,100 @@ def add_frames(im, slug, count=3, width=440):
     return out
 
 
-FRAMES = {"vcube-video-enhance", "video-smoothness-enhance", "virtual-portrait-new-asset", "seedance-video-extension"}
+PANELS = set(RULES) | COLLAPSE
 
-for slug in sorted(set(RULES) | COLLAPSE):
-    path = os.path.join(ASSETS, f"{slug}-result.webp")
-    im = Image.open(path).convert("RGB")
-    draw = ImageDraw.Draw(im)
-    for (x0, y0, x1, y1), text in RULES.get(slug, []):
-        draw.rectangle((x0, y0, x1, y1), fill=im.getpixel((x1 + 4, y0 + 2)))
-        draw.text((x0, y0 + 1), text, font=FONT, fill=(255, 255, 255))
+
+def render_panel(src, dst, slug, clip=None, max_width=None):
+    """Render from the original pixels before the sole WebP encode."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    with Image.open(src) as source:
+        im = source.convert("RGB")
+    if max_width and im.width > max_width:
+        im = im.resize((max_width, max(1, round(im.height * max_width / im.width))), Image.LANCZOS)
+    if slug in RULES:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 19)
+        draw = ImageDraw.Draw(im)
+        for (x0, y0, x1, y1), text in RULES[slug]:
+            if x1 + 4 >= im.width or y1 > im.height:
+                raise ValueError(f"Check {slug} redaction coordinates against the new layout")
+            draw.rectangle((x0, y0, x1, y1), fill=im.getpixel((x1 + 4, y0 + 2)))
+            draw.text((x0, y0 + 1), text, font=font, fill=(255, 255, 255))
     if slug in COLLAPSE:
         im = collapse_empty(im)
-    if slug in FRAMES:
-        im = add_frames(im, slug)
-    im.save(path, "WEBP", quality=86, method=6)
+        if clip is not None:
+            im = add_frames(im, clip)
+    im.save(dst, "WEBP", quality=86, method=6)
     print(slug, im.size)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def site_path(site, relative):
+    """Fail closed on symlinked files and directories in the publication paths."""
+    path = site / relative
+    if path.resolve() != site.resolve() / relative:
+        raise ValueError("Expected a local documentation path")
+    return path
+
+
+@contextmanager
+def staged(site):
+    """Finish every conversion before replacing published media or its metadata."""
+    manifest = Path("scripts/redacted.json")
+    saved = site_path(site, manifest)
+    processed = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
+    with TemporaryDirectory(dir=site) as folder:
+        pending = Path(folder)
+        panels = pending / "src/assets/templates"
+        panels.mkdir(parents=True)
+        yield pending, processed
+        # Record the exact rendered bytes. Replacing a panel requires fresh redaction.
+        updated = {}
+        for slug in PANELS:
+            path = panels / f"{slug}-result.webp"
+            if path.exists():
+                updated[slug] = digest(path)
+        if updated:
+            (pending / manifest).parent.mkdir()
+            (pending / manifest).write_text(
+                json.dumps(processed | updated, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+        files = {p: site_path(site, p.relative_to(pending)) for p in pending.rglob("*") if p.is_file()}
+        # Move metadata last. Restore prior results if a later rename fails.
+        installed = {}
+        try:
+            for path in sorted(files, key=lambda p: p.suffix == ".json"):
+                dst = files[path]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                backup = None
+                if dst.exists():
+                    if not dst.is_file():
+                        raise ValueError("Expected a regular documentation file")
+                    backup = dst.replace(pending / f"previous-{len(installed)}")
+                installed[dst] = backup
+                path.replace(dst)
+        except BaseException:
+            for dst, backup in reversed(installed.items()):
+                if backup is None:
+                    dst.unlink(missing_ok=True)
+                else:
+                    backup.replace(dst)
+            raise
+
+
+def main():
+    with staged(SITE) as (pending, processed):
+        for slug in sorted(PANELS):
+            relative = Path(f"src/assets/templates/{slug}-result.webp")
+            path = site_path(SITE, relative)
+            if not path.exists() or processed.get(slug) == digest(path):
+                continue
+            clip = site_path(SITE, f"public/media/{slug}.mp4")
+            render_panel(path, pending / relative, slug, clip if clip.exists() else None)
+
+
+if __name__ == "__main__":
+    main()

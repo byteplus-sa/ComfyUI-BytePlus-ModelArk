@@ -19,6 +19,7 @@ from .constants import (
 from .http_requests import RetryableRequestError, await_request, is_retryable_status, retry_transient, send_http_request
 from .nodes_shared import (
     BytePlusException,
+    check_batch_stop,
     get_text,
     plain_text,
     safe_diagnostic,
@@ -163,6 +164,7 @@ async def _send(method, url, headers, body, timeout):
         async with public_download_session() as session:
             data = await _fetch_data_from_url_async(session, url, timeout=timeout)
         return SpeechResponse(200, {}, data)
+    check_batch_stop()
     status, response_headers, response_body = await send_http_request(method, url, headers, body, timeout)
     return SpeechResponse(status, response_headers, response_body)
 
@@ -194,6 +196,10 @@ async def speech_post(
         get_text("speech_timeout", operation=operation, seconds=timeout),
         lambda e: get_text("speech_network_error", operation=operation, e=e),
     )
+    # A provider may echo the credential in a syntactically valid trace ID.
+    # Drop it before either an HTTP failure or a later body error can display it.
+    if client.api_key and client.api_key in response.logid:
+        response.headers.pop("x-tt-logid", None)
     if not 200 <= response.status < 300:
         raise RetryableRequestError(
             str(error_handler(response) if error_handler else speech_error(operation, response)),

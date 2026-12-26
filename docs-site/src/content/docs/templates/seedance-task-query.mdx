@@ -26,7 +26,7 @@ No new video. This is a utility template. A Seedance task keeps running on ByteP
 
 1. Add your ModelArk API key in **Settings → BytePlus** if you have not yet ([API keys](../../get-started/api-keys/)).
 2. Open the template browser and choose **Seedance Task Query** under BytePlus.
-3. Find a task ID and paste it into the **Task ID** field. The ID is the Task ID line in the ComfyUI console while a Seedance video runs, or the `draft_task_id` output of a Seedance 2.5 Draft run. It must be a real task ID from your own account, and ModelArk keeps a task for 7 days. An ID the account does not know is reported as not found.
+3. Find a task ID and paste it into the **Task ID** field. The ID is the Task ID line in the ComfyUI console while a Seedance video runs, or the `draft_task_id` output of a Seedance 2.5 Draft run. Use an ID from your account. [New draft IDs](../../concepts/draft-mode/#task-id-validity) last 14 days. Other Seedance video task IDs last 7 days. An unknown or expired ID can return a not-found message.
 4. Press **Run**. The three previews fill in within a moment.
 
 ## Settings worth changing

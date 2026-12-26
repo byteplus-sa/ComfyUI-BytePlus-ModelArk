@@ -2,35 +2,18 @@ import asyncio
 import base64
 import importlib
 import json
-import os
 import struct
-import sys
-import types
 import unittest
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to run Seed TTS 3 tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    importlib.import_module("utils")
-    import comfy.cli_args
-
-    comfy.cli_args.args.cpu = True
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
     speech = importlib.import_module(f"{PACKAGE_NAME}.nodes.speech_api")
 
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -191,6 +174,23 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(subtitles)["segments"][0]["start_ms"], 100)
         self.assertEqual(session_id, "test-session")
         send.assert_awaited_once()
+
+    async def test_credentials_are_never_returned_in_session_or_alignment(self):
+        for field in ("session_id", "text", "word", "metadata"):
+            ready, audio, alignment, tail, final = map(json.loads, complete_stream().body.splitlines())
+            secret = f"prefix-{self.client.api_key}"
+            if field == "session_id":
+                ready[field] = secret
+            elif field == "text":
+                alignment[field] = secret
+            else:
+                alignment["words"][0][field] = secret if field == "word" else [{"private": secret}]
+            response = stream_response(ready, audio, alignment, tail, final)
+            with self.subTest(field=field), mock.patch.object(speech, "_send", return_value=response) as send:
+                with self.assertRaises(self.nodes.BytePlusException) as error:
+                    await self.run_node(enable_subtitle=True)
+                self.assertNotIn(self.client.api_key, str(error.exception))
+                send.assert_awaited_once()
 
     async def test_incomplete_subtitle_timing_preserves_audio_and_raw_alignment(self):
         # One cue ends at 0.4 s in an eight-second clip.

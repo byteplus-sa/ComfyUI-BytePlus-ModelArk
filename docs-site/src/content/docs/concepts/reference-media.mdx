@@ -24,8 +24,8 @@ Connected images and audio are sent inside the request itself. Nothing is upload
 Seedance only accepts reference videos as links. A video you connect to **[Seedance 2.5 Reference to Video](../../nodes/seedance-2-5-reference/)** is therefore uploaded first to Comfy.org storage, and BytePlus fetches it from there.
 
 - You must be logged in to **Comfy.org** in ComfyUI (or have a Comfy.org API key). It does not work if ComfyUI runs with `--disable-api-nodes`.
-- Uploads are deleted after about 24 hours. The pack reuses an upload of the same file for up to 12 hours.
-- Trimming or cropping the video creates a different upload.
+- Uploads are deleted after about 24 hours. With the same Comfy.org credentials, the pack can reuse a matching upload for up to 12 hours.
+- Trimming or cropping the video changes its identity. The pack checks the encoded MP4 size before uploading a Seedance reference or a private video asset.
 - To skip the upload, use a link or an asset instead (below).
 
 Local media is never added to your private asset library automatically.
@@ -64,6 +64,10 @@ See [Image and Video References](../../templates/image-and-video-references/) fo
 ## The private asset library
 
 With **Dreamina Seedance Advanced Creation Rights** you can keep authorized media, such as virtual portraits or verified real people, in a private asset library and use it in Seedance 2.6, 2.5 and 2.0.
+
+Use the same `project_name` on the asset creation node, **Asset Library** and the Seedance node that uses the ID. On **Reference to Video** and **First-Last-Frame to Video**, this optional advanced input selects the project for IAM lookups only. In API workflows, set `project_name` at the top level of the node inputs, outside `model`. A blank or omitted value uses `default`.
+
+Your IAM user needs access to that library, and your ModelArk key needs access to the asset for generation. If the IAM lookup is denied, the node stops before submitting the video and does not retry in another project.
 
 1. Save an IAM access key and secret key with asset-library permission in **Settings → BytePlus** ([API keys](../../get-started/api-keys/)).
 2. Add [Create Image Asset](../../nodes/create-image-asset/) (or [Video](../../nodes/create-video-asset/) or [Audio](../../nodes/create-audio-asset/)). Connect the media or set a public HTTPS link.

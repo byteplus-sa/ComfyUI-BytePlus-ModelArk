@@ -1,6 +1,7 @@
 import os
 import io
 import ipaddress
+import math
 import functools
 import inspect
 import base64
@@ -21,7 +22,7 @@ import asyncio
 import threading
 import weakref
 import comfy.model_management
-from byteplussdkarkruntime import Ark
+from byteplussdkarkruntime import Ark, _exceptions as ark_errors
 from byteplussdkarkruntime._exceptions import ArkAPIConnectionError
 
 
@@ -93,6 +94,22 @@ def private_sdk_logging(*loggers):
         yield
     finally:
         _PRIVATE_SDK_CALL.reset(token)
+
+
+def is_resource_id(value, client=None):
+    """Only opaque, unreserved URL segments can be logged or used in task and file routes."""
+    key = getattr(client, "api_key", None)
+    return (
+        isinstance(value, str)
+        and value not in (".", "..")
+        and re.fullmatch(r"[A-Za-z0-9_.~-]+", value) is not None
+        and not (isinstance(key, str) and key and key in value)
+    )
+
+
+def submitted_task_id(task, client):
+    value = getattr(task, "id", None)
+    return value if is_resource_id(value, client) else None
 
 
 def safe_diagnostic(value):
@@ -232,6 +249,11 @@ def format_api_error(e):
     return f"{LOG_PREFIX}Error: {safe_diagnostic(err_msg)}{request_suffix}"
 
 
+def plain_api_error(error):
+    """Keep a single product prefix when embedding an error in a larger message."""
+    return format_api_error(error).removeprefix(LOG_PREFIX)
+
+
 def check_api_key(api_key: str, base_url: str):
     """
     Check the key with the region's authenticated, read-only Models API.
@@ -275,9 +297,27 @@ def _normalize_cache_key(cache_key):
     try:
         normalized_fps = float(fps) if fps is not None else None
         normalized_expire_seconds = _normalize_expire_seconds(expire_seconds)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if normalized_fps is not None and not math.isfinite(normalized_fps):
         return None
     return (account, file_identity, normalized_fps, normalized_expire_seconds)
+
+
+def _active_uploads(entries):
+    """Malformed cache records must not discard unrelated active uploads."""
+    now = int(time.time())
+    for raw_key, entry in entries.items():
+        key = _normalize_cache_key(raw_key)
+        if key is None or not isinstance(entry, dict):
+            continue
+        file_id = entry.get("file_id")
+        try:
+            expiry = int(entry.get("expire_at", 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if is_resource_id(file_id) and expiry > now:
+            yield key, {"file_id": file_id, "expire_at": expiry}
 
 
 def _serialize_cache_key(cache_key):
@@ -288,8 +328,7 @@ def _compute_file_sha256(file_path):
     hasher = hashlib.sha256()
     with open(file_path, "rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            if chunk:
-                hasher.update(chunk)
+            hasher.update(chunk)
     return hasher.hexdigest()
 
 
@@ -297,6 +336,8 @@ class UploadCacheStore:
     def __init__(self, cache_file):
         self.cache_file = cache_file
         self._lock = threading.RLock()
+        self._write_lock = threading.Lock()
+        self._save_pending = threading.Event()
         self._data = {}
 
     def load(self):
@@ -314,32 +355,25 @@ class UploadCacheStore:
                         return
                     cache_data = json.load(f)
                 if isinstance(cache_data, dict):
-                    now_ts = int(time.time())
-                    for raw_key, entry in cache_data.items():
-                        cache_key = _normalize_cache_key(raw_key)
-                        if cache_key is None or not isinstance(entry, dict):
-                            continue
-                        file_id = entry.get("file_id")
-                        expire_at = int(entry.get("expire_at", 0) or 0)
-                        if file_id and expire_at > now_ts:
-                            loaded_data[cache_key] = {"file_id": file_id, "expire_at": expire_at}
+                    loaded_data = dict(_active_uploads(cache_data))
             except Exception as e:
                 logger.error("Failed to load upload cache: %s", type(e).__name__)
         with self._lock:
             self._data = loaded_data
 
     def save(self):
-        now_ts = int(time.time())
-        serializable_data = {}
+        # Waiters share the next snapshot. Clearing before the copy means
+        # mutations during a write always request a subsequent snapshot.
+        self._save_pending.set()
+        with self._write_lock:
+            if self._save_pending.is_set():
+                self._save_pending.clear()
+                self._save_snapshot()
+
+    def _save_snapshot(self):
         with self._lock:
-            for raw_key, entry in self._data.items():
-                cache_key = _normalize_cache_key(raw_key)
-                if cache_key is None or not isinstance(entry, dict):
-                    continue
-                file_id = entry.get("file_id")
-                expire_at = int(entry.get("expire_at", 0) or 0)
-                if file_id and expire_at > now_ts:
-                    serializable_data[_serialize_cache_key(cache_key)] = {"file_id": file_id, "expire_at": expire_at}
+            snapshot = self._data.copy()
+        serializable_data = {_serialize_cache_key(key): entry for key, entry in _active_uploads(snapshot)}
         temp_path = None
         try:
             parent = os.path.dirname(os.path.abspath(self.cache_file))
@@ -353,6 +387,7 @@ class UploadCacheStore:
             os.replace(temp_path, self.cache_file)
             temp_path = None
         except Exception as e:
+            self._save_pending.set()
             logger.error("Failed to save upload cache: %s", type(e).__name__)
         finally:
             if temp_path:
@@ -366,6 +401,17 @@ class UploadCacheStore:
     def set(self, cache_key, entry):
         with self._lock:
             self._data[cache_key] = entry
+
+    def replace_if_current(self, key, previous, replacement):
+        """Apply a completed remote lookup only to the upload it actually checked."""
+        with self._lock:
+            if self._data.get(key) is not previous:
+                return False
+            if replacement is None:
+                del self._data[key]
+            else:
+                self._data[key] = replacement
+            return True
 
     def pop(self, cache_key, default=None):
         with self._lock:
@@ -405,45 +451,50 @@ def _retrieve_error_is_transient(error):
     return isinstance(error, (ArkAPIConnectionError, asyncio.TimeoutError, TimeoutError, ConnectionError))
 
 
+def _file_status(info, expected_id):
+    if getattr(info, "id", expected_id) != expected_id:
+        raise BytePlusException(get_text("err_file_identity"))
+    status = getattr(info, "status", None)
+    if status not in ("active", "processing", "failed"):
+        raise BytePlusException(get_text("err_file_bad_status", id=expected_id))
+    return status
+
+
 async def _cached_file_id(client, cache_key, now_ts):
     """The cached file ID when the file is still usable, else None (and the entry is dropped)."""
-    cached_entry = UPLOAD_CACHE_STORE.get(cache_key)
-    if cached_entry is None:
+    store = UPLOAD_CACHE_STORE
+    entry = store.get(cache_key)
+    if entry is None:
         return None
-    cached_file_id = cached_entry.get("file_id") if isinstance(cached_entry, dict) else None
-    if cached_file_id:
+    file_id = entry.get("file_id") if isinstance(entry, dict) else None
+    expiry = 0
+    if is_resource_id(file_id, client):
         try:
-            remote_file_info = await asyncio.to_thread(client.ark.files.retrieve, file_id=cached_file_id)
-        except Exception as e:
-            if _retrieve_error_is_transient(e) and int(cached_entry.get("expire_at", 0) or 0) > now_ts:
-                return cached_file_id
+            info = await asyncio.to_thread(client.ark.files.retrieve, file_id=file_id)
+        except Exception as error:
+            if _retrieve_error_is_transient(error):
+                expiry = entry.get("expire_at", 0)
         else:
-            remote_status = getattr(remote_file_info, "status", "unknown")
-            remote_expire_at = int(getattr(remote_file_info, "expire_at", 0) or 0)
-            if remote_status == "active" and remote_expire_at > now_ts:
-                cached_entry["expire_at"] = remote_expire_at
-                save_files_upload_cache()
-                return cached_file_id
-    UPLOAD_CACHE_STORE.pop(cache_key, None)
-    save_files_upload_cache()
-    return None
+            if _file_status(info, file_id) == "active":
+                try:
+                    expiry = int(getattr(info, "expire_at", 0) or 0)
+                except (TypeError, ValueError, OverflowError):
+                    raise BytePlusException(get_text("err_file_bad_status", id=file_id)) from None
+
+    if expiry > max(now_ts, time.time()):
+        if expiry == entry.get("expire_at"):
+            # Most hits confirm the same expiry. Avoid rewriting every account's uploads.
+            return file_id if store.get(cache_key) is entry else None
+        replacement = {"file_id": file_id, "expire_at": expiry}
+    else:
+        replacement = None
+    if not store.replace_if_current(cache_key, entry, replacement):
+        return None
+    await asyncio.to_thread(store.save)
+    return file_id if replacement and store.get(cache_key) is replacement else None
 
 
-async def _delete_stale_uploads(client, cache_key):
-    """Uploads of the same file with another lifetime are replaced by this one."""
-    account, file_identity, fps, expire_seconds = cache_key
-    stale_keys = [
-        existing_key
-        for existing_key in UPLOAD_CACHE_STORE.keys()  # noqa: SIM118
-        if existing_key[:3] == (account, file_identity, fps) and existing_key[3] != expire_seconds
-    ]
-    for stale_key in stale_keys:
-        stale_entry = UPLOAD_CACHE_STORE.pop(stale_key, None)
-        stale_file_id = stale_entry.get("file_id") if isinstance(stale_entry, dict) else None
-        if stale_file_id:
-            await _delete_file_quietly(client, stale_file_id)
-    if stale_keys:
-        save_files_upload_cache()
+_FILE_UPLOAD_LOCKS: dict = {}
 
 
 async def upload_file_to_ark(client, file_path, fps=None, expire_seconds=604800, model=None):
@@ -458,28 +509,34 @@ async def upload_file_to_ark(client, file_path, fps=None, expire_seconds=604800,
         model = None
     # Videos, like images and audio, are staged under a fresh random path on every run.
     try:
-        file_identity = f"sha256:{await asyncio.to_thread(_compute_file_sha256, file_path)}"
+        file_identity = f"sha256:{await run_file_worker(_compute_file_sha256, file_path)}"
     except OSError as error:
         raise BytePlusException(get_text("err_file_upload_failed", e=type(error).__name__)) from None
     if model:
         # Preprocessing depends on the model, so the upload is cached per model.
         file_identity = f"{file_identity}|model={model}"
     cache_key = (_upload_account(client), file_identity, float(fps) if fps is not None else None, expire_seconds)
-    now_ts = int(time.time())
-    expire_at = now_ts + expire_seconds
-
-    cached_file_id = await _cached_file_id(client, cache_key, now_ts)
+    if not hasattr(client.ark, "files"):
+        raise BytePlusException(get_text("err_files_api_missing"))
+    cached_file_id = await _cached_file_id(client, cache_key, int(time.time()))
     if cached_file_id:
         log_msg("visual_found_file", path=file_path)
         return cached_file_id
 
-    if hasattr(client.ark, "files"):
-        await _delete_stale_uploads(client, cache_key)
+    # A caller can still be staging other inputs. Never delete its active
+    # file to satisfy another request with a different retention period.
+    async with keyed_lock(_FILE_UPLOAD_LOCKS, cache_key):
+        uploaded = UPLOAD_CACHE_STORE.get(cache_key)
+        if uploaded and uploaded["expire_at"] > time.time():
+            return uploaded["file_id"]
+        return await _create_upload(client, file_path, cache_key, model)
 
+
+async def _create_upload(client, file_path, cache_key, model):
+    _, _, fps, expire_seconds = cache_key
+    expire_at = int(time.time()) + expire_seconds
     try:
         log_msg("visual_uploading", path=file_path)
-        if not hasattr(client.ark, "files"):
-            raise BytePlusException(get_text("err_files_api_missing"))
         with open(file_path, "rb") as f:
             upload_kwargs = {
                 "file": f,
@@ -492,33 +549,45 @@ async def upload_file_to_ark(client, file_path, fps=None, expire_seconds=604800,
                 if model:
                     video_config["model"] = model
                 upload_kwargs["preprocess_configs"] = {"video": video_config}
-            file_obj = await asyncio.to_thread(client.ark.files.create, **upload_kwargs)
+            creation = asyncio.create_task(asyncio.to_thread(client.ark.files.create, **upload_kwargs))
+            try:
+                file_obj = await wait_interruptible(asyncio.shield(creation))
+            except (asyncio.CancelledError, comfy.model_management.InterruptProcessingException):
+                # The SDK still owns the open file until the worker finishes.
+                # Reclaim an accepted upload before releasing the per-content lock.
+                late = (await finish_cleanup(asyncio.gather(creation, return_exceptions=True)))[0]
+                if not isinstance(late, BaseException) and getattr(late, "id", None):
+                    await finish_cleanup(_delete_file_quietly(client, late.id))
+                raise
 
         file_id = getattr(file_obj, "id", None)
-        if not file_id:
+        if not is_resource_id(file_id, client):
             raise BytePlusException(get_text("err_file_no_id"))
-        log_msg("visual_uploaded", id=file_id, status=getattr(file_obj, "status", "unknown"))
+        status = getattr(file_obj, "status", None)
+        log_msg(
+            "visual_uploaded", id=file_id, status=status if status in ("active", "processing", "failed") else "unknown"
+        )
 
         try:
             await wait_for_file_active(client, file_id)
-        except BytePlusException:
-            # Failed or timed out: don't leave an unusable file in Ark Files.
-            await _delete_file_quietly(client, file_id)
+        except (BytePlusException, asyncio.CancelledError, comfy.model_management.InterruptProcessingException):
+            # The caller never received this new file, so it cannot be reused.
+            await finish_cleanup(_delete_file_quietly(client, file_id))
             raise
 
         UPLOAD_CACHE_STORE.set(cache_key, {"file_id": file_id, "expire_at": expire_at})
-        save_files_upload_cache()
+        await asyncio.to_thread(save_files_upload_cache)
         return file_id
     except BytePlusException:
         raise
     except Exception as e:
         logger.error("Upload failed: %s", type(e).__name__)
-        raise BytePlusException(
-            get_text("err_file_upload_failed", e=format_api_error(e).replace(LOG_PREFIX, "", 1))
-        ) from None
+        raise BytePlusException(get_text("err_file_upload_failed", e=plain_api_error(e))) from None
 
 
 async def _delete_file_quietly(client, file_id):
+    if not is_resource_id(file_id, client):
+        return
     try:
         await asyncio.to_thread(client.ark.files.delete, file_id=file_id)
     except Exception as e:
@@ -535,6 +604,8 @@ async def wait_for_file_active(client, file_id, max_wait_seconds=FILE_ACTIVE_MAX
     Poll the Files API until the file is "active". Raises on "failed", on a
     timeout, after repeated retrieve errors, or when the user interrupts.
     """
+    if not is_resource_id(file_id, client):
+        raise BytePlusException(get_text("err_file_no_id"))
     log_msg("visual_wait_active", id=file_id)
     deadline = time.monotonic() + max_wait_seconds
     retrieve_errors = 0
@@ -547,10 +618,10 @@ async def wait_for_file_active(client, file_id, max_wait_seconds=FILE_ACTIVE_MAX
             retrieve_errors += 1
             logger.error("Error checking file status: %s", type(e).__name__)
             if retrieve_errors >= FILE_ACTIVE_MAX_RETRIEVE_ERRORS:
-                raise BytePlusException(get_text("err_file_status_check", id=file_id, e=format_api_error(e))) from None
+                raise BytePlusException(get_text("err_file_status_check", id=file_id, e=plain_api_error(e))) from None
         else:
             retrieve_errors = 0
-            status = getattr(file_info, "status", "unknown")
+            status = _file_status(file_info, file_id)
             log_msg("visual_file_status", id=file_id, status=status)
             if status == "active":
                 return True
@@ -572,6 +643,13 @@ def _tensor2images(tensor: torch.Tensor) -> list:
     return [PIL.Image.fromarray(np_img) for np_img in np_imgs]
 
 
+def _first_rgb_image(image: torch.Tensor) -> PIL.Image.Image:
+    """Convert just the first frame. Seedream takes transparency from a separate mask."""
+    frame = image.unsqueeze(0) if image.ndim == 3 else image[:1]
+    picture = _tensor2images(frame.detach())[0]
+    return picture if picture.mode == "RGB" else picture.convert("RGB")
+
+
 def _image_to_base64(image: torch.Tensor) -> str:
     """
     Encode a single image tensor as a Base64 JPEG string.
@@ -579,7 +657,7 @@ def _image_to_base64(image: torch.Tensor) -> str:
     if image is None:
         return None
     with io.BytesIO() as bytes_io:
-        _tensor2images(image)[0].save(bytes_io, format="JPEG")
+        _first_rgb_image(image).save(bytes_io, format="JPEG")
         data_bytes = bytes_io.getvalue()
     return base64.b64encode(data_bytes).decode("utf-8")
 
@@ -589,13 +667,9 @@ def safe_cat_tensors(tensors, dim=0):
     Concatenate tensors, resizing any that differ from the first.
     Adaptive sizes can return images of different dimensions.
     """
-    if not tensors:
-        return None
-
     if not isinstance(tensors, list):
         return tensors
-
-    if len(tensors) == 0:
+    if not tensors:
         return None
 
     target_tensor = tensors[0]
@@ -614,12 +688,29 @@ def safe_cat_tensors(tensors, dim=0):
     return torch.cat(processed_tensors, dim=dim)
 
 
+def encode_video_mp4(video):
+    """Use the same format and codec as ComfyUI's video uploader."""
+    from comfy_api.latest import Types
+
+    with io.BytesIO() as buffer:
+        video.save_to(buffer, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+        return buffer.getvalue()
+
+
 def video_source_size_bytes(video):
     """
     Size in bytes of a VIDEO's own file (path or in-memory buffer), without
     encoding anything. None when it has no source or is trimmed, since the
     uploaded file is then a re-encode of unknown size.
     """
+    from comfy_api.latest import InputImpl
+
+    # Calling get_stream_source() on generated frames or a concatenation
+    # would encode the entire video, even when collecting a pending task.
+    if isinstance(video, (InputImpl.VideoFromComponents, getattr(InputImpl, "VideoFromList", ()))):
+        return None
+    if getattr(video, "_VideoFromFile__crop", None) is not None:
+        return None
     try:
         start, duration = video.get_active_trim_window()
     except Exception:
@@ -681,9 +772,29 @@ def slot_number(key):
     return int(match.group(1)) if match else 10**6
 
 
+def ordered_slot_values(values):
+    """Return connected Autogrow values in numeric slot order."""
+    if not isinstance(values, dict):
+        return []
+    return [values[key] for key in sorted(values, key=slot_number) if values[key] is not None]
+
+
+async def finish_cleanup(awaitable):
+    """Drain an SDK worker or cleanup even on a second Stop. Callers re-raise the original interrupt."""
+    task = asyncio.ensure_future(awaitable)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+    return task.result()
+
+
 async def wait_interruptible(awaitable, poll_seconds=0.5):
     """Await while honouring ComfyUI interrupts (cancels the request, then re-raises)."""
     task = asyncio.ensure_future(awaitable)
+    if task.done():
+        return task.result()
     try:
         while True:
             done, _ = await asyncio.wait({task}, timeout=poll_seconds)
@@ -707,6 +818,28 @@ async def sleep_interruptible(seconds):
         await asyncio.sleep(min(0.5, remaining))
 
 
+_BATCH_STOP: ContextVar[threading.Event | None] = ContextVar("byteplus_batch_stop", default=None)
+
+
+async def run_file_worker(operation, /, *args, discard=None):
+    """Keep temporary files alive until their worker has closed them, even on repeated cancellation."""
+    stop = _BATCH_STOP.get() or threading.Event()
+    token = _BATCH_STOP.set(stop)
+    try:
+        worker = asyncio.create_task(asyncio.to_thread(operation, *args))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            stop.set()
+            # Cancelling to_thread cannot stop a write. Reclaim any output that arrived too late.
+            (result,) = await finish_cleanup(asyncio.gather(worker, return_exceptions=True))
+            if discard is not None and not isinstance(result, BaseException):
+                discard(result)
+            raise
+    finally:
+        _BATCH_STOP.reset(token)
+
+
 async def gather_cancelling(awaitables, return_exceptions=False):
     """
     asyncio.gather that never leaves siblings running. ComfyUI clears its
@@ -716,50 +849,77 @@ async def gather_cancelling(awaitables, return_exceptions=False):
     return_exceptions is set, cancels the rest before it is re-raised.
     With return_exceptions, other errors are returned in place of results.
     """
-    tasks = [asyncio.ensure_future(awaitable) for awaitable in awaitables]
+    # Child coroutines inherit the same Stop signal, including sends queued
+    # between an interrupted child and the next turn of the waiting parent.
+    stop = _BATCH_STOP.get() or threading.Event()
+    token = _BATCH_STOP.set(stop)
+    tasks = []
     try:
+        for awaitable in awaitables:
+            tasks.append(asyncio.ensure_future(awaitable))
+        comfy.model_management.throw_exception_if_processing_interrupted()
         pending = set(tasks)
         while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_EXCEPTION)
+            # FIRST_EXCEPTION waits past a child cancellation. Calling
+            # exception() on a cancelled task propagates CancelledError.
+            done, pending = await asyncio.wait(pending, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
+            comfy.model_management.throw_exception_if_processing_interrupted()
             for task in done:
-                error = None if task.cancelled() else task.exception()
-                if error is not None and (
-                    not return_exceptions or isinstance(error, comfy.model_management.InterruptProcessingException)
-                ):
+                error = task.exception()
+                if error is not None and (not return_exceptions or not isinstance(error, Exception)):
                     raise error
-    except BaseException:
+    except BaseException as error:
+        if isinstance(error, (comfy.model_management.InterruptProcessingException, asyncio.CancelledError)):
+            stop.set()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
-    return [task.exception() or task.result() if return_exceptions else task.result() for task in tasks]
+    finally:
+        _BATCH_STOP.reset(token)
+    return [failure if (failure := task.exception()) is not None else task.result() for task in tasks]
+
+
+_QUEUE_LOCK = threading.Lock()
+
+
+def _grant_turn(waiter):
+    if not waiter.done():
+        waiter.set_result(None)
 
 
 @contextlib.asynccontextmanager
 async def keyed_lock(locks, key):
-    """
-    Hold the asyncio lock for key in the locks dict (waiting is interruptible).
-    The entry is dropped once nobody holds or waits for it, so the dict stays
-    small and no lock outlives the event loop it was used on.
-    """
-    entry = locks.setdefault(key, [asyncio.Lock(), 0])
-    entry[1] += 1
+    """Queue by content across worker loops. Only the waiting loop touches its future."""
+    loop = asyncio.get_running_loop()
+    waiter = loop.create_future()
+    with _QUEUE_LOCK:
+        queue = locks.setdefault(key, {})
+        if not queue:
+            waiter.set_result(None)
+        queue[waiter] = None
     try:
-        await wait_interruptible(entry[0].acquire())
-        try:
-            yield
-        finally:
-            entry[0].release()
+        await wait_interruptible(waiter)
+        yield
     finally:
-        entry[1] -= 1
-        if not entry[1] and locks.get(key) is entry:
-            del locks[key]
+        # Cancellation can arrive before, during or after the handoff. The
+        # front of the queue owns the turn even if it has not woken up yet.
+        with _QUEUE_LOCK:
+            first = next(iter(queue)) is waiter
+            del queue[waiter]
+            if not queue:
+                del locks[key]
+            elif first:
+                successor = next(iter(queue))
+                if successor.get_loop() is loop:
+                    _grant_turn(successor)
+                else:
+                    successor.get_loop().call_soon_threadsafe(_grant_turn, successor)
 
 
 def plain_text(key, **kwargs):
     """A message without the console prefix, for use inside another message or on a node."""
-    text = get_text(key, **kwargs)
-    return text[len(LOG_PREFIX) :] if text.startswith(LOG_PREFIX) else text
+    return get_text(key, **kwargs).removeprefix(LOG_PREFIX)
 
 
 def workflow_client_id(ps_instance=None):
@@ -814,9 +974,26 @@ def send_node_text(node_id, text, ps_instance=None):
         pass
 
 
-COMFY_UPLOAD_CACHE = {}
+_STORAGE_UPLOAD_LOCKS: dict = {}
+_STORAGE_CACHE_LOCK = threading.Lock()
+COMFY_UPLOAD_CACHE: dict[tuple, tuple[str, float]] = {}
 COMFY_UPLOAD_CACHE_TTL_SECONDS = 12 * 3600  # Comfy.org links last about 24 h
 COMFY_UPLOAD_CACHE_MAX_ENTRIES = 128
+
+
+def _reserve_upload(cache_key):
+    # A missing identity disables both reuse and coordination.
+    return keyed_lock(_STORAGE_UPLOAD_LOCKS, cache_key) if cache_key else contextlib.nullcontext()
+
+
+def _cache_upload(cache, key, entry, limit):
+    # Different keys can finish on different worker loops. Eviction and
+    # refresh must update the same insertion order atomically.
+    with _STORAGE_CACHE_LOCK:
+        cache.pop(key, None)
+        cache[key] = entry
+        while len(cache) > limit:
+            cache.pop(next(iter(cache)))
 
 
 def comfy_storage_principal(node_cls):
@@ -849,28 +1026,32 @@ async def upload_bytes_to_comfy_storage(
     message_kwargs plus e.
     """
     principal = comfy_storage_principal(node_cls)
-    cache_key = (principal, cache_kind, mime_type, hashlib.sha256(data).hexdigest()) if principal else None
-    cached = COMFY_UPLOAD_CACHE.get(cache_key) if cache_key else None
-    if cached and time.time() - cached[1] < COMFY_UPLOAD_CACHE_TTL_SECONDS:
-        return cached[0]
-    try:
-        from comfy_api_nodes.util import upload_file_to_comfyapi
-    except Exception as e:
-        raise BytePlusException(get_text(unavailable_key, e=e, **message_kwargs)) from e
-    try:
-        url = await upload_file_to_comfyapi(node_cls, io.BytesIO(data), filename, mime_type, wait_label=None)
-    except comfy.model_management.InterruptProcessingException:
-        raise
-    except Exception as e:
-        raise BytePlusException(get_text(failed_key, e=e, **message_kwargs)) from None
-    if cache_key and comfy_storage_principal(node_cls) == principal:
-        COMFY_UPLOAD_CACHE.pop(cache_key, None)
-        COMFY_UPLOAD_CACHE[cache_key] = (url, time.time())
-        while len(COMFY_UPLOAD_CACHE) > COMFY_UPLOAD_CACHE_MAX_ENTRIES:
-            COMFY_UPLOAD_CACHE.pop(next(iter(COMFY_UPLOAD_CACHE)))
-    if done_key:
-        log_msg(done_key, **message_kwargs)
-    return url
+    cache_key = None
+    if principal:
+        # Hashing a large batch of audio and image payloads blocks Stop.
+        digest = await asyncio.to_thread(hashlib.sha256, data) if len(data) >= 1024 * 1024 else hashlib.sha256(data)
+        cache_key = (principal, cache_kind, mime_type, digest.hexdigest())
+    async with _reserve_upload(cache_key):
+        cached = (
+            COMFY_UPLOAD_CACHE.get(cache_key) if cache_key and comfy_storage_principal(node_cls) == principal else None
+        )
+        if cached and time.time() - cached[1] < COMFY_UPLOAD_CACHE_TTL_SECONDS:
+            return cached[0]
+        try:
+            from comfy_api_nodes.util import upload_file_to_comfyapi
+        except Exception as e:
+            raise BytePlusException(get_text(unavailable_key, e=e, **message_kwargs)) from e
+        try:
+            url = await upload_file_to_comfyapi(node_cls, io.BytesIO(data), filename, mime_type, wait_label=None)
+        except comfy.model_management.InterruptProcessingException:
+            raise
+        except Exception as e:
+            raise BytePlusException(get_text(failed_key, e=e, **message_kwargs)) from None
+        if cache_key and comfy_storage_principal(node_cls) == principal:
+            _cache_upload(COMFY_UPLOAD_CACHE, cache_key, (url, time.time()), COMFY_UPLOAD_CACHE_MAX_ENTRIES)
+        if done_key:
+            log_msg(done_key, **message_kwargs)
+        return url
 
 
 class BytePlusClients:
@@ -893,7 +1074,7 @@ class BytePlusClients:
 # BytePlus (BYTEPLUS_API_KEY / BYTEPLUS_REGION, from the environment or
 # user/.env; see credentials.py). Rebuilt when the key or region changes, so a
 # new key needs no restart. Mutated in place; holds at most the current client.
-_CLIENT_CACHE = {}
+_CLIENT_CACHE: dict[str, BytePlusClients] = {}
 
 
 def _make_ark_client(api_key, base_url, **options):
@@ -977,12 +1158,8 @@ def with_client(param, factory):
 # call_billed, which only retries rate limits: a 429 means nothing started.
 BILLED_RATE_LIMIT_RETRIES = 2
 
-try:
-    from byteplussdkarkruntime._exceptions import ArkRateLimitError
-except Exception:  # SDK layout changed: no 429 retry, never a duplicate
-
-    class ArkRateLimitError(Exception):
-        pass
+# If a future SDK omits this exception, an empty tuple catches nothing.
+ArkRateLimitError = getattr(ark_errors, "ArkRateLimitError", ())
 
 
 def billed_ark(client):
@@ -990,21 +1167,23 @@ def billed_ark(client):
     return getattr(client, "billed_ark", None) or client.ark
 
 
-_RETRY_INTERRUPT_LOCK = threading.Lock()
+_BILLED_INTERRUPT_LOCK = threading.Lock()
 
 
-def _check_billed_retry(stop):
+def check_batch_stop(stop=None):
+    if stop is None:
+        stop = _BATCH_STOP.get()
     # ComfyUI clears Stop when the first worker observes it. Propagate it to
-    # the batch before another worker can check and retry a paid operation.
-    with _RETRY_INTERRUPT_LOCK:
+    # the batch before another worker can start or retry a paid operation.
+    with _BILLED_INTERRUPT_LOCK:
         if stop is not None and stop.is_set():
             raise comfy.model_management.InterruptProcessingException()
-        try:
-            comfy.model_management.throw_exception_if_processing_interrupted()
-        except comfy.model_management.InterruptProcessingException:
+        if comfy.model_management.processing_interrupted():
             if stop is not None:
                 stop.set()
-            raise
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            # A concurrent observer may already have consumed the global flag.
+            raise comfy.model_management.InterruptProcessingException()
 
 
 def call_billed(create, /, *, _stop=None, **kwargs):
@@ -1013,14 +1192,14 @@ def call_billed(create, /, *, _stop=None, **kwargs):
     Only rate limits are retried, after 1 s and 2 s.
     """
     for attempt in range(BILLED_RATE_LIMIT_RETRIES + 1):
+        check_batch_stop(_stop)
         try:
             return create(**kwargs)
         except ArkRateLimitError:
             if attempt >= BILLED_RATE_LIMIT_RETRIES:
                 raise
-            _check_billed_retry(_stop)
+            check_batch_stop(_stop)
             time.sleep(2**attempt)
-            _check_billed_retry(_stop)
 
 
 async def call_billed_interruptible(create, /, *, _stop=None, **kwargs):

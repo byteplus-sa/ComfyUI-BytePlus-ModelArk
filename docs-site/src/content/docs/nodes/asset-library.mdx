@@ -31,7 +31,7 @@ It needs the ModelArk API key and the IAM access key and secret key saved in **S
 - **Group type:** `AIGC` lists virtual portraits. `LivenessFace` lists verified real people.
 - **Filters:** `group_id` and `name` are optional and stay out of the request while empty. `status` defaults to `Active`, the status a Seedance reference needs. Choose `all` to also see Processing and Failed assets.
 - **Results:** `max_results` goes from 1 to 100. The node asks once and does not page, so narrow the filters if the asset you want is missing.
-- **Project:** `project_name` is the ModelArk project that holds the library, `default` unless you use another.
+- Set `project_name` to the ModelArk project that holds the assets. Use the same value on each Seedance node that looks up those IDs. Blank uses `default`.
 
 ## Outputs
 
@@ -47,7 +47,7 @@ It needs the ModelArk API key and the IAM access key and secret key saved in **S
 
 - The node is an output node, so it runs even when nothing is connected to it.
 - Copy an ID from `assets_json` into `first_frame_asset_id` or `last_frame_asset_id` on [Seedance 2.5 First-Last-Frame to Video](../seedance-2-5-first-last-frame/).
-- Using an asset in Seedance needs only the ModelArk key, except that an `asset_N` slot looks up the asset's type and status with your IAM keys. With IAM keys saved, the two frame inputs check the asset the same way; without them the ID is sent as it is.
+- Your ModelArk API key needs permission to use the asset for generation. The `asset_N` inputs also require IAM access to look up its type and status. The frame inputs check IDs when IAM keys are available and otherwise send them directly.
 - A checked asset must be Active, so a Processing or Failed asset is refused.
 - To make new assets, use [Create Image Asset](../create-image-asset/), [Create Video Asset](../create-video-asset/) or [Create Audio Asset](../create-audio-asset/).
 

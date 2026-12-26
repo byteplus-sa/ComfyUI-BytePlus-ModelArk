@@ -1,32 +1,13 @@
 """Regressions for stable media sockets and ComfyUI's actual V3 argument binding."""
 
 import importlib
-import os
-import sys
-import types
 import unittest
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PACKAGE_NAME = "byteplus_plugin_test"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to run node tests.")
-
-if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    importlib.import_module("utils")
-    import comfy.cli_args
-
-    comfy.cli_args.args.cpu = True
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [ROOT]
-        sys.modules[PACKAGE_NAME] = package
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 

@@ -14,7 +14,6 @@ from .seed_audio15_api import (
     TARGET_LANGUAGES,
     build_request,
     generate,
-    request_size,
     require_supported_region,
 )
 from .seed_audio15_media import collect_outputs, prepare_content, upload_video, url_value
@@ -108,14 +107,19 @@ def mode_options():
                 *video_inputs(),
                 comfy_io.Combo.Input("target_language", options=list(TARGET_LANGUAGES), default="en"),
                 comfy_io.Combo.Input(
-                    "source_language", options=["auto", "zh", "en"], default="auto", optional=True, advanced=True
+                    "source_language",
+                    options=["auto", "zh", "en"],
+                    default="auto",
+                    optional=True,
+                    advanced=True,
+                    tooltip="The service detects Chinese or English automatically. Saved choices cannot force a language.",
                 ),
                 comfy_io.String.Input(
                     "custom_subtitle_url",
                     default="",
                     optional=True,
                     advanced=True,
-                    tooltip="Public UTF-8 target-language SRT URL; skips translation. Each segment must be at most 15 seconds. Cannot combine with glossaries.",
+                    tooltip="Public UTF-8 target-language SRT URL. Skips translation and subtitle output. Use segments up to 15 seconds and leave glossaries empty.",
                 ),
                 comfy_io.String.Input(
                     "glossaries",
@@ -319,7 +323,6 @@ class BytePlusSeedAudio15(comfy_io.ComfyNode):
         if video is not None:
             url = await upload_video(cls, video)
             next(item for item in body["content"] if item["type"] == "video_url")["video_url"]["url"] = url
-        request_size(body)
         send_node_text(cls.hidden.unique_id, get_text("seed_audio15_generating"))
         response = await generate(client, body)
         send_node_text(cls.hidden.unique_id, get_text("seed_audio15_downloading"))

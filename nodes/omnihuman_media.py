@@ -15,7 +15,13 @@ from comfy_api.input_impl import VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_to_wav_bytes
-from .nodes_shared import BytePlusException, get_text, upload_bytes_to_comfy_storage, wait_interruptible
+from .nodes_shared import (
+    BytePlusException,
+    get_text,
+    run_file_worker,
+    upload_bytes_to_comfy_storage,
+    wait_interruptible,
+)
 from .omnihuman_api import invalid, validate_url
 from .utils_download import describe_download_error, download_to_file, public_download_session
 
@@ -140,7 +146,7 @@ async def collect_video(task, task_id):
         async with public_download_session(timeout=timeout) as session:
             await download_to_file(session, url, path, timeout=timeout)
         video = VideoFromFile(path)
-        await wait_interruptible(asyncio.to_thread(video.get_dimensions))
+        await wait_interruptible(run_file_worker(video.get_dimensions))
         complete = True
         return video, True
     except comfy.model_management.InterruptProcessingException:
