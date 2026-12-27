@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import itertools
 from pathlib import Path
 import socket
 import tempfile
@@ -127,6 +128,38 @@ class PublicDownloadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(aiohttp.InvalidURL):
             await downloads._fetch_data_from_url_async(session, "https://cdn.example/start")
         self.assertEqual(len(session.calls), 1)
+
+    async def test_every_redirect_hop_is_checked_before_fetch_or_stream(self):
+        codes = (301, 302, 303, 307, 308)
+        signed = "https://media.example/file?signature=a%2Bb%3D&part=1"
+        targets = (signed, "//[::1]/private", "https://user@media.example/file")
+        urls = [f"https://cdn.example/{i}" for i in range(5)]
+
+        async def fetch(session, path):
+            if path is None:
+                return await downloads._fetch_data_from_url_async(session, urls[0])
+            await downloads._download_to_file_stream_async(session, urls[0], str(path))
+            return path.read_bytes()
+
+        with tempfile.TemporaryDirectory() as folder:
+            paths = (None, Path(folder, "media"))
+            for path, hop, code, target in itertools.product(paths, range(len(urls)), codes, targets):
+                with self.subTest(stream=path is not None, hop=hop, code=code, target=target):
+                    prefix = [Response(codes[i], f"/{i + 1}") for i in range(hop)]
+                    session = Session([*prefix, Response(code, target), Response(body=b"final")])
+                    expected = urls[: hop + 1]
+                    if target == signed:
+                        self.assertEqual(await fetch(session, path), b"final")
+                        expected.append(signed)
+                        if path is not None:
+                            path.unlink()
+                    else:
+                        with self.assertRaises(aiohttp.InvalidURL):
+                            await fetch(session, path)
+                        if path is not None:
+                            self.assertFalse(path.exists())
+                    self.assertEqual([url for url, _ in session.calls], expected)
+                    self.assertTrue(all(options["allow_redirects"] is False for _, options in session.calls))
 
     async def test_redirect_loop_and_missing_location_fail_without_retry(self):
         for responses in ([Response(302, "/loop") for _ in range(6)], [Response(302)]):

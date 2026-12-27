@@ -130,7 +130,7 @@ test("a failed load cannot suppress later linked-input updates", () => {
     assert.equal(effort.hidden, true);
 });
 
-test("credential rows honor overrides and discard rejected or abandoned secrets", async t => {
+async function credentialSettings(t) {
     // Exercise the settings render functions without a renderer or a server.
     class Element extends EventTarget {
         constructor(tag) {
@@ -151,6 +151,16 @@ test("credential rows honor overrides and discard rejected or abandoned secrets"
         delete globalThis.Option;
         delete api.fetchApi;
     });
+    const url = pathToFileURL(dir + "/extensions/pack/js/byteplus_credentials.js");
+    url.searchParams.set("test", t.name); // Each dialog starts with fresh editors.
+    await import(url);
+    return app["ComfyUI.BytePlus.Credentials"].settings;
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("credential rows honor overrides and discard rejected or abandoned secrets", async t => {
+    const settings = await credentialSettings(t);
     const status = {
         credentials: { modelark: { configured: true, in_file: true, source: "environment", shadowed: true } },
         region_source: "environment", region: "eu-west-1", regions: ["ap-southeast-1", "eu-west-1"],
@@ -163,13 +173,12 @@ test("credential rows honor overrides and discard rejected or abandoned secrets"
         }
         return { ok: false, json: async () => ({ error: "Rejected" }) };
     };
-    await import(pathToFileURL(dir + "/extensions/pack/js/byteplus_credentials.js"));
-    const rows = app["ComfyUI.BytePlus.Credentials"].settings.map(setting => {
+    const rows = settings.map(setting => {
         const editor = setting.type();
         const controls = editor.children[0].children;
         return { setting, editor, controls, fields: controls.filter(c => c.type === "password") };
     }).filter(row => row.fields.length);
-    await new Promise(resolve => setImmediate(resolve));
+    await settle();
     assert.equal(reads, 1);
     assert.ok(rows.length > 0);
     const model = rows.find(row => row.controls.some(c => c.tag === "select"));
@@ -187,7 +196,7 @@ test("credential rows honor overrides and discard rejected or abandoned secrets"
         assert.ok(fields.every(field => field.value === ""));
         for (const field of fields) field.value = "invalid";
         controls.find(c => c.textContent === "Save").dispatchEvent(new Event("click"));
-        await new Promise(resolve => setImmediate(resolve));
+        await settle();
         assert.equal(editor.children.find(c => c.role === "status").textContent, "Rejected");
         assert.ok(fields.every(field => field.value === ""));
     }
@@ -198,13 +207,69 @@ test("credential rows honor overrides and discard rejected or abandoned secrets"
         api.fetchApi = async () => ({ ok: true, json: async () => ({ ...status, message: row.setting.id }) });
         for (const field of row.fields) field.value = "replacement";
         row.controls.find(c => c.textContent === "Save").dispatchEvent(new Event("click"));
-        await new Promise(resolve => setImmediate(resolve));
+        await settle();
         for (const [i, { editor, setting }] of rows.entries()) {
             const text = editor.children.find(c => c.role === "status").textContent;
             assert.ok(text.endsWith(i <= index ? setting.id : "Rejected"));
         }
     }
 });
+
+for (const order of [["GET", "POST"], ["POST", "GET"]]) {
+    for (const accepted of [true, false]) {
+        test(`credential refresh and ${accepted ? "accepted" : "rejected"} save finish ${order.join(" then ")}`, async t => {
+            const settings = await credentialSettings(t);
+            const open = id => {
+                const editor = settings.find(s => s.id === "BytePlus.Credentials." + id).type();
+                editor.isConnected = true;
+                const controls = editor.children[0].children;
+                return {
+                    field: controls.find(c => c.tag === "input"),
+                    save: controls.find(c => c.textContent === "Save"),
+                    remove: controls.find(c => c.textContent === "Remove"),
+                    status: editor.children.find(c => c.role === "status"),
+                };
+            };
+            const reply = (data, ok = true) => ({ ok, json: async () => data });
+            const status = { credentials: { modelark: { configured: true, in_file: true, hint: "old" } } };
+            api.fetchApi = async () => reply({ ...status, message: "Speech saved" });
+            const model = open("ModelArk"), speech = open("SeedSpeech");
+            await settle();
+            speech.field.value = "first";
+            speech.save.dispatchEvent(new Event("click"));
+            await settle();
+            speech.field.value = "unsaved";
+
+            // A refresh of the existing row shares a read with a newly opened endpoint.
+            const pending = {}, calls = [];
+            api.fetchApi = (_, { method }) => new Promise(resolve => {
+                calls.push(method);
+                pending[method] = resolve;
+            });
+            open("ModelArk");
+            const endpoint = open("Seedance25Endpoint");
+            model.field.value = "replacement";
+            model.save.dispatchEvent(new Event("click"));
+            const checkSaving = () => {
+                assert.equal(model.field.value, "");
+                assert.ok(model.save.disabled && model.remove.disabled && model.field.disabled);
+            };
+            checkSaving();
+            const result = accepted ? reply({ ...status, message: "Model saved" }) : reply({ error: "Rejected" }, false);
+            for (const method of order) {
+                pending[method](method === "GET" ? reply(status) : result);
+                await settle();
+                if (method === "GET" && order[0] === "GET") checkSaving();
+                assert.equal(speech.field.value, "unsaved");
+                assert.match(speech.status.textContent, /Speech saved/);
+            }
+            assert.deepEqual(calls, ["GET", "POST"]);
+            assert.match(model.status.textContent, accepted ? /Model saved/ : /Rejected/);
+            assert.ok(!model.save.disabled && !model.remove.disabled && !model.field.disabled);
+            assert.equal(endpoint.save.disabled, false);
+        });
+    }
+}
 
 test("the UGC voiceover uses 8-bit only on cores requiring an integer", () => {
     const template = new URL("../example_workflows/Image to UGC Video.json", import.meta.url);
