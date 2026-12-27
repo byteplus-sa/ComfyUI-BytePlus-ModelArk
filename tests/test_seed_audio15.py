@@ -24,6 +24,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.api = importlib.import_module(f"{PACKAGE_NAME}.nodes.seed_audio15_api")
         self.media = importlib.import_module(f"{PACKAGE_NAME}.nodes.seed_audio15_media")
+        self.downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
         self.nodes = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_seed_audio15")
         self.models = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
         self.shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
@@ -605,6 +606,8 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
         send.assert_not_called()
 
     async def test_real_trimmed_video_is_measured_before_upload_and_preserves_trim(self):
+        from comfy_api.input_impl import VideoFromFile
+
         av = importlib.import_module("av")
         numpy = importlib.import_module("numpy")
         buffer = io.BytesIO()
@@ -618,7 +621,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
                     container.mux(packet)
             for packet in stream.encode():
                 container.mux(packet)
-        video = self.media.VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
+        video = VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
         self.assertIsNone(self.media.video_source_size_bytes(video))
         encoded = self.media.video_data(video)
         mode = {"mode": "video to audio", "text_prompt": "Hello", "video": video}
@@ -643,7 +646,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             await self.media.upload_video(self.nodes.BytePlusSeedAudio15, video)
         uploaded = upload.call_args.args[1]
         self.assertEqual(uploaded, encoded)
-        self.assertAlmostEqual(self.media.VideoFromFile(io.BytesIO(uploaded)).get_duration(), 4, places=2)
+        self.assertAlmostEqual(VideoFromFile(io.BytesIO(uploaded)).get_duration(), 4, places=2)
 
     async def test_connected_video_reuses_content_cached_uploads(self):
         video = types.SimpleNamespace(save_to=lambda buffer, **kwargs: buffer.write(b"unique audio15 video fixture"))
@@ -742,19 +745,20 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_artifact_decoding_and_temp_cleanup(self):
         payload = self.media.audio_to_wav_bytes(self.audio(channels=2))
 
-        async def chunks(size):
-            yield payload
-
         @contextlib.asynccontextmanager
         async def get(*args, **kwargs):
+            self.assertFalse(kwargs["allow_redirects"])
+            data = io.BytesIO(payload)
             yield types.SimpleNamespace(
-                content=types.SimpleNamespace(iter_chunked=chunks), raise_for_status=lambda: None
+                status=200,
+                content=types.SimpleNamespace(read=mock.AsyncMock(side_effect=data.read)),
+                raise_for_status=lambda: None,
             )
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(self.media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(self.media, "public_download_response", side_effect=get),
+            mock.patch("folder_paths.get_temp_directory", return_value=directory),
+            mock.patch.object(self.downloads.aiohttp.ClientSession, "get", side_effect=get),
         ):
             audio = await self.media.download_artifact("https://media.example.com/a.wav", "audio")
             self.assertEqual(audio["waveform"].shape, (1, 2, 16000))
@@ -762,33 +766,36 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             payload = b"\xef\xbb\xbf1\n00:00:00,000 --> 00:00:01,000\nHello.\n"
             subtitle = await self.media.download_artifact("https://media.example.com/a.srt", "subtitle")
             self.assertTrue(subtitle.startswith("1\n"))
+            payload = b"a" * (8 * 1024**2)
+            url = "https://media.example.com/large.srt"
+            self.assertEqual(await self.media.download_artifact(url, "subtitle"), payload.decode())
+            payload += b"x"
+            with self.assertRaises(self.downloads.DownloadLimitError):
+                await self.media.download_artifact(url, "subtitle")
             payload = b"not audio"
             with self.assertRaises(self.shared.BytePlusException):
                 await self.media.download_artifact("https://media.example.com/broken.wav", "audio")
-            self.assertEqual(os.listdir(os.path.join(directory, "BytePlus", "SeedAudio15")), [])
+            self.assertEqual(os.listdir(directory), [])
 
     async def test_interrupt_during_artifact_download_cleans_up_without_retry(self):
         mm = importlib.import_module("comfy.model_management")
 
-        async def chunks(size):
-            yield b"partial"
-            raise mm.InterruptProcessingException()
-
         @contextlib.asynccontextmanager
         async def get(*args, **kwargs):
+            read = mock.AsyncMock(side_effect=[b"partial", mm.InterruptProcessingException()])
             yield types.SimpleNamespace(
-                content=types.SimpleNamespace(iter_chunked=chunks), raise_for_status=lambda: None
+                status=200, content=types.SimpleNamespace(read=read), raise_for_status=lambda: None
             )
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(self.media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(self.media, "public_download_response", side_effect=get) as download,
+            mock.patch("folder_paths.get_temp_directory", return_value=directory),
+            mock.patch.object(self.downloads.aiohttp.ClientSession, "get", side_effect=get) as download,
             mock.patch.object(self.api, "_send", new_callable=mock.AsyncMock, return_value=self.wire()) as send,
         ):
             with self.assertRaises(mm.InterruptProcessingException):
                 await self.run_node()
-            self.assertEqual(os.listdir(os.path.join(directory, "BytePlus", "SeedAudio15")), [])
+            self.assertEqual(os.listdir(directory), [])
         send.assert_awaited_once()
         download.assert_called_once()
 

@@ -1,22 +1,16 @@
 import asyncio
 import base64
-import contextlib
 import io
 import math
-import os
 import re
-import tempfile
 from urllib.parse import urlsplit
 
 import aiohttp
 import comfy.model_management
-import folder_paths
 import torch
-from comfy_api.input_impl import VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_duration, audio_to_wav_bytes, decode_audio_bytes
-from .core_style import PublicOnlyResolver
 from .nodes_shared import (
     BytePlusException,
     _tensor2images,
@@ -28,7 +22,14 @@ from .nodes_shared import (
     wait_interruptible,
 )
 from .seed_audio15_api import MODES, invalid, optional_value
-from .utils_download import describe_download_error, download_to_file, public_download_response, validate_public_url
+from .utils_download import (
+    VIDEO_DOWNLOAD_TIMEOUT,
+    _fetch_data_from_url_async,
+    describe_download_error,
+    download_video_artifact,
+    public_download_session,
+    validate_public_url,
+)
 
 MAX_REFERENCE_AUDIO_BYTES = 15_000_000
 MAX_SEPARATION_AUDIO_BYTES = 90_000_000
@@ -259,50 +260,18 @@ async def download_artifact(url, kind):
     url = url_value(url)
     if not url:
         raise ValueError("Missing artifact URL.")
-    directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", "SeedAudio15")
-    os.makedirs(directory, exist_ok=True)
-    descriptor, path = tempfile.mkstemp(suffix=".mp4" if kind == "video" else ".bin", dir=directory)
-    os.close(descriptor)
-    keep = False
-    try:
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=120)
-        connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver())
-        async with aiohttp.ClientSession(
-            timeout=timeout, connector=connector, cookie_jar=aiohttp.DummyCookieJar()
-        ) as session:
-            if kind == "video":
-                await download_to_file(session, url, path, timeout=timeout)
-            else:
-                limit = (8 if kind == "subtitle" else 256) * 1024 * 1024
+    if kind == "video":
+        return await download_video_artifact(url, "SeedAudio15")
 
-                async def bounded():
-                    count = 0
-                    async with public_download_response(session, url, timeout) as response:
-                        response.raise_for_status()
-                        with open(path, "wb") as handle:
-                            async for chunk in response.content.iter_chunked(65536):
-                                count += len(chunk)
-                                if count > limit:
-                                    raise ValueError("Artifact exceeds local download limit.")
-                                handle.write(chunk)
-
-                await wait_interruptible(bounded())
-        if kind == "video":
-            value = VideoFromFile(path)
-            await wait_interruptible(run_file_worker(value.get_dimensions))
-            keep = True
-            return value
-
-        def read_artifact():
-            with open(path, "rb") as handle:
-                data = handle.read()
-            return data.decode("utf-8-sig") if kind == "subtitle" else decode_audio_bytes(data)
-
-        return await wait_interruptible(run_file_worker(read_artifact))
-    finally:
-        if not keep:
-            with contextlib.suppress(OSError):
-                os.remove(path)
+    # Audio and subtitle decoders need bytes, never a file path.
+    limit = (8 if kind == "subtitle" else 256) * 1024**2
+    async with public_download_session(timeout=VIDEO_DOWNLOAD_TIMEOUT) as session:
+        data = await wait_interruptible(
+            _fetch_data_from_url_async(session, url, VIDEO_DOWNLOAD_TIMEOUT, retries=0, max_bytes=limit)
+        )
+    if kind == "subtitle":
+        return await wait_interruptible(run_file_worker(data.decode, "utf-8-sig"))
+    return await wait_interruptible(run_file_worker(decode_audio_bytes, data))
 
 
 async def collect_outputs(response, includes):

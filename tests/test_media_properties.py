@@ -19,6 +19,7 @@ if COMFY_ROOT:
     import aiohttp
     import av
     import comfy.model_management as mm
+    from comfy_api.input_impl import VideoFromFile
     import numpy
     import torch
     from PIL import Image
@@ -150,7 +151,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
                     container.mux(packet)
             for packet in stream.encode():
                 container.mux(packet)
-        clip = seed_audio15_media.VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
+        clip = VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
         self.assertIsNone(seed_audio15_media.video_source_size_bytes(clip))
         encoded = seed_audio15_media.video_data(clip)
         url = "https://media.example.com/clip.mp4"
@@ -175,7 +176,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status=200, content=content, raise_for_status=mock.Mock())
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(omnihuman_media.folder_paths, "get_temp_directory", return_value=directory),
+            mock.patch("folder_paths.get_temp_directory", return_value=directory),
             mock.patch.object(aiohttp.ClientSession, "get") as get,
         ):
             get.return_value.__aenter__.return_value = response

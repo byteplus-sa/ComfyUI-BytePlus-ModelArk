@@ -13,8 +13,9 @@ import urllib.parse
 import ipaddress
 import comfy.model_management
 from yarl import URL
+from comfy_api.input_impl import VideoFromFile
 from .core_style import PublicOnlyResolver, _is_global_address
-from .nodes_shared import log_msg, wait_interruptible
+from .nodes_shared import log_msg, run_file_worker, wait_interruptible
 
 DEFAULT_DOWNLOAD_TIMEOUT = 60
 DEFAULT_DOWNLOAD_RETRIES = 3
@@ -207,20 +208,23 @@ async def b64_image_to_tensor_async(b64_data: str) -> torch.Tensor | None:
 async def _fetch_data_from_url_async(
     session: aiohttp.ClientSession,
     url: str,
-    timeout: int = DEFAULT_DOWNLOAD_TIMEOUT,
+    timeout: int | aiohttp.ClientTimeout = DEFAULT_DOWNLOAD_TIMEOUT,
     retries: int = DEFAULT_DOWNLOAD_RETRIES,
+    *,
+    max_bytes: int | None = None,
 ) -> bytes:
     """
     Fetch a URL asynchronously, retrying network errors, timeouts, 408, 429
     and 5xx.
     """
-    client_timeout = aiohttp.ClientTimeout(total=timeout)
+    client_timeout = timeout if isinstance(timeout, aiohttp.ClientTimeout) else aiohttp.ClientTimeout(total=timeout)
+    limit = MAX_IMAGE_DOWNLOAD_BYTES if max_bytes is None else max_bytes
 
     async def attempt_once():
         async with public_download_response(session, url, client_timeout) as response:
             response.raise_for_status()
             with io.BytesIO() as data:
-                async for chunk in _bounded_chunks(response, MAX_IMAGE_DOWNLOAD_BYTES):
+                async for chunk in _bounded_chunks(response, limit):
                     data.write(chunk)
                 return data.getvalue()
 
@@ -341,6 +345,26 @@ async def download_to_file(
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(path)
+        raise
+
+
+async def download_video_artifact(url: str, service: str) -> VideoFromFile:
+    """Keep the local file only after the video is readable, including on interruption."""
+    if not service.isalnum():
+        raise ValueError("Expected a single service directory name.")
+    directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", service)
+    os.makedirs(directory, exist_ok=True)
+    descriptor, path = tempfile.mkstemp(suffix=".mp4", dir=directory)
+    try:
+        os.close(descriptor)
+        async with public_download_session(timeout=VIDEO_DOWNLOAD_TIMEOUT) as session:
+            await download_to_file(session, url, path)
+        video = VideoFromFile(path)
+        await wait_interruptible(run_file_worker(video.get_dimensions))
+        return video
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
         raise
 
 

@@ -20,6 +20,7 @@ if COMFY_ROOT:
     nodes = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_omnihuman")
     credentials = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials")
     http_requests = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
+    downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
     from comfy_execution.graph_utils import ExecutionBlocker
 
 
@@ -360,9 +361,9 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v"}}
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(media.aiohttp, "TCPConnector"),
-            mock.patch.object(media.aiohttp, "ClientSession", return_value=session_context),
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=directory),
+            mock.patch.object(downloads.aiohttp, "TCPConnector"),
+            mock.patch.object(downloads.aiohttp, "ClientSession", return_value=session_context),
         ):
             video, complete = await media.collect_video(task, "test-task")
             self.assertTrue(complete)
@@ -475,7 +476,7 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
             with (
                 self.subTest(url=url),
                 mock.patch.object(api, "_send", return_value=(200, response)),
-                mock.patch.object(media, "download_to_file") as download,
+                mock.patch.object(downloads, "download_to_file") as download,
             ):
                 result = await nodes.BytePlusOmniHumanTaskResult.execute(client, "test-task", wait_for_completion=False)
             blocked, task_id, metadata = result.result
@@ -489,8 +490,8 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v?Signature=private"}}
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
-            mock.patch.object(media, "download_to_file", side_effect=OSError("private")) as download,
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(downloads, "download_to_file", side_effect=OSError("private")) as download,
         ):
             video, complete = await media.collect_video(task, "test-task")
             download.assert_awaited_once()
@@ -504,9 +505,9 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
-            mock.patch.object(media, "download_to_file", side_effect=TimeoutError),
-            mock.patch.object(media.os, "unlink", side_effect=PermissionError),
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(downloads, "download_to_file", side_effect=TimeoutError),
+            mock.patch.object(downloads.os, "unlink", side_effect=PermissionError),
         ):
             video, complete = await media.collect_video(task, "saved-id")
         self.assertFalse(complete)
@@ -516,7 +517,7 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unwritable_temp_directory_keeps_paid_task_recoverable(self):
         task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
-        with mock.patch.object(media.os, "makedirs", side_effect=PermissionError("private directory")):
+        with mock.patch.object(downloads.os, "makedirs", side_effect=PermissionError("private directory")):
             video, complete = await media.collect_video(task, "saved-id")
         self.assertFalse(complete)
         self.assertIsInstance(video, ExecutionBlocker)
