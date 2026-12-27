@@ -140,8 +140,12 @@ async def request(client, path, body, *, cancel=False):
         return response
     if not 200 <= status < 300 or code != 10000:
         safe = redact_response(response, client.api_key)
+        message = get_text("err_omnihuman_api", status=status, code=code, message=str(safe.get("message", ""))[:2000])
+        # A fresh ID rejected by Cancel can still be queued. Never retry cancellation implicitly.
+        if cancel and status == 400 and code == 50200:
+            message += " " + get_text("omnihuman_cancel_recheck")
         error = RetryableRequestError(
-            get_text("err_omnihuman_api", status=status, code=code, message=str(safe.get("message", ""))[:2000]),
+            message,
             retryable=code != 50510 and (status == 429 or status >= 500 or code in (50429, 50430, 50500, 50501)),
             status=status,
         )

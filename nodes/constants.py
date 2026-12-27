@@ -460,6 +460,7 @@ MESSAGES = {
     "omnihuman_waiting": "OmniHuman status: {status}. Interrupting stops local waiting; remote work may continue and be billed.",
     "omnihuman_submitted": "OmniHuman accepted the task. Recovery is saved locally. Only queued tasks can be canceled.",
     "omnihuman_cancel_unavailable": "OmniHuman task {task_id} could not be canceled because it already started or finished. Remote processing may continue and be billed.",
+    "omnihuman_cancel_recheck": "Check the original generation ID in OmniHuman Task Result with wait_for_completion off. Request cancellation again only if the task is still in_queue.",
     "err_omnihuman_upload": "Could not upload connected {kind} through Comfy.org. Sign in to Comfy.org or use a persistent public URL.",
     "cred_unknown": "Unknown credential.",
     "cred_bad_request": "The request is not valid.",

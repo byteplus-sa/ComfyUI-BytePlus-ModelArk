@@ -256,9 +256,37 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response["code"], 50217)
                 self.assertNotIn("fake-vision-key", json.dumps(response))
                 self.assertEqual(send.await_count, 1)
-        with mock.patch.object(api, "_send", return_value=(200, {"code": 10000})):
-            canceled, _ = await api.cancel_task(self.client, "test-task")
-        self.assertTrue(canceled)
+        for fields in ({}, {"data": {"task_id": "separate-cancellation-id"}}):
+            with (
+                self.subTest(fields=fields),
+                mock.patch.object(api, "_send", return_value=(200, {"code": 10000, **fields})) as send,
+            ):
+                canceled, _ = await api.cancel_task(self.client, "test-task")
+                self.assertTrue(canceled)
+                send.assert_awaited_once_with(
+                    self.client, api.CANCEL_PATH, {"req_key": api.REQ_KEY, "task_id": "test-task"}
+                )
+
+    async def test_cancel_rejection_keeps_original_task_available_for_explicit_status_check(self):
+        task_id = "generation-id"
+        failure = {"code": 50200, "message": "Invalid Input Parameters: error task_id https://example.org/?private"}
+        for state in ("in_queue", "generating", "done"):
+            with (
+                self.subTest(state=state),
+                mock.patch.object(
+                    api, "_send", side_effect=[(400, failure), (200, {"code": 10000, "data": {"status": state}})]
+                ) as send,
+            ):
+                with self.assertRaises(api.RetryableRequestError) as caught:
+                    await api.cancel_task(self.client, task_id)
+                self.assertFalse(caught.exception.retryable)
+                self.assertIn("50200", str(caught.exception))
+                self.assertIn("OmniHuman Task Result", str(caught.exception))
+                self.assertNotIn("private", str(caught.exception))
+                send.assert_awaited_once()
+                self.assertEqual((await api.poll_task(self.client, task_id))["data"]["status"], state)
+                self.assertEqual([c.args[1] for c in send.await_args_list], [api.CANCEL_PATH, api.RESULT_PATH])
+                self.assertTrue(all(c.args[2]["task_id"] == task_id for c in send.await_args_list))
 
     async def test_cancel_does_not_accept_error_http_status_as_already_started(self):
         for status, code in ((401, 50217), (403, 50217), (429, 50217), (503, 50217), (400, 50510), (400, 10000)):

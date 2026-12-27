@@ -650,10 +650,8 @@ def _first_rgb_image(image: torch.Tensor) -> PIL.Image.Image:
     return picture if picture.mode == "RGB" else picture.convert("RGB")
 
 
-def _image_to_base64(image: torch.Tensor) -> str:
-    """
-    Encode a single image tensor as a Base64 JPEG string.
-    """
+def _image_to_base64(image: torch.Tensor | None) -> str | None:
+    """Encode the first frame as Base64 JPEG, preserving disconnected inputs."""
     if image is None:
         return None
     with io.BytesIO() as bytes_io:

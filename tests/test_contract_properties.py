@@ -184,7 +184,7 @@ class RequestProperties(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_the_documented_cancel_refusal_is_accepted(self):
         client = SimpleNamespace(api_key="fixture")
-        for http, code in itertools.product((200, 299, 400, 401, 403, 429, 500), (10000, 50217, "50217", True)):
+        for http, code in itertools.product((200, 299, 400, 401, 403, 429, 500), (10000, 50200, 50217, "50217", True)):
             with mock.patch.object(omnihuman_api, "_send", return_value=(http, {"code": code})) as send:
                 if http < 300 and code == 10000:
                     self.assertTrue((await omnihuman_api.cancel_task(client, "task"))[0])
@@ -305,6 +305,7 @@ class StorageProperties(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(nodes_assets._retryable_asset_error(error))
 
     def test_decoding_and_alpha_match_pixel_values(self):
+        self.assertIsNone(shared._image_to_base64(None))
         for mode, channels in (("RGB", 3), ("RGBA", 4)):
             data = bytes(range(256)) * channels
             picture = Image.frombytes(mode, (16, 16), data)

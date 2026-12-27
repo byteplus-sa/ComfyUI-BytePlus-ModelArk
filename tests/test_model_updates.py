@@ -2164,6 +2164,28 @@ class SeedVoiceCloneTests(SpeechTestBase):
                     self.assertNotIn(self.client.api_key, str(error.exception))
                     self.assertEqual([c.method for c in fake.calls], ["POST"] * (1 + len(initial)))
 
+    async def test_ready_custom_voice_returns_built_in_preview_without_synthesis(self):
+        speaker = "StudioNarrator01"
+        url = "https://cdn.example/preview.wav?signature=private"
+        wav = self.audio.audio_to_wav_bytes(_sine_audio(0.25))
+        # A successful training response can name the custom voice directly and omit the outer code.
+        for extra in ({}, {"demo_audio": url}):
+            with self.subTest(top_level=bool(extra)):
+                result = {
+                    "status": 2,
+                    "speaker_id": speaker,
+                    "speaker_status": [{"model_type": 5, "demo_audio": url, "icl_speaker_id": "internal"}],
+                    **extra,
+                }
+                fake = self.serve((200, {}, result), (200, {}, wav))
+                actual, audio, status = (await self._run(speaker_id=speaker)).result
+                self.assertEqual((actual, audio["waveform"].shape[-1]), (speaker, 6000))
+                self.assertEqual(json.loads(status)["status"], 2)
+                self.assertNotIn("private", status)
+                self.assertNotIn("internal", status)
+                self.assertEqual([c.method for c in fake.calls], ["POST", "GET"])
+                self.assertEqual((fake.calls[1].url, fake.calls[1].headers), (url, {}))
+
     async def test_custom_voice_acknowledgements_and_aliases(self):
         speaker = "MyBrandVoice01"
         for ack, alias in ((b"", "custom_speaker_id"), ({}, speaker), ({"code": "0"}, "S_assigned")):
