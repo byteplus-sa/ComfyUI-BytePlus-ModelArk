@@ -21,6 +21,7 @@ from .nodes_shared import (
     _first_rgb_image,
     _image_to_base64,
     ordered_slot_values,
+    slot_number as slot_number,
     get_text,
     format_api_error,
     BytePlusException,

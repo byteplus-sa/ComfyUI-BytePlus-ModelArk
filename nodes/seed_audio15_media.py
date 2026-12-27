@@ -8,9 +8,11 @@ from urllib.parse import urlsplit
 import aiohttp
 import comfy.model_management
 import torch
+from comfy_api.input_impl import VideoFromFile as VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_duration, audio_to_wav_bytes, decode_audio_bytes
+from .core_style import PublicOnlyResolver as PublicOnlyResolver
 from .nodes_shared import (
     BytePlusException,
     _tensor2images,
@@ -26,7 +28,9 @@ from .utils_download import (
     VIDEO_DOWNLOAD_TIMEOUT,
     _fetch_data_from_url_async,
     describe_download_error,
+    download_to_file as download_to_file,
     download_video_artifact,
+    public_download_response as public_download_response,
     public_download_session,
     validate_public_url,
 )

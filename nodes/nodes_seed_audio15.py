@@ -14,6 +14,7 @@ from .seed_audio15_api import (
     TARGET_LANGUAGES,
     build_request,
     generate,
+    request_size as request_size,
     require_supported_region,
 )
 from .seed_audio15_media import collect_outputs, prepare_content, upload_video, url_value

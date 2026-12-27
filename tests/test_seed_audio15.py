@@ -606,8 +606,6 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
         send.assert_not_called()
 
     async def test_real_trimmed_video_is_measured_before_upload_and_preserves_trim(self):
-        from comfy_api.input_impl import VideoFromFile
-
         av = importlib.import_module("av")
         numpy = importlib.import_module("numpy")
         buffer = io.BytesIO()
@@ -621,7 +619,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
                     container.mux(packet)
             for packet in stream.encode():
                 container.mux(packet)
-        video = VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
+        video = self.media.VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
         self.assertIsNone(self.media.video_source_size_bytes(video))
         encoded = self.media.video_data(video)
         mode = {"mode": "video to audio", "text_prompt": "Hello", "video": video}
@@ -646,7 +644,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             await self.media.upload_video(self.nodes.BytePlusSeedAudio15, video)
         uploaded = upload.call_args.args[1]
         self.assertEqual(uploaded, encoded)
-        self.assertAlmostEqual(VideoFromFile(io.BytesIO(uploaded)).get_duration(), 4, places=2)
+        self.assertAlmostEqual(self.media.VideoFromFile(io.BytesIO(uploaded)).get_duration(), 4, places=2)
 
     async def test_connected_video_reuses_content_cached_uploads(self):
         video = types.SimpleNamespace(save_to=lambda buffer, **kwargs: buffer.write(b"unique audio15 video fixture"))

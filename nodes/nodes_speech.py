@@ -13,6 +13,7 @@ from .audio_utils import (
     audio_channels,
     audio_duration,
     audio_to_wav_bytes,
+    audio_waveform as audio_waveform,
     build_srt,
     decode_audio_bytes,
     pcm16_to_audio,

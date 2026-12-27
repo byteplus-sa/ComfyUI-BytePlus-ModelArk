@@ -6,6 +6,7 @@ import comfy.model_management
 import numpy
 import PIL.Image
 import torch
+from comfy_api.input_impl import VideoFromFile as VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from .audio_utils import audio_to_wav_bytes
@@ -16,7 +17,12 @@ from .nodes_shared import (
     wait_interruptible,
 )
 from .omnihuman_api import invalid, validate_url
-from .utils_download import describe_download_error, download_video_artifact
+from .utils_download import (
+    describe_download_error,
+    download_to_file as download_to_file,
+    download_video_artifact,
+    public_download_session as public_download_session,
+)
 
 IMAGE_MAX_BYTES = 30_000_000
 AUDIO_MAX_BYTES = 15_000_000

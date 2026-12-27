@@ -19,7 +19,6 @@ if COMFY_ROOT:
     import aiohttp
     import av
     import comfy.model_management as mm
-    from comfy_api.input_impl import VideoFromFile
     import numpy
     import torch
     from PIL import Image
@@ -151,7 +150,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
                     container.mux(packet)
             for packet in stream.encode():
                 container.mux(packet)
-        clip = VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
+        clip = seed_audio15_media.VideoFromFile(buffer).as_trimmed(start_time=1, duration=4)
         self.assertIsNone(seed_audio15_media.video_source_size_bytes(clip))
         encoded = seed_audio15_media.video_data(clip)
         url = "https://media.example.com/clip.mp4"

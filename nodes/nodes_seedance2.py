@@ -83,6 +83,7 @@ from .nodes_shared import (
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
+    format_api_error as format_api_error,
     plain_api_error,
     is_resource_id,
     get_node_count_in_workflow,

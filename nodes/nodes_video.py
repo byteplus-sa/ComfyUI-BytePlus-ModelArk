@@ -19,6 +19,7 @@ from comfy_api.input_impl import VideoFromFile
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from . import credentials
+from .audio_utils import audio_to_wav_bytes as audio_to_wav_bytes, audio_waveform as audio_waveform
 from .model_endpoints import request_model_id
 from .nodes_shared import (
     GLOBAL_CATEGORY,
