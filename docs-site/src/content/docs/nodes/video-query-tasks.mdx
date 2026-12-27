@@ -33,7 +33,9 @@ It starts no generation, so it creates no new video. It is an output node: it ru
 - **Service tier:** tasks are listed per tier. Set `service_tier` to `flex` to see tasks you started with `enable_offline_inference`.
 - **Model:** `model_version` uses model names such as `dreamina-seedance-2-5`, not the labels on the video nodes. It also lists the retired `seedance-1-5-pro`, so you can still find its old tasks.
 - **Endpoint:** ModelArk [matches the exact route used at submission](https://docs.byteplus.com/en/docs/modelark/list-video-generation-tasks-api). Selecting standard Seedance 2.0 or 2.5 uses the configured endpoint for that model when one is set. For a task created before a route change, set `model_version` and `status` to `all`, keep its original service tier and enter the task ID.
-- **Seed:** the default `randomize` setting refreshes the list on every run. With a fixed seed, changing the key, region or selected endpoint also refreshes the list.
+- The default `randomize` seed refreshes the list on every run. With a fixed seed, changing the key, region or selected endpoint also refreshes the list.
+- Connecting another node to `model_version` refreshes the query on each run. Supply a model or explicitly choose `all`. An empty value stops the lookup.
+- If the account or route changes while a query waits, check Settings and run it again. This prevents a pending request from reading a different account's tasks.
 
 ## Outputs
 

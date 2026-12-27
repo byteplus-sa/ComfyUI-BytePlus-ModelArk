@@ -1102,7 +1102,7 @@ def query_fingerprint(settings, scope):
     return _query_identity(key, credentials.get_default_region(settings), scope)
 
 
-def check_query_owner(node, client, scope):
+def check_query_owner(node, client, scope, *, refresh_scope=None):
     # ComfyUI computes is_changed before dependencies run and caches under that
     # key even if the user changes credentials while a dependency is running.
     hidden = getattr(node, "hidden", None)
@@ -1110,12 +1110,13 @@ def check_query_owner(node, client, scope):
     if graph is None:
         return
     cached = graph.get_node(hidden.unique_id).get("is_changed")
-    if (
-        isinstance(cached, list)
-        and cached
-        and isinstance(cached[0], str)
-        and cached[0] != _query_identity(client.api_key, client.region, scope)
-    ):
+    if cached is None:
+        return  # No fingerprint when the host skips cache setup.
+    marker = cached[0] if isinstance(cached, list) and len(cached) == 1 else None
+    if refresh_scope is not None and isinstance(marker, (list, tuple)) and len(marker) == 2:
+        marker, _nonce = marker
+        scope = refresh_scope
+    if marker != _query_identity(client.api_key, client.region, scope):
         raise BytePlusException(get_text("err_query_settings_changed"))
 
 

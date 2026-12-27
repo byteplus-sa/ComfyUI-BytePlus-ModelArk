@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import hashlib
+import uuid
 from functools import partial
 
 import comfy.model_management
@@ -103,6 +104,29 @@ def resolve_query_models(model_version: str, *, file_values=None) -> list:
     if model_version in VIDEO_MODEL_MAP:
         return [request_model_id(VIDEO_MODEL_MAP[model_version], file_values=file_values)]
     return [model_version]
+
+
+def _video_routes(values):
+    return tuple(
+        credentials.get_setting(variable, file_values=values)
+        for name, variable in credentials.ENDPOINT_VARS.items()
+        if name.startswith("seedance_")
+    )
+
+
+def _fresh_video_query(values):
+    # A linked selector is unknown until its dependency finishes. Bind both
+    # possible overrides now and refresh on each run without writing NaN to JSON.
+    return query_fingerprint(values, _video_routes(values)), uuid.uuid4().hex
+
+
+def _query_target(node, client, model):
+    if not is_resource_id(model, client):
+        raise BytePlusException(get_text("err_query_model"))
+    values = credentials.read_env_file()
+    (target,) = resolve_query_models(model, file_values=values)
+    check_query_owner(node, client, target, refresh_scope=_video_routes(values))
+    return target
 
 
 def _task_metadata(task):
@@ -772,7 +796,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
     @classmethod
     def fingerprint_inputs(cls, **kwargs):
         # Each progress check needs fresh events or the current account's history.
-        return float("nan")
+        return _fresh_video_query(credentials.read_env_file())
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
@@ -803,7 +827,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                     default="720p",
                 ),
             ],
-            hidden=[comfy_io.Hidden.unique_id],
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             outputs=[
                 comfy_io.String.Output(display_name="response"),
             ],
@@ -828,6 +852,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                 client = None  # no saved key: simulate without the task-history estimate
 
         if client and test_model != "None":
+            history_model = _query_target(cls, client, test_model)
             real_model_id = VIDEO_MODEL_MAP.get(test_model, test_model)
 
             history_data: list[dict] = []
@@ -838,7 +863,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                     duration_seconds,
                     test_resolution,
                     history_data=history_data,
-                    history_model=request_model_id(real_model_id),
+                    history_model=history_model,
                 )
             )
 
@@ -889,9 +914,9 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     @classmethod
     def fingerprint_inputs(cls, model_version=None, **kwargs):
         # A fixed seed must not reuse signed task results across accounts or routes.
-        if not isinstance(model_version, str):
-            return float("nan")
         values = credentials.read_env_file()
+        if not isinstance(model_version, str):
+            return _fresh_video_query(values)
         (route,) = resolve_query_models(model_version, file_values=values)
         return query_fingerprint(values, route)
 
@@ -944,8 +969,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
         if requested_ids:
             base_kwargs["task_ids"] = requested_ids
 
-        (target_model,) = resolve_query_models(model_version)
-        check_query_owner(cls, client, target_model)
+        target_model = _query_target(cls, client, model_version)
         if target_model is not None:
             base_kwargs["model"] = target_model
 

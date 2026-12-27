@@ -19,7 +19,9 @@ from comfy.cli_args import args
 
 from . import credentials
 from .constants import REGION_BASE_URLS
-from .nodes_shared import check_api_key, get_text, plain_text
+from .nodes_assets import BytePlusAssetLibrary
+from .nodes_shared import BytePlusException, check_api_key, get_text, plain_text
+from .nodes_video import BytePlusProgressTest, BytePlusVideoQueryTasks
 
 logger = logging.getLogger("BytePlus")
 
@@ -27,6 +29,7 @@ ROUTE = "/byteplus/credentials"
 MAX_BODY_BYTES = 16 * 1024
 BODY_TIMEOUT_SECONDS = 10
 ALLOWED_ORIGIN_ENV = "BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN"
+_PRIVATE_READS = {cls.__name__: cls for cls in (BytePlusVideoQueryTasks, BytePlusAssetLibrary, BytePlusProgressTest)}
 FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port")
 
 
@@ -245,17 +248,26 @@ async def handle_save(request):
 
 
 def _refresh_private_queries(request):
-    # Replayed image metadata can contain an old cache key. ComfyUI accepts it
-    # in place of calling fingerprint_inputs, even after an account change.
+    # Replace any replayed fingerprint at submission. The executor can start
+    # much later, and with --cache-none it never computes one of its own.
     prompt = request.get("prompt") if isinstance(request, dict) else None
-    if isinstance(prompt, dict):
-        for node in prompt.values():
-            if isinstance(node, dict) and node.get("class_type") in (
-                "BytePlusVideoQueryTasks",
-                "BytePlusAssetLibrary",
-                "BytePlusProgressTest",
-            ):
-                node.pop("is_changed", None)
+    if not isinstance(prompt, dict):
+        return request
+    for node in prompt.values():
+        kind = node.get("class_type") if isinstance(node, dict) else None
+        if not isinstance(kind, str) or kind not in _PRIVATE_READS:
+            continue
+        node.pop("is_changed", None)
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict) or not inputs:
+            continue
+        try:
+            marker = _PRIVATE_READS[kind].fingerprint_inputs(model_version=inputs.get("model_version"))
+        except BytePlusException:
+            # Report invalid endpoint settings on the node. A later Settings
+            # change must not turn an invalid submission into a live lookup.
+            marker = None
+        node["is_changed"] = [marker]
     return request
 
 

@@ -312,6 +312,7 @@ MESSAGES = {
     "err_task_acceptance_unknown": "ModelArk did not return a usable task ID. Work may still be billed. Check the ModelArk console before resubmitting.",
     "err_task_status_unavailable": "ModelArk did not return a recognized task status.",
     "err_query_tasks_invalid_id": "ModelArk returned an invalid task ID. Check the task list in the ModelArk console.",
+    "err_query_model": "Invalid model filter. Select a model or choose all to search across models.",
     "err_query_tasks_unrequested": "ModelArk returned a task outside the requested IDs. Check the task IDs and try the lookup again.",
     "err_task_identity_mismatch": "A status lookup for task {task_id} returned another task. Check the original task before resubmitting.",
     "err_file_identity": "The Files API returned a different file when checking the upload. Verify the file before trying again.",

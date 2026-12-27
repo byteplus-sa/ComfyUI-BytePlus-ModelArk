@@ -1069,6 +1069,30 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(request["prompt"]["1"], query)
                 self.assertEqual(request["prompt"]["2"]["is_changed"], ["keep"])
 
+    def test_submitted_private_reads_bind_ownership_even_without_the_host_cache(self):
+        from comfy_execution.graph import DynamicPrompt
+
+        for node, supplied in (
+            (nodes_video.BytePlusVideoQueryTasks, {"model_version": "all"}),
+            (nodes_video.BytePlusVideoQueryTasks, {"model_version": ["2", 0]}),
+            (nodes_video.BytePlusProgressTest, {"test_model": "dreamina-seedance-2-5"}),
+            (nodes_assets.BytePlusAssetLibrary, {"group_type": "AIGC"}),
+        ):
+            with self.subTest(node=node.__name__, inputs=supplied):
+                query = {"class_type": node.__name__, "inputs": supplied, "is_changed": ["old"]}
+                request = {"prompt": {"1": query}}
+                with mock.patch.dict(os.environ, {credentials.MODELARK_KEY_ENV: "queued-key"}):
+                    credentials_routes._refresh_private_queries(request)
+                hidden = SimpleNamespace(unique_id="1", dynprompt=DynamicPrompt(request["prompt"]))
+                graph_node = SimpleNamespace(hidden=hidden)
+                client = nodes_shared.BytePlusClients(None, "later-key")
+                self.assertNotIn("old", json.dumps(query))
+                self.assertNotIn("queued-key", json.dumps(query, allow_nan=False))
+                with self.assertRaises(BytePlusException):
+                    nodes_shared.check_query_owner(graph_node, client, None, refresh_scope=("", ""))
+                client.api_key = "queued-key"
+                nodes_shared.check_query_owner(graph_node, client, None, refresh_scope=("", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

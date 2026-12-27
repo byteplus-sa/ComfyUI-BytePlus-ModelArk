@@ -882,6 +882,56 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
                                 await pending
                             tasks.list.assert_not_called()
 
+    async def test_connected_model_and_progress_keep_the_queued_owner_until_lookup(self):
+        from comfy_execution.graph import DynamicPrompt
+
+        model = "dreamina-seedance-2-5"
+        endpoint = credentials.ENDPOINT_VARS["seedance_2_5"]
+        for node in (nodes_video.BytePlusVideoQueryTasks, nodes_video.BytePlusProgressTest):
+            for change in ("key", "region", "endpoint", "none"):
+                values = {credentials.MODELARK_KEY_ENV: "key-one", endpoint: "ep-first"}
+                record = {"class_type": node.__name__}
+                hidden = SimpleNamespace(unique_id="7", dynprompt=DynamicPrompt({"7": record}))
+                tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[], total=0)))
+                client = video_client(tasks)
+                with (
+                    self.subTest(node=node.__name__, change=change),
+                    mock.patch.object(node, "hidden", hidden, create=True),
+                    mock.patch.object(credentials, "read_env_file", return_value=values),
+                    mock.patch.object(nodes_video, "get_client", return_value=client),
+                ):
+                    record["is_changed"] = [node.fingerprint_inputs()]
+                    if change == "key":
+                        client.api_key = "other-key"
+                    if change == "region":
+                        client.region = "eu-west-1"
+                    if change == "endpoint":
+                        values[endpoint] = "ep-next"
+                    if node is nodes_video.BytePlusVideoQueryTasks:
+                        pending = node.execute(client, 1, 10, "all", "default", "", model, 0)
+                    else:
+                        pending = node.execute(5, 1, model)
+                    if change == "none":
+                        await pending
+                        self.assertEqual(tasks.list.call_args.kwargs["model"], "ep-first")
+                        serialized = json.dumps(record["is_changed"], allow_nan=False)
+                        self.assertNotIn("key-one", serialized)
+                        self.assertNotIn("ep-first", serialized)
+                        self.assertNotEqual(record["is_changed"], [node.fingerprint_inputs()])
+                    else:
+                        with self.assertRaises(nodes_shared.BytePlusException):
+                            await pending
+                        tasks.list.assert_not_called()
+
+    async def test_only_explicit_all_can_omit_the_model_filter(self):
+        query = nodes_video.BytePlusVideoQueryTasks
+        for value in (None, False, 0, "", "  ", [], "key-one"):
+            tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[], total=0)))
+            with self.subTest(value=value):
+                with self.assertRaises(nodes_shared.BytePlusException):
+                    await query.execute(video_client(tasks), 1, 10, "all", "default", "", value, 0)
+                tasks.list.assert_not_called()
+
     async def test_task_filter_and_result_ids_cannot_disclose_the_credentials(self):
         query = nodes_video.BytePlusVideoQueryTasks
         for value in ("key-one", "echo-key-one", "../unexpected", ["unhashable"]):
