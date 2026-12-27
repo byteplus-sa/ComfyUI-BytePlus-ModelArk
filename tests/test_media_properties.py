@@ -4,6 +4,7 @@ import asyncio
 import base64
 import itertools
 import io
+import json
 import sys
 import tempfile
 import threading
@@ -43,6 +44,34 @@ def setUpModule():
 
 @requires_comfyui
 class AudioProperties(unittest.TestCase):
+    def test_asr_word_lists_preserve_first_occurrence_per_field(self):
+        for order in itertools.permutations(("café", "City", "city")):
+            words = list(order)
+            text = " , ".join(words) + "\r\n\n" + "\n".join(reversed(words))
+            _, _, body = nodes_speech.build_asr_request(
+                "seed-asr-2.0",
+                audio_url="https://media.example/audio.wav",
+                hotwords=text,
+                remove_words=text,
+                mask_words=", ".join(reversed(words)),
+            )
+            request = body["request"]
+            context = json.loads(request["corpus"]["context"])
+            self.assertEqual([item["word"] for item in context["hotwords"]], words)
+            filters = json.loads(request["sensitive_words_filter"])
+            self.assertEqual(filters, {"filter_with_empty": words, "filter_with_signed": words[::-1]})
+
+    def test_asr_split_checks_only_channel_metadata(self):
+        # Meta tensors have shapes but cannot copy sample data to the CPU.
+        for channels, batch in itertools.product((1, 2, 3), ((), (2,))):
+            clip = {"waveform": torch.empty((*batch, channels, 80), device="meta"), "sample_rate": 16000}
+            self.assertEqual(nodes_speech.asr_channel_count(clip, False), 1)
+            if channels == 2:
+                self.assertEqual(nodes_speech.asr_channel_count(clip, True), 2)
+            else:
+                with self.assertRaises(BytePlusException):
+                    nodes_speech.asr_channel_count(clip, True)
+
     def test_pcm_preserves_every_signed_value_and_ignores_only_incomplete_frames(self):
         values = numpy.arange(-32768, 32768, dtype="<i2")
         for channels in (1, 2):

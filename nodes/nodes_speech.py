@@ -10,8 +10,8 @@ from comfy_api.latest import io as comfy_io
 
 from .media_inputs import has_media, lift_media_inputs, merge_media_inputs
 from .audio_utils import (
+    audio_channels,
     audio_duration,
-    audio_waveform,
     audio_to_wav_bytes,
     build_srt,
     decode_audio_bytes,
@@ -1128,12 +1128,10 @@ class BytePlusSeedTTS(comfy_io.ComfyNode):
 
 
 def _word_list(text):
-    words = []
-    for line in (text or "").replace(",", "\n").splitlines():
-        word = line.strip()
-        if word and word not in words:
-            words.append(word)
-    return words
+    if not text:
+        return []
+    words = map(str.strip, text.replace(",", "\n").splitlines())
+    return list(dict.fromkeys(filter(None, words)))
 
 
 def _context_entry(line):
@@ -1163,10 +1161,10 @@ def _sensitive_words_filter(system_filter=False, remove_words="", mask_words="",
     config = {}
     if system_filter:
         config["system_reserved_filter"] = True
-    if _word_list(remove_words):
-        config["filter_with_empty"] = _word_list(remove_words)
-    if _word_list(mask_words):
-        config["filter_with_signed"] = _word_list(mask_words)
+    if removed := _word_list(remove_words):
+        config["filter_with_empty"] = removed
+    if masked := _word_list(mask_words):
+        config["filter_with_signed"] = masked
     if config and wrap_marks:
         config["wrap_with_marks"] = True
     return json.dumps(config, ensure_ascii=False) if config else None
@@ -1305,8 +1303,7 @@ def asr_channel_count(audio, enable_channel_split):
     """1, or 2 when channel split is on (then the audio must be stereo)."""
     if not enable_channel_split:
         return 1
-    channels = int(audio_waveform(audio)[0].shape[0])
-    if channels != 2:
+    if audio_channels(audio) != 2:
         raise BytePlusException(get_text("asr_channel_split_needs_stereo"))
     return 2
 

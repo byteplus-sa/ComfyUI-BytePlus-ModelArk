@@ -24,7 +24,7 @@ def _sample_rate(value):
 
 
 def _audio_input(audio):
-    """Validate shape and rate without copying sample data just to inspect the duration."""
+    """Validate shape and rate without copying sample data to inspect clip metadata."""
     if not isinstance(audio, dict):
         raise BytePlusException(get_text("speech_audio_invalid"))
     waveform = audio.get("waveform")
@@ -43,6 +43,11 @@ def audio_waveform(audio):
 def audio_duration(audio):
     waveform, sample_rate = _audio_input(audio)
     return waveform.shape[-1] / sample_rate
+
+
+def audio_channels(audio):
+    waveform, _ = _audio_input(audio)
+    return int(waveform.shape[-2])
 
 
 def _resample(waveform, source_rate, target_rate):
