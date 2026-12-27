@@ -24,6 +24,7 @@ if COMFY_ROOT:
     from byteplus_plugin_test.nodes import (
         ark_tasks,
         constants,
+        credentials,
         executor,
         nodes_3d,
         nodes_assets,
@@ -744,6 +745,78 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(model, nodes_video.VIDEO_MODEL_MAP)
             else:
                 self.assertEqual(kwargs["model"], nodes_video.VIDEO_MODEL_MAP[model])
+
+    async def test_query_matches_the_submission_route_without_broadening_the_filter(self):
+        query = nodes_video.BytePlusVideoQueryTasks
+        routes = {"dreamina-seedance-2-0": "ep-previous", "dreamina-seedance-2-5": "ep-current"}
+        configured = {
+            credentials.ENDPOINT_VARS["seedance_2_0"]: routes["dreamina-seedance-2-0"],
+            credentials.ENDPOINT_VARS["seedance_2_5"]: routes["dreamina-seedance-2-5"],
+        }
+        with mock.patch.object(credentials, "read_env_file", return_value=configured):
+            for explicit in (*nodes_video.VIDEO_MODEL_MAP.values(), "ep-original"):
+                self.assertEqual(nodes_video.resolve_query_models(explicit), [explicit])
+            for model in query.MODELS:
+                with self.subTest(model=model):
+                    row = SimpleNamespace(model_dump=lambda: {"id": "task-1"})
+                    tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[row], total=1)))
+                    await query.execute(video_client(tasks), 1, 1, "succeeded", "default", "task-1", model, 0)
+                    tasks.list.assert_called_once()
+                    filters = tasks.list.call_args.kwargs
+                    self.assertEqual(filters["task_ids"], ["task-1"])
+                    self.assertEqual(filters["status"], "succeeded")
+                    if model == "all":
+                        self.assertNotIn("model", filters)
+                    else:
+                        dated = nodes_video.RETIRED_MODELS.get(model, (None,))[0] or nodes_video.VIDEO_MODEL_MAP[model]
+                        self.assertEqual(filters["model"], routes.get(model, dated))
+        tasks = SimpleNamespace(list=mock.Mock())
+        configured[credentials.ENDPOINT_VARS["seedance_2_5"]] = "ep-previous"
+        with (
+            mock.patch.object(credentials, "read_env_file", return_value=configured),
+            self.assertRaises(nodes_shared.BytePlusException),
+        ):
+            await query.execute(video_client(tasks), 1, 1, "all", "default", "", "dreamina-seedance-2-5", 0)
+        tasks.list.assert_not_called()
+
+    async def test_other_pages_are_not_reported_as_missing_tasks(self):
+        ids = ["task-1", "task-2", "task-3"]
+        for size in range(1, len(ids) + 2):
+            for offset in range(0, len(ids) + size, size):
+                page = offset // size + 1
+                subset = ids[offset : offset + size]
+                items = [SimpleNamespace(model_dump=lambda tid=tid: {"id": tid}) for tid in subset]
+                tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=items, total=len(ids))))
+                with self.subTest(size=size, page=page), mock.patch.object(nodes_video, "log_msg") as log:
+                    result = await nodes_video.BytePlusVideoQueryTasks.execute(
+                        video_client(tasks), page, size, "all", "", ",".join(ids), "all", 0
+                    )
+                    self.assertEqual(result.args[1], len(ids))
+                    self.assertEqual([t["id"] for t in json.loads(result.args[0])], subset)
+                    self.assertNotIn("query_tasks_some_not_found", [call.args[0] for call in log.call_args_list])
+
+    def test_fixed_seed_query_cache_tracks_owner_region_and_selected_endpoint(self):
+        query = nodes_video.BytePlusVideoQueryTasks
+        endpoint = credentials.ENDPOINT_VARS["seedance_2_5"]
+
+        def fingerprint(model="dreamina-seedance-2-5", **changes):
+            settings = {credentials.MODELARK_KEY_ENV: "fixture-owner", endpoint: "ep-first", **changes}
+            with mock.patch.object(credentials, "read_env_file", return_value=settings):
+                value = query.fingerprint_inputs(model_version=model, seed=7)
+            self.assertNotIn("fixture-owner", str(value))
+            return value
+
+        original = fingerprint()
+        self.assertEqual(original, fingerprint())
+        for name, value in (
+            (endpoint, "ep-next"),
+            (credentials.MODELARK_KEY_ENV, "other"),
+            (credentials.REGION_ENV, "eu-west-1"),
+        ):
+            self.assertNotEqual(original, fingerprint(**{name: value}))
+        self.assertEqual(fingerprint("all"), fingerprint("all", **{endpoint: "ep-next"}))
+        self.assertEqual(original, fingerprint(**{credentials.ENDPOINT_VARS["seedance_2_0"]: "ep-other"}))
+        self.assertNotEqual(fingerprint(None), fingerprint(None))
 
     async def test_task_filter_and_result_ids_cannot_disclose_the_credentials(self):
         query = nodes_video.BytePlusVideoQueryTasks

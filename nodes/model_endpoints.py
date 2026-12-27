@@ -35,11 +35,11 @@ def _endpoint(name, file_values=None):
     return value
 
 
-def request_model_id(model_id):
+def request_model_id(model_id, *, file_values=None):
     """Replace only an exact current catalog model with its configured endpoint."""
     for name, canonical in ENDPOINT_MODELS.items():
         if model_id == canonical:
-            return _endpoint(name) or model_id
+            return _endpoint(name, file_values) or model_id
     return model_id
 
 

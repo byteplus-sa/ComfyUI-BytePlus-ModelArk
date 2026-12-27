@@ -17,6 +17,8 @@ from comfy_api.input_impl import VideoFromFile
 
 from comfy_execution.graph_utils import ExecutionBlocker
 
+from . import credentials
+from .model_endpoints import request_model_id
 from .nodes_shared import (
     GLOBAL_CATEGORY,
     LOG_PREFIX,
@@ -90,15 +92,15 @@ def resolve_model_id(model_version: str) -> str:
     raise BytePlusException(get_text("err_model_not_supported", model=model_version))
 
 
-def resolve_query_models(model_version: str) -> list:
-    """
-    Model IDs to query in the task list node; [None] means all models.
-    """
+def resolve_query_models(model_version: str, *, file_values=None) -> list:
+    """Match the submission route for current names. Leave explicit IDs unchanged."""
     if model_version == "all":
         return [None]
     if model_version in RETIRED_MODELS:
         return [RETIRED_MODELS[model_version][0]]
-    return [VIDEO_MODEL_MAP.get(model_version, model_version)]
+    if model_version in VIDEO_MODEL_MAP:
+        return [request_model_id(VIDEO_MODEL_MAP[model_version], file_values=file_values)]
+    return [model_version]
 
 
 def _task_metadata(task):
@@ -870,6 +872,17 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     ]
 
     @classmethod
+    def fingerprint_inputs(cls, model_version=None, **kwargs):
+        # A fixed seed must not reuse signed task results across accounts or routes.
+        if not isinstance(model_version, str):
+            return float("nan")
+        values = credentials.read_env_file()
+        key = credentials.get_setting(credentials.MODELARK_KEY_ENV, file_values=values)
+        (route,) = resolve_query_models(model_version, file_values=values)
+        identity = json.dumps([key, credentials.get_default_region(values), route])
+        return hashlib.sha256(identity.encode()).hexdigest()
+
+    @classmethod
     def define_schema(cls) -> comfy_io.Schema:
         return comfy_io.Schema(
             node_id="BytePlusVideoQueryTasks",
@@ -933,17 +946,20 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
                 reverse=True,
             )
             all_items = [_format_task_timestamps(item) for item in items]
+            total = getattr(result, "total", 0)
             if requested_ids:
                 found_ids = {item.get("id") for item in all_items}
                 if not found_ids.issubset(requested_ids):
                     raise BytePlusException(get_text("err_query_tasks_unrequested"))
-                missing_ids = [tid for tid in requested_ids if tid not in found_ids]
-                if missing_ids and not all_items:
-                    raise BytePlusException(get_text("err_query_tasks_not_found", ids=", ".join(missing_ids)))
-                if missing_ids:
-                    log_msg("query_tasks_some_not_found", ids=", ".join(missing_ids))
+                # IDs on another page are still valid, even past the last page.
+                if not all_items and total == 0:
+                    raise BytePlusException(get_text("err_query_tasks_not_found", ids=", ".join(requested_ids)))
+                if page_num == 1 and total == len(found_ids):
+                    missing_ids = [tid for tid in requested_ids if tid not in found_ids]
+                    if missing_ids:
+                        log_msg("query_tasks_some_not_found", ids=", ".join(missing_ids))
 
-            return comfy_io.NodeOutput(json.dumps(all_items, indent=2, ensure_ascii=False), getattr(result, "total", 0))
+            return comfy_io.NodeOutput(json.dumps(all_items, indent=2, ensure_ascii=False), total)
         except BytePlusException:
             raise
         except Exception as e:

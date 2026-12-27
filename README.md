@@ -169,7 +169,9 @@ Under **Settings → Other → BytePlus → Default credentials**, the **Seedanc
 
 Use an endpoint deployed for exactly that model in the key's region. Saving checks the ID format, not its model, region or access, and makes no generation request. Blank **Save** or **Remove** restores the built-in model unless an environment variable overrides it. Changes take effect without restarting and invalidate the selected model's cached output on the next run.
 
-Seedance 2.5 uses the same endpoint at every resolution, including `4k`; Seedance 2.5 Draft shares it. Seedance 2.5 Flash keeps its own built-in model ID and is not overridden by the standard 2.5 endpoint. Seedream Pro layer separation shares the Pro endpoint. Fast, Mini and other models are unchanged. Draft to Final keeps the model or endpoint recorded on the draft. If a draft reports an endpoint ID, keep that endpoint configured until its final is rendered. Pending non-blocking tasks keep running if you change endpoints; collect their results with **Video Query Tasks**, using `all`.
+Seedance 2.5 uses the same endpoint at every resolution, including `4k` and Draft. Keep the original endpoint configured until the final render finishes, even when the draft reports a model ID. Leave the override empty for a draft created directly with a model. Seedream Pro layer separation shares the Pro endpoint. Flash, Fast, Mini and other variants keep their own model IDs.
+
+**Video Query Tasks** uses the configured endpoint when filtering by standard Seedance 2.0 or 2.5. Changing endpoints leaves pending tasks running. To find an earlier task, enter its ID, select the original service tier and set both `model_version` and `status` to `all`.
 
 ### Option B: Edit `user/.env`
 
