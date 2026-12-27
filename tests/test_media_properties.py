@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -44,6 +45,48 @@ def setUpModule():
 
 @requires_comfyui
 class AudioProperties(unittest.TestCase):
+    def test_asr_resampling_preserves_timing_and_filters_out_of_band_tones(self):
+        for rate in (8000, 24000, 32010, 44100, 48000):
+            with self.subTest(rate=rate):
+                # A 12 kHz tone must not turn into an audible 4 kHz tone at 16 kHz.
+                time = numpy.arange(rate // 10) / rate
+                tones = numpy.array([2000, 12000 if rate > 24000 else 1000])
+                channels = 0.5 * numpy.sin(2 * numpy.pi * tones[:, None] * time)
+                audio = {"waveform": torch.from_numpy(channels), "sample_rate": rate}
+                _, _, body = nodes_speech.build_asr_request("seed-asr-fast", audio=audio, enable_channel_split=True)
+                with wave.open(io.BytesIO(base64.b64decode(body["audio"]["data"]))) as wav:
+                    self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getnframes()), (16000, 2, 1600))
+                    pcm = numpy.frombuffer(wav.readframes(1600), dtype="<i2").reshape(-1, 2).T / 32768
+                expected = 0.5 * numpy.sin(2 * numpy.pi * tones[:, None] * numpy.arange(1600) / 16000)
+                expected[tones > 8000] = 0
+                # Ignore the finite filter's boundary transient.
+                numpy.testing.assert_allclose(pcm[:, 32:-32], expected[:, 32:-32], atol=0.01)
+
+    def test_malformed_sample_rate_cannot_allocate_a_giant_filter(self):
+        clip = {"waveform": torch.zeros(1, 1), "sample_rate": 1_000_000_007}
+        with (
+            mock.patch("scipy.signal.resample_poly", side_effect=AssertionError("unsafe filter")),
+            self.assertRaises(BytePlusException),
+        ):
+            audio_utils.audio_to_wav_bytes(clip, sample_rate=16000)
+
+    def test_voice_clone_uses_one_encoding_and_preserves_sources_that_fit(self):
+        audio = {"waveform": torch.zeros(2, 480), "sample_rate": 48000}
+        source = audio_utils.audio_to_wav_bytes(audio)
+        reduced = audio_utils.audio_to_wav_bytes(audio, 24000, mono=True)
+        for limit, expected in ((len(source), source), (len(source) - 1, reduced), (len(reduced), reduced)):
+            with (
+                self.subTest(limit=limit),
+                mock.patch.object(nodes_speech, "SEED_VOICE_CLONE_MAX_BYTES", limit),
+                mock.patch.object(nodes_speech, "audio_to_wav_bytes", wraps=audio_utils.audio_to_wav_bytes) as encode,
+            ):
+                _, body, _ = nodes_speech.build_voice_clone_request("S_training", audio)
+                self.assertEqual(base64.b64decode(body["audio"]["data"]), expected)
+                self.assertEqual(encode.call_count, 1)
+        with mock.patch.object(nodes_speech, "SEED_VOICE_CLONE_MAX_BYTES", len(reduced) - 1):
+            with self.assertRaises(BytePlusException):
+                nodes_speech.build_voice_clone_request("S_training", audio)
+
     def test_asr_word_lists_preserve_first_occurrence_per_field(self):
         for order in itertools.permutations(("café", "City", "city")):
             words = list(order)
@@ -125,6 +168,20 @@ class AudioProperties(unittest.TestCase):
 
 @requires_comfyui
 class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
+    async def test_asr_size_limit_precedes_encoding_and_upload(self):
+        for model, seconds in (("seed-asr-fast", 1800), ("seed-asr-1.0", 9000), ("seed-asr-2.0", 9000)):
+            clip = {"waveform": torch.zeros(2, seconds), "sample_rate": 1}
+            with (
+                self.subTest(model=model),
+                mock.patch.object(nodes_speech, "audio_to_wav_bytes", side_effect=AssertionError("oversized WAV")),
+                mock.patch.object(nodes_speech, "upload_to_comfy_storage", side_effect=AssertionError("upload")),
+                mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
+                self.assertRaises(BytePlusException),
+            ):
+                await nodes_speech.BytePlusSeedASR.execute(
+                    SimpleNamespace(), model, audio=clip, enable_channel_split=True
+                )
+
     def test_asr_context_encodes_only_the_first_frame_as_rgb(self):
         batch = torch.rand(8, 32, 48, 4, generator=torch.Generator().manual_seed(32))
         expected = io.BytesIO()

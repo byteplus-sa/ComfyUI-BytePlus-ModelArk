@@ -201,6 +201,7 @@ SEED_TTS_DEFAULT_UNSUPPORTED_CHAR_RATIO = 0.3
 SEED_ASR_ZH_VARIANTS = ["none", "traditional", "tw", "hk"]
 SEED_ASR_SAMPLE_RATE = 16000
 SEED_ASR_FAST_MAX_BYTES = 100 * 1024 * 1024
+SEED_ASR_STANDARD_MAX_BYTES = 512 * 1024 * 1024 - 1  # Standard mode requires less than 512 MB.
 # ASR 2.0 visual context image limit.
 SEED_ASR_CONTEXT_IMAGE_MAX_PIXELS = 768 * 768
 
@@ -502,6 +503,7 @@ MESSAGES = {
     "speech_empty_audio": "Seed Speech {operation} returned no audio.",
     "speech_audio_decode_failed": "Could not decode the audio returned by Seed Speech: {e}",
     "speech_audio_invalid": "Invalid audio input. Connect a ComfyUI AUDIO output.",
+    "speech_resample_rate": "Cannot safely resample {source} Hz to {target} Hz. Use a standard audio rate.",
     "seed_audio_done": "Seed Audio generated {duration} s of audio (billed duration: {billed} s).",
     "speech_bad_url": "{field} must be a public HTTP(S) URL without embedded credentials.",
     "seed_audio_prompt_empty": "text_prompt is empty.",
@@ -534,7 +536,8 @@ MESSAGES = {
     "tts_sample_rate_unsupported": "seed-tts-2.0 supports the sample rates 24000, 16000 and 8000 Hz.",
     "asr_no_input": "Connect audio or fill audio_url.",
     "asr_both_inputs": "Use audio or audio_url, not both.",
-    "asr_audio_too_large": "The audio is {size_mb} MB as 16 kHz mono WAV; seed-asr-fast accepts up to {max_mb} MB. Use a public audio_url with seed-asr-2.0 instead.",
+    "asr_audio_too_large": "The audio is {size_mb} MB as 16 kHz WAV. seed-asr-fast accepts up to {max_mb} MB. Use a public audio_url with seed-asr-2.0 instead.",
+    "asr_standard_too_large": "The audio is {size_mb} MB as 16 kHz WAV. Standard ASR requires less than 512 MB. Split the clip or use a smaller file.",
     "voice_clone_speaker_empty": "speaker_id is empty: enter a voice slot ID (S_...) from the Seed Speech console, or your own postpaid custom voice ID.",
     "voice_clone_custom_id_invalid": "'{value}' is not a valid custom voice ID: 8-256 letters, digits, - or _, starting with a letter, not ending with - or _, and without reserved prefixes (S_, ICL_, MIX_, xx_) or suffixes (_bigtts, _tob, _streaming).",
     "voice_clone_audio_too_large": "The reference audio is {size_mb} MB; voice cloning accepts up to {max_mb} MB. Trim it to 10-15 s.",

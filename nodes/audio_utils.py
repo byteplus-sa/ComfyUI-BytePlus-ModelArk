@@ -1,10 +1,10 @@
 import io
 import math
 import wave
+from importlib import import_module
 
 import numpy
 import torch
-import torch.nn.functional as F
 
 from .nodes_shared import BytePlusException, get_text
 
@@ -50,16 +50,35 @@ def audio_channels(audio):
     return int(waveform.shape[-2])
 
 
+def pcm16_wav_size(audio, sample_rate=None, mono=False):
+    """First clip including its 44-byte WAV header, rounded up to whole frames."""
+    waveform, source = _audio_input(audio)
+    frames = waveform.shape[-1]
+    if sample_rate is not None:
+        frames = (frames * _sample_rate(sample_rate) + source - 1) // source
+    return 44 + 2 * frames * (1 if mono else waveform.shape[-2])
+
+
 def _resample(waveform, source_rate, target_rate):
     if source_rate == target_rate:
         return waveform
-    try:
-        import torchaudio.functional as audio_functional
+    # The sinc kernel grows with the product of the reduced rates. The polyphase
+    # filter grows linearly. Bound both, allowing every EmptyAudio rate.
+    factor = max(source_rate, target_rate) // math.gcd(source_rate, target_rate)
+    if factor > 192000:
+        raise BytePlusException(get_text("speech_resample_rate", source=source_rate, target=target_rate))
+    if factor <= 512:  # Includes 44.1 kHz to 16 kHz (441:160).
+        for module in ("comfy.audio", "torchaudio.functional"):
+            try:
+                resample = getattr(import_module(module), "resample", None)
+            except ImportError:
+                continue
+            if resample is not None:
+                return resample(waveform, source_rate, target_rate)
 
-        return audio_functional.resample(waveform, source_rate, target_rate)
-    except ImportError:
-        length = max(1, round(waveform.shape[-1] * target_rate / source_rate))
-        return F.interpolate(waveform[None], size=length, mode="linear", align_corners=False)[0]
+    from scipy.signal import resample_poly
+
+    return torch.from_numpy(resample_poly(waveform.numpy(), target_rate, source_rate, axis=-1))
 
 
 def audio_to_wav_bytes(audio, sample_rate=None, mono=False):

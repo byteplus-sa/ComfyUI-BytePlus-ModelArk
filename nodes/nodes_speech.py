@@ -17,6 +17,7 @@ from .audio_utils import (
     build_srt,
     decode_audio_bytes,
     pcm16_to_audio,
+    pcm16_wav_size,
     subtitle_segments,
 )
 from .constants import (
@@ -33,6 +34,7 @@ from .constants import (
     SEED_ASR_MAX_WAIT_SECONDS,
     SEED_ASR_QUERY_PATH,
     SEED_ASR_SAMPLE_RATE,
+    SEED_ASR_STANDARD_MAX_BYTES,
     SEED_ASR_STANDARD_ONLY_LANGUAGES,
     SEED_ASR_SUBMIT_PATH,
     SEED_ASR_ZH_VARIANTS,
@@ -305,6 +307,23 @@ def validate_seed_audio_inputs(text_prompt, mode, audio_slots, has_image, preset
         raise BytePlusException(get_text("seed_audio_unknown_mode", mode=mode))
 
 
+def _limited_wav(audio, rate, mono, limit, message, **fields):
+    size = pcm16_wav_size(audio, rate, mono)
+    # The host rounds resampled lengths through float32. Leave one header's
+    # worth of slack at the boundary, then enforce the exact encoded size.
+    if size - 44 <= limit:
+        wav = audio_to_wav_bytes(audio, sample_rate=rate, mono=mono)
+        size = len(wav)
+        if size <= limit:
+            return wav
+    raise BytePlusException(get_text(message, size_mb=_size_mb(size), max_mb=_size_mb(limit), **fields))
+
+
+def _reference_wav(audio, limit, fallback_rate, message, **fields):
+    reduce = pcm16_wav_size(audio) > limit
+    return _limited_wav(audio, fallback_rate if reduce else None, reduce, limit, message, **fields)
+
+
 def _audio_reference(slot, audio):
     duration = audio_duration(audio)
     if duration > SEED_AUDIO_REF_MAX_SECONDS:
@@ -316,19 +335,7 @@ def _audio_reference(slot, audio):
                 max=int(SEED_AUDIO_REF_MAX_SECONDS),
             )
         )
-    wav = audio_to_wav_bytes(audio)
-    if len(wav) > SEED_AUDIO_REF_MAX_BYTES:
-        # 16 kHz mono keeps 30 s of speech far below the limit.
-        wav = audio_to_wav_bytes(audio, sample_rate=16000, mono=True)
-    if len(wav) > SEED_AUDIO_REF_MAX_BYTES:
-        raise BytePlusException(
-            get_text(
-                "seed_audio_ref_too_large",
-                kind=f"audio {slot}",
-                size_mb=_size_mb(len(wav)),
-                max_mb=_size_mb(SEED_AUDIO_REF_MAX_BYTES),
-            )
-        )
+    wav = _reference_wav(audio, SEED_AUDIO_REF_MAX_BYTES, 16000, "seed_audio_ref_too_large", kind=f"audio {slot}")
     return {"audio_data": base64.b64encode(wav).decode("utf-8")}
 
 
@@ -1195,11 +1202,7 @@ def _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channe
         if mode != "fast":
             raise BytePlusException(get_text("asr_standard_needs_url", model=model))
         channels = asr_channel_count(audio, enable_channel_split)
-        wav = audio_to_wav_bytes(audio, sample_rate=SEED_ASR_SAMPLE_RATE, mono=channels == 1)
-        if len(wav) > SEED_ASR_FAST_MAX_BYTES:
-            raise BytePlusException(
-                get_text("asr_audio_too_large", size_mb=_size_mb(len(wav)), max_mb=_size_mb(SEED_ASR_FAST_MAX_BYTES))
-            )
+        wav = _limited_wav(audio, SEED_ASR_SAMPLE_RATE, channels == 1, SEED_ASR_FAST_MAX_BYTES, "asr_audio_too_large")
         return {
             "data": base64.b64encode(wav).decode("utf-8"),
             "format": "wav",
@@ -1539,7 +1542,14 @@ async def _upload_asr_media(cls, model, mode, audio, context_image, options):
         if (options.get("audio_url") or "").strip():
             raise BytePlusException(get_text("asr_both_inputs"))
         channels = asr_channel_count(audio, options.get("enable_channel_split"))
-        wav = await asyncio.to_thread(audio_to_wav_bytes, audio, sample_rate=SEED_ASR_SAMPLE_RATE, mono=channels == 1)
+        wav = await asyncio.to_thread(
+            _limited_wav,
+            audio,
+            SEED_ASR_SAMPLE_RATE,
+            channels == 1,
+            SEED_ASR_STANDARD_MAX_BYTES,
+            "asr_standard_too_large",
+        )
         options["audio_url"] = await upload_to_comfy_storage(cls, "audio", wav, "asr.wav", "audio/wav")
         options["audio_format"] = "wav"
         audio = None
@@ -1634,15 +1644,7 @@ def build_voice_clone_request(
 ):
     """(voice ID, clone body, status-query body) for voice_clone / get_voice."""
     speaker, ids = _voice_ids(speaker_id)
-    wav = audio_to_wav_bytes(audio)
-    if len(wav) > SEED_VOICE_CLONE_MAX_BYTES:
-        wav = audio_to_wav_bytes(audio, sample_rate=24000, mono=True)
-    if len(wav) > SEED_VOICE_CLONE_MAX_BYTES:
-        raise BytePlusException(
-            get_text(
-                "voice_clone_audio_too_large", size_mb=_size_mb(len(wav)), max_mb=_size_mb(SEED_VOICE_CLONE_MAX_BYTES)
-            )
-        )
+    wav = _reference_wav(audio, SEED_VOICE_CLONE_MAX_BYTES, 24000, "voice_clone_audio_too_large")
     body = {
         **ids,
         "audio": {"data": base64.b64encode(wav).decode("utf-8"), "format": "wav"},

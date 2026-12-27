@@ -47,8 +47,9 @@ The node needs your separate Seed Speech API key (Singapore region only), bills 
 
 ## Limits and tips
 
-- `seed-asr-fast` takes audio up to 2 hours and 100 MB. A connected clip is converted to 16 kHz WAV before it is sent, and that WAV must stay within 100 MB.
-- `seed-asr-2.0` and `seed-asr-1.0` take audio up to 5 hours. The node checks the task every 2 seconds and waits for up to 12,600 seconds.
+- `seed-asr-fast` takes audio up to 2 hours and 100 MB. The size limit applies to the converted file.
+- For `seed-asr-2.0` and `seed-asr-1.0`, keep the audio under 5 hours and the file under 512 MB. The node checks the task every 2 seconds and waits for up to 12,600 seconds.
+- Connected audio becomes a 16 kHz WAV. Stereo with `enable_channel_split` uses twice as much sample data as mono. Split the clip if the converted file exceeds the limit.
 - Uploads to Comfy.org storage are cached for 12 hours, so running the same clip again does not upload it again.
 - `seed-asr-fast` accepts raw, wav, mp3 and ogg audio from a link. Use `seed-asr-2.0` for m4a, aac, amr, spx or pcm.
 - `enable_lid` (language labels) is for the standard models. `end_window_size` is 0 or between 300 and 5000 ms.
