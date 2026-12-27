@@ -855,6 +855,10 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
         return comfy_io.NodeOutput("BytePlus Progress Test Finished")
 
 
+def _query_fingerprint(key, region, route):
+    return hashlib.sha256(json.dumps([key, region, route]).encode()).hexdigest()
+
+
 class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     """
     Lists video generation tasks and their status.
@@ -879,8 +883,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
         values = credentials.read_env_file()
         key = credentials.get_setting(credentials.MODELARK_KEY_ENV, file_values=values)
         (route,) = resolve_query_models(model_version, file_values=values)
-        identity = json.dumps([key, credentials.get_default_region(values), route])
-        return hashlib.sha256(identity.encode()).hexdigest()
+        return _query_fingerprint(key, credentials.get_default_region(values), route)
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
@@ -889,6 +892,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
             display_name="BytePlus Video Query Tasks",
             category=GLOBAL_CATEGORY,
             is_output_node=True,
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             inputs=[
                 comfy_io.Int.Input("page_num", default=1, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
                 comfy_io.Int.Input("page_size", default=10, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
@@ -931,6 +935,19 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
             base_kwargs["task_ids"] = requested_ids
 
         (target_model,) = resolve_query_models(model_version)
+        # The executor computed its cache key before running dependencies. Never
+        # store another account's results under that key if Settings changed.
+        hidden = getattr(cls, "hidden", None)
+        graph = getattr(hidden, "dynprompt", None)
+        if graph is not None:
+            cached = graph.get_node(hidden.unique_id).get("is_changed")
+            if (
+                isinstance(cached, list)
+                and cached
+                and isinstance(cached[0], str)
+                and cached[0] != _query_fingerprint(client.api_key, client.region, target_model)
+            ):
+                raise BytePlusException(get_text("err_query_settings_changed"))
         if target_model is not None:
             base_kwargs["model"] = target_model
 

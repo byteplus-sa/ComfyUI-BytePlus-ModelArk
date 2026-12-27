@@ -818,6 +818,42 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(original, fingerprint(**{credentials.ENDPOINT_VARS["seedance_2_0"]: "ep-other"}))
         self.assertNotEqual(fingerprint(None), fingerprint(None))
 
+    async def test_queued_query_cannot_cache_a_later_accounts_tasks(self):
+        from comfy_execution.graph import DynamicPrompt
+
+        query = nodes_video.BytePlusVideoQueryTasks
+        model = "dreamina-seedance-2-5"
+        endpoint = credentials.ENDPOINT_VARS["seedance_2_5"]
+        values = {credentials.MODELARK_KEY_ENV: "key-one", endpoint: "ep-first"}
+        with mock.patch.object(credentials, "read_env_file", return_value=values):
+            fingerprint = query.fingerprint_inputs(model_version=model)
+            for expanded in (False, True):
+                node = {"class_type": "BytePlusVideoQueryTasks", "is_changed": [fingerprint]}
+                graph = DynamicPrompt({} if expanded else {"7": node})
+                if expanded:
+                    graph.add_ephemeral_node("7", node, "parent", "parent")
+                hidden = SimpleNamespace(unique_id="7", dynprompt=graph)
+                for change in ("key", "region", "endpoint", "none"):
+                    with (
+                        self.subTest(expanded=expanded, change=change),
+                        mock.patch.object(query, "hidden", hidden, create=True),
+                    ):
+                        tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[], total=0)))
+                        client = video_client(tasks)
+                        if change == "key":
+                            client.api_key = "other-key"
+                        if change == "region":
+                            client.region = "eu-west-1"
+                        values[endpoint] = "ep-next" if change == "endpoint" else "ep-first"
+                        pending = query.execute(client, 1, 10, "all", "default", "", model, 0)
+                        if change == "none":
+                            await pending
+                            tasks.list.assert_called_once()
+                        else:
+                            with self.assertRaises(nodes_shared.BytePlusException):
+                                await pending
+                            tasks.list.assert_not_called()
+
     async def test_task_filter_and_result_ids_cannot_disclose_the_credentials(self):
         query = nodes_video.BytePlusVideoQueryTasks
         for value in ("key-one", "echo-key-one", "../unexpected", ["unhashable"]):

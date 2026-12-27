@@ -594,6 +594,7 @@ MESSAGES = {
     "err_draft_lookup_failed": "Could not look up draft task {task_id}: {e}",
     "err_query_tasks_not_found": "No task found for {ids}. Check the task IDs and service tier. Set model_version and status to all to search across endpoints and states. Current draft IDs last 14 days. Other video IDs last 7 days.",
     "query_tasks_some_not_found": "Not found with the selected filters: {ids}.",
+    "err_query_settings_changed": "ModelArk settings changed while this task query was queued. Check the key, region and endpoint, then run the query again.",
     "query_tasks_partial_error": "Could not list some tasks: {e}",
     "err_draft_not_a_draft": "Task {task_id} is not a draft. Use the draft_task_id of a Seedance 2.5 Draft run.",
     "err_draft_is_final": "Task {task_id} is a final video rendered from draft {draft_task_id}, not a draft. Use the draft task ID.",

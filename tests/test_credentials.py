@@ -1054,6 +1054,22 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(sys.modules, {"server": None}):
             self.assertFalse(credentials_routes.register())
 
+    def test_replayed_prompts_recompute_only_the_task_query_fingerprint(self):
+        handlers = []
+        server = SimpleNamespace(routes=mock.Mock(), add_on_prompt_handler=handlers.append)
+        with mock.patch.dict(sys.modules, {"server": SimpleNamespace(PromptServer=SimpleNamespace(instance=server))}):
+            self.assertTrue(credentials_routes.register())
+        request = {
+            "prompt": {
+                "1": {"class_type": "BytePlusVideoQueryTasks", "inputs": {"seed": 7}, "is_changed": ["old"]},
+                "2": {"class_type": "OtherNode", "is_changed": ["keep"]},
+            }
+        }
+        for handle in handlers:
+            request = handle(request)
+        self.assertEqual(request["prompt"]["1"], {"class_type": "BytePlusVideoQueryTasks", "inputs": {"seed": 7}})
+        self.assertEqual(request["prompt"]["2"]["is_changed"], ["keep"])
+
 
 if __name__ == "__main__":
     unittest.main()

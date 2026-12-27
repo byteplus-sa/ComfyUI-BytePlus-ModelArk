@@ -244,6 +244,17 @@ async def handle_save(request):
     return _json(result)
 
 
+def _refresh_task_queries(request):
+    # Replayed image metadata can contain an old cache key. ComfyUI accepts it
+    # in place of calling fingerprint_inputs, even after an account change.
+    prompt = request.get("prompt")
+    if isinstance(prompt, dict):
+        for node in prompt.values():
+            if isinstance(node, dict) and node.get("class_type") == "BytePlusVideoQueryTasks":
+                node.pop("is_changed", None)
+    return request
+
+
 def register():
     """
     Add the routes to ComfyUI's server. Without a server (tests, tools) it
@@ -258,4 +269,6 @@ def register():
         return False
     routes.get(ROUTE)(handle_status)
     routes.post(ROUTE)(handle_save)
+    if hasattr(PromptServer.instance, "add_on_prompt_handler"):
+        PromptServer.instance.add_on_prompt_handler(_refresh_task_queries)
     return True
