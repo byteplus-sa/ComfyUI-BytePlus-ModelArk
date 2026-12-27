@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import importlib
+import itertools
 import json
+import re
 import struct
 import unittest
 from unittest import mock
@@ -63,6 +65,35 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fil", self.config.TTS_3_SUBTITLE_LANGUAGES)
         self.assertIn("zh-CN-x-sichuan", self.config.TTS_3_LANGUAGES)
         self.assertNotIn("hi", self.config.TTS_3_SUBTITLE_LANGUAGES)
+
+    def test_every_preset_and_language_agrees_with_request_validation(self):
+        for voice in self.config.TTS_3_VOICE_IDS:
+            path, _ = self.build(voice=voice)
+            self.assertIn(f"/{voice}/", path)
+        for code in self.config.TTS_3_LANGUAGES:
+            self.assertEqual(self.build(language_code=code)[1]["language_code"], code)
+            if code == "auto" or code in self.config.TTS_3_SUBTITLE_LANGUAGES:
+                self.assertTrue(self.build(language_code=code, enable_subtitle=True)[1]["enable_subtitle"])
+            else:
+                with self.assertRaises(self.nodes.BytePlusException, msg=code):
+                    self.build(language_code=code, enable_subtitle=True)
+        for invalid in (None, [], {}, "unknown"):
+            with self.assertRaises(self.nodes.BytePlusException):
+                self.build(language_code=invalid)
+
+    def test_only_words_outside_complete_directions_count_as_speech(self):
+        for parts in itertools.product(("a", "é", "９", "[", "]", "_", "!"), repeat=4):
+            text = "".join(parts)
+            spoken = re.sub(r"\[[^\]]*\]", "", text)
+            if any(character.isalnum() for character in spoken):
+                self.assertEqual(self.build(text=text)[1]["text"], text)
+            else:
+                with self.assertRaises(self.nodes.BytePlusException, msg=text):
+                    self.build(text=text)
+        text = "[pause]" + "[" * 9992 + "a"
+        self.assertEqual(self.build(text=text)[1]["text"], text)
+        with self.assertRaises(self.nodes.BytePlusException):
+            self.build(text="[" * 10000)
 
     def test_default_request_uses_native_body_and_pcm(self):
         path, body = self.build()
