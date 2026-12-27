@@ -344,6 +344,23 @@ class BytePlusVideoBase:
             return len(image_b64)
         return 0
 
+    def _build_image_content(self, frames):
+        """Encode ordered (role, image) pairs and enforce the combined Base64 limit."""
+        content = []
+        total_bytes = 0
+        for role, image in frames:
+            total_bytes += self._append_image_content(content, image, role)
+        total_mb = total_bytes / 1024**2
+        if total_mb > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
+            raise BytePlusException(
+                get_text(
+                    "popup_ref_image_total_size_exceeded",
+                    max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB,
+                    size_mb=f"{total_mb:.3f}",
+                )
+            )
+        return content
+
     def _extract_image_hw(self, image):
         if isinstance(image, torch.Tensor) and image.ndim in (3, 4):
             return int(image.shape[-2]), int(image.shape[-3])
@@ -351,22 +368,21 @@ class BytePlusVideoBase:
             get_text("popup_ref_image_hw_out_of_range", min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=0, height=0)
         )
 
-    def _validate_reference_image_constraints(self, image):
+    def _validate_reference_image_constraints(self, image, frame_name=None):
+        """Check inclusive limits, retaining the named frame errors for Seedance 1."""
         if image is None:
             return
         width, height = self._extract_image_hw(image)
-        if width < IMAGE_MIN_EDGE or width > IMAGE_MAX_EDGE or height < IMAGE_MIN_EDGE or height > IMAGE_MAX_EDGE:
+        if not (IMAGE_MIN_EDGE <= width <= IMAGE_MAX_EDGE and IMAGE_MIN_EDGE <= height <= IMAGE_MAX_EDGE):
+            key = "err_seedance1_image_size" if frame_name is not None else "popup_ref_image_hw_out_of_range"
             raise BytePlusException(
-                get_text("popup_ref_image_hw_out_of_range").format(
-                    min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=width, height=height
-                )
+                get_text(key, name=frame_name, min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=width, height=height)
             )
-        ratio = float(width) / float(height)
-        if ratio < IMAGE_MIN_RATIO or ratio > IMAGE_MAX_RATIO:
+        ratio = width / height
+        if not IMAGE_MIN_RATIO <= ratio <= IMAGE_MAX_RATIO:
+            key = "err_seedance1_image_ratio" if frame_name is not None else "popup_ref_image_ratio_out_of_range"
             raise BytePlusException(
-                get_text("popup_ref_image_ratio_out_of_range").format(
-                    min=IMAGE_MIN_RATIO, max=IMAGE_MAX_RATIO, ratio=f"{ratio:.4f}"
-                )
+                get_text(key, name=frame_name, min=IMAGE_MIN_RATIO, max=IMAGE_MAX_RATIO, ratio=f"{ratio:.4f}")
             )
 
     @staticmethod
@@ -742,22 +758,9 @@ def build_seedance1_frame_content(helper, first_frame, last_frame):
     Seedance 1.x content items for the first/last frames (base64 data URIs with
     roles first_frame / last_frame), checked against the request size limits.
     """
-    content = []
-    total_image_request_bytes = helper._append_image_content(content, first_frame, "first_frame")
-
-    if last_frame is not None:
-        if first_frame is None:
-            raise BytePlusException(get_text("popup_first_frame_missing"))
-        total_image_request_bytes += helper._append_image_content(content, last_frame, "last_frame")
-
-    total_image_request_mb = float(total_image_request_bytes) / (1024.0 * 1024.0)
-    if total_image_request_mb > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
-        raise BytePlusException(
-            get_text("popup_ref_image_total_size_exceeded").format(
-                max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB, size_mb=f"{total_image_request_mb:.3f}"
-            )
-        )
-    return content
+    if last_frame is not None and first_frame is None:
+        raise BytePlusException(get_text("popup_first_frame_missing"))
+    return helper._build_image_content((("first_frame", first_frame), ("last_frame", last_frame)))
 
 
 class BytePlusProgressTest(comfy_io.ComfyNode):

@@ -33,7 +33,6 @@ from .constants import (
     REF_AUDIO_MAX_TOTAL_REQUEST_MB,
     REF_AUDIO_MAX_SIZE_MB,
     REF_AUDIO_MIN_DURATION,
-    REF_IMAGE_MAX_TOTAL_REQUEST_MB,
     REF_MEDIA_MAX_DURATION,
     REF_MEDIA_MAX_DURATION_OMNI,
     REF_MEDIA_MIN_DURATION,
@@ -981,53 +980,39 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         if last_frame is not None and last_ref:
             raise BytePlusException(get_text("err_seedance2_last_frame_both"))
 
-        if _uses_omni_controls(label):
-            # Omni models take ratio="adaptive" only here and keep the first frame's own
-            # aspect, so the frames are not pre-sized (as in core).
-            request_ratio = "adaptive"
-            first_frame = prepare_seedance_image(first_frame) if first_frame is not None else None
-            last_frame = prepare_seedance_image(last_frame) if last_frame is not None else None
-        elif first_ref or last_ref:
-            request_ratio = model.get("ratio")
-            first_frame = prepare_seedance_image(first_frame) if first_frame is not None else None
-            last_frame = prepare_seedance_image(last_frame) if last_frame is not None else None
+        frames = [first_frame, last_frame]
+        omni = _uses_omni_controls(label)
+        if omni or first_ref or last_ref:
+            # Omni keeps the first frame's aspect. An asset cannot be pre-sized locally.
+            request_ratio = "adaptive" if omni else model.get("ratio")
+            frames = [prepare_seedance_image(frame) if frame is not None else None for frame in frames]
         else:
             # Core's 1080p FLF stretch fix: pre-size local frames to the exact
             # output pixel size and submit ratio="adaptive".
             request_ratio = "adaptive"
             target_dims = None
-            for name in ("first_frame", "last_frame"):
-                frame = first_frame if name == "first_frame" else last_frame
+            for index, frame in enumerate(frames):
                 if frame is None:
                     continue
                 _check_image_ratio(frame)
                 _check_frame_min_size(frame)
                 if target_dims is None:
                     target_dims = seedance2_target_dims(model.get("resolution"), model.get("ratio"), frame)
-                frame = resize_to_exact(frame, *target_dims)
-                if name == "first_frame":
-                    first_frame = frame
-                else:
-                    last_frame = frame
+                frames[index] = resize_to_exact(frame, *target_dims)
 
         project_name = (project_name or "").strip() or "default"
-        first_uri = (
-            await resolve_typed_reference(client, first_ref, "image", project_name=project_name) if first_ref else None
-        )
-        last_uri = (
-            await resolve_typed_reference(client, last_ref, "image", project_name=project_name) if last_ref else None
-        )
+        uris = [
+            await resolve_typed_reference(client, ref, "image", project_name=project_name) if ref else None
+            for ref in (first_ref, last_ref)
+        ]
 
         helper = BytePlusVideoBase()
         content: list[dict] = []
-        if first_uri:
-            helper._append_media_url_content(content, first_uri, "image_url", "first_frame")
-        else:
-            helper._append_image_content(content, first_frame, "first_frame")
-        if last_uri:
-            helper._append_media_url_content(content, last_uri, "image_url", "last_frame")
-        elif last_frame is not None:
-            helper._append_image_content(content, last_frame, "last_frame")
+        for role, frame, uri in zip(("first_frame", "last_frame"), frames, uris, strict=True):
+            if uri:
+                helper._append_media_url_content(content, uri, "image_url", role)
+            elif frame is not None:
+                helper._append_image_content(content, frame, role)
 
         return await _generate(
             cls,
@@ -1190,18 +1175,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
         audio_items = _reference_audio_items(audios, max_seconds)
 
         helper = BytePlusVideoBase()
-        image_items: list[dict] = []
-        image_bytes = 0
-        for image in images:
-            image_bytes += helper._append_image_content(image_items, image, "reference_image")
-        if image_bytes / (1024.0 * 1024.0) > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
-            raise BytePlusException(
-                get_text(
-                    "popup_ref_image_total_size_exceeded",
-                    max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB,
-                    size_mb=f"{image_bytes / (1024.0 * 1024.0):.3f}",
-                )
-            )
+        image_items = helper._build_image_content(("reference_image", image) for image in images)
 
         labels = build_asset_labels(asset_entries, len(images), len(videos), len(audios))
         prompt = rewrite_asset_refs(prompt, labels)
