@@ -410,6 +410,34 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(tasks.get.call_count, limit)
                 self.assertEqual(len(tasks.created), 1)
 
+    async def test_progress_history_uses_the_submission_route_and_keeps_the_model_fallback(self):
+        progress = nodes_video.BytePlusProgressTest
+        env = credentials.ENDPOINT_VARS["seedance_2_0"]
+        model = "dreamina-seedance-2-0"
+        with (
+            mock.patch.object(progress, "hidden", SimpleNamespace(unique_id="7"), create=True),
+            mock.patch.object(credentials, "read_env_file", return_value={env: "ep-route"}),
+        ):
+            for name in nodes_video.VIDEO_2_UI_OPTIONS:
+                with self.subTest(name=name):
+                    tasks = FakeVideoTasks(status="succeeded")
+                    tasks.list = mock.Mock(return_value=SimpleNamespace(items=[]))
+                    client = video_client(tasks)
+                    with mock.patch.object(nodes_video, "get_client", return_value=client):
+                        result = await progress.execute(5, 1, name, "720p")
+                    self.assertGreater(json.loads(result.args[0])["estimated_time"], 0)
+                    expected = "ep-route" if name == model else nodes_video.VIDEO_MODEL_MAP[name]
+                    self.assertEqual(tasks.list.call_args.kwargs["model"], expected)
+                    if name == model:
+                        self.assertEqual(
+                            json.loads(result.args[0])["estimated_time"], 5 * 20 + executor.DEFAULT_FALLBACK_BASE
+                        )
+                        await run_videos(client, {}, non_blocking=False)
+                        self.assertEqual(len(tasks.created), 1)
+                        self.assertEqual(tasks.created[0]["model"], expected)
+                        self.assertEqual(tasks.list.call_count, 2)
+                        self.assertEqual(tasks.list.call_args.kwargs["model"], expected)
+
     async def test_bad_history_does_not_lose_accepted_jobs(self):
         rows = [
             SimpleNamespace(status="succeeded", resolution="720p", duration=5, created_at=0, updated_at=t)
@@ -981,6 +1009,41 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
 
 @requires_comfyui
 class AssetProperties(unittest.IsolatedAsyncioTestCase):
+    async def test_private_list_cache_tracks_the_complete_iam_session(self):
+        from comfy_execution.graph import DynamicPrompt
+
+        node = nodes_assets.BytePlusAssetLibrary
+        values = {
+            credentials.MODELARK_KEY_ENV: "key-one",
+            credentials.ACCESS_KEY_ENVS[0]: "access-one",
+            credentials.SECRET_KEY_ENVS[0]: "secret-one",
+            credentials.SESSION_TOKEN_ENV: "session-one",
+        }
+        with mock.patch.object(credentials, "read_env_file", return_value=values):
+            original = node.fingerprint_inputs()
+            self.assertEqual(original, node.fingerprint_inputs())
+            for value in values.values():
+                self.assertNotIn(value, str(original))
+            graph = DynamicPrompt({"7": {"class_type": "BytePlusAssetLibrary", "is_changed": [original]}})
+            hidden = SimpleNamespace(unique_id="7", dynprompt=graph)
+            with (
+                mock.patch.object(node, "hidden", hidden, create=True),
+                mock.patch.object(nodes_assets, "_asset_library") as library,
+            ):
+                library.return_value.call.return_value = {"Items": []}
+                for key in tuple(values):
+                    with self.subTest(key=key), mock.patch.dict(values, {key: "updated"}):
+                        self.assertNotEqual(original, node.fingerprint_inputs())
+                        client = video_client(None, api_key=values[credentials.MODELARK_KEY_ENV])
+                        client.asset_credentials = credentials.get_asset_credentials(values)
+                        with self.assertRaises(nodes_shared.BytePlusException):
+                            await node.execute(client)
+                library.return_value.call.assert_not_called()
+                client = video_client(None)
+                client.asset_credentials = credentials.get_asset_credentials(values)
+                await node.execute(client)
+                library.return_value.call.assert_called_once()
+
     async def test_image_asset_reuse_depends_on_shape_and_every_uploaded_channel(self):
         from tests.test_core_style_seedance2 import CreateAssetTests
 

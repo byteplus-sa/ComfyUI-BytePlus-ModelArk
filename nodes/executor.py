@@ -218,7 +218,7 @@ def _filter_timings(points):
 
 
 async def _get_api_estimated_time_async(
-    ark_client, model_name: str, duration: int, resolution: str, content=None, *, history_data=None
+    ark_client, model_name: str, duration: int, resolution: str, content=None, *, history_data=None, history_model=None
 ) -> tuple[float, str]:
     """Estimate duration and optionally report the same history sample to Progress Test."""
     model_id = VIDEO_MODEL_MAP.get(model_name, model_name).lower()
@@ -236,7 +236,8 @@ async def _get_api_estimated_time_async(
         resp = await asyncio.to_thread(
             ark_client.content_generation.tasks.list,
             status="succeeded",
-            model=model_name,
+            # History matches the exact submission route. Fallback rates use the catalog ID.
+            model=history_model or model_name,
             page_size=HISTORY_PAGE_SIZE,
         )
     except Exception as error:
@@ -598,7 +599,12 @@ class BytePlusGenerationExecutor:
         try:
             estimated_single_task_time, method_key = await wait_interruptible(
                 _get_api_estimated_time_async(
-                    ark_client, model_name, estimation_duration, est_resolution, content=content
+                    ark_client,
+                    model_name,
+                    estimation_duration,
+                    est_resolution,
+                    content=content,
+                    history_model=request_model,
                 )
             )
         except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):

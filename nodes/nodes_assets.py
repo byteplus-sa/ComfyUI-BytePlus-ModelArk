@@ -39,6 +39,8 @@ from . import credentials
 from .http_requests import RetryableRequestError
 from .nodes_shared import (
     get_client,
+    query_fingerprint,
+    check_query_owner,
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
@@ -409,6 +411,11 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
     """List assets in the private asset library."""
 
     @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        values = credentials.read_env_file()
+        return query_fingerprint(values, credentials.get_asset_credentials(values))
+
+    @classmethod
     def define_schema(cls) -> comfy_io.Schema:
         return comfy_io.Schema(
             node_id="BytePlusAssetLibrary",
@@ -421,6 +428,7 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
                 "Video, or copy an ID into first_frame_asset_id / last_frame_asset_id."
             ),
             is_output_node=True,
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             inputs=[
                 comfy_io.Combo.Input("group_type", options=GROUP_TYPES, default="AIGC"),
                 comfy_io.String.Input("group_id", default="", tooltip="Only assets in this group (optional)."),
@@ -447,6 +455,7 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
         max_results=20,
         project_name="default",
     ) -> comfy_io.NodeOutput:
+        check_query_owner(cls, client, getattr(client, "asset_credentials", None))
         library = _asset_library(client)
         group_id = (group_id or "").strip()
         result = await asyncio.to_thread(

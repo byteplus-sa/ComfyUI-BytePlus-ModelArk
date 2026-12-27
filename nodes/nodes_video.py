@@ -31,6 +31,8 @@ from .nodes_shared import (
     gather_cancelling,
     format_api_error,
     get_client,
+    query_fingerprint,
+    check_query_owner,
     comfy_storage_principal,
     encode_video_mp4,
     upload_bytes_to_comfy_storage,
@@ -765,6 +767,11 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
     """
 
     @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        # Each progress check needs fresh events or the current account's history.
+        return float("nan")
+
+    @classmethod
     def define_schema(cls) -> comfy_io.Schema:
         test_model_options = ["None"] + VIDEO_1_UI_OPTIONS + VIDEO_2_UI_OPTIONS
 
@@ -823,7 +830,12 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
             history_data: list[dict] = []
             est_time, method = await wait_interruptible(
                 _get_api_estimated_time_async(
-                    client.ark, real_model_id, duration_seconds, test_resolution, history_data=history_data
+                    client.ark,
+                    real_model_id,
+                    duration_seconds,
+                    test_resolution,
+                    history_data=history_data,
+                    history_model=request_model_id(real_model_id),
                 )
             )
 
@@ -855,10 +867,6 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
         return comfy_io.NodeOutput("BytePlus Progress Test Finished")
 
 
-def _query_fingerprint(key, region, route):
-    return hashlib.sha256(json.dumps([key, region, route]).encode()).hexdigest()
-
-
 class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     """
     Lists video generation tasks and their status.
@@ -881,9 +889,8 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
         if not isinstance(model_version, str):
             return float("nan")
         values = credentials.read_env_file()
-        key = credentials.get_setting(credentials.MODELARK_KEY_ENV, file_values=values)
         (route,) = resolve_query_models(model_version, file_values=values)
-        return _query_fingerprint(key, credentials.get_default_region(values), route)
+        return query_fingerprint(values, route)
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
@@ -935,19 +942,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
             base_kwargs["task_ids"] = requested_ids
 
         (target_model,) = resolve_query_models(model_version)
-        # The executor computed its cache key before running dependencies. Never
-        # store another account's results under that key if Settings changed.
-        hidden = getattr(cls, "hidden", None)
-        graph = getattr(hidden, "dynprompt", None)
-        if graph is not None:
-            cached = graph.get_node(hidden.unique_id).get("is_changed")
-            if (
-                isinstance(cached, list)
-                and cached
-                and isinstance(cached[0], str)
-                and cached[0] != _query_fingerprint(client.api_key, client.region, target_model)
-            ):
-                raise BytePlusException(get_text("err_query_settings_changed"))
+        check_query_owner(cls, client, target_model)
         if target_model is not None:
             base_kwargs["model"] = target_model
 

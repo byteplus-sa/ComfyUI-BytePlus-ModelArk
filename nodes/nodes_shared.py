@@ -1092,6 +1092,33 @@ def _make_ark_client(api_key, base_url, **options):
     return ark
 
 
+def _query_identity(key, region, scope):
+    return hashlib.sha256(json.dumps([key, region, scope], sort_keys=True).encode()).hexdigest()
+
+
+def query_fingerprint(settings, scope):
+    """Partition private listings by the credentials and route selected at queue time."""
+    key = credentials.get_setting(credentials.MODELARK_KEY_ENV, file_values=settings)
+    return _query_identity(key, credentials.get_default_region(settings), scope)
+
+
+def check_query_owner(node, client, scope):
+    # ComfyUI computes is_changed before dependencies run and caches under that
+    # key even if the user changes credentials while a dependency is running.
+    hidden = getattr(node, "hidden", None)
+    graph = getattr(hidden, "dynprompt", None)
+    if graph is None:
+        return
+    cached = graph.get_node(hidden.unique_id).get("is_changed")
+    if (
+        isinstance(cached, list)
+        and cached
+        and isinstance(cached[0], str)
+        and cached[0] != _query_identity(client.api_key, client.region, scope)
+    ):
+        raise BytePlusException(get_text("err_query_settings_changed"))
+
+
 def get_client():
     """BytePlusClients for the saved ModelArk key; raises when none is set."""
     # Use a single file snapshot even if Settings rotates credentials during this call.
