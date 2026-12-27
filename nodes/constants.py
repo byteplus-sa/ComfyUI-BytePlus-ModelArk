@@ -304,6 +304,7 @@ MESSAGES = {
     "init_sdk_ver_low": "BytePlus SDK {current} is older than the required {min}; the BytePlus nodes are disabled. Update it, then restart ComfyUI:\n  {cmd}",
     "init_sdk_not_found": "BytePlus SDK is not installed; the BytePlus nodes are disabled. Install the requirements, then restart ComfyUI:\n  {cmd}",
     "init_sdk_version_unknown": "Could not read the BytePlus SDK version (no package metadata); loading anyway. The nodes need byteplus-python-sdk-v2 >= {min}.",
+    "init_sdk_version_invalid": "Invalid BytePlus SDK version. The BytePlus nodes are disabled. Reinstall the requirements and restart ComfyUI:\n  {cmd}",
     "init_dep_check_err": "Dependency check error; the BytePlus nodes are disabled: {e}",
     "err_file_upload_failed": "File upload to ModelArk failed: {e}",
     "err_file_no_id": "File upload to ModelArk returned no usable file ID. Check the upload before retrying.",

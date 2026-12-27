@@ -3,6 +3,9 @@ import traceback
 import logging
 from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
+
+from packaging.version import InvalidVersion, Version
+
 from .nodes.constants import MESSAGES
 
 _original_print_exception = traceback.print_exception
@@ -103,13 +106,6 @@ def check_dependencies():
     minimum_version = "3.0.61"
     install_cmd = f'"{sys.executable}" -m pip install -r "{Path(__file__).with_name("requirements.txt")}"'
 
-    def _numeric_version(value):
-        parts = []
-        for item in str(value).split("."):
-            digits = "".join(char for char in item if char.isdigit())
-            parts.append(int(digits or 0))
-        return tuple((parts + [0, 0, 0])[:3])
-
     try:
         import byteplussdkarkruntime  # noqa: F401
     except ImportError:
@@ -120,13 +116,16 @@ def check_dependencies():
         return False
 
     try:
-        current_version = package_version(distribution_name)
+        current_version = Version(str(package_version(distribution_name)))
     except PackageNotFoundError:
         # The SDK imports but has no package metadata (vendored or --target
         # install): the version can't be checked, so warn and load anyway.
         print(get_init_text("init_sdk_version_unknown", min=minimum_version))
         return True
-    if _numeric_version(current_version) < _numeric_version(minimum_version):
+    except InvalidVersion:
+        print(get_init_text("init_sdk_version_invalid", cmd=install_cmd))
+        return False
+    if current_version < Version(minimum_version):
         print(get_init_text("init_sdk_ver_low", current=current_version, min=minimum_version, cmd=install_cmd))
         return False
     return True

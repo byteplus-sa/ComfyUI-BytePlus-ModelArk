@@ -1019,9 +1019,8 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("File upload to ModelArk failed", str(ctx.exception))
         self.assertEqual(str(ctx.exception).count("[BytePlus]"), 1)
 
-    def test_dependency_check_accepts_sdk_without_metadata(self):
-        from importlib.metadata import PackageNotFoundError
-
+    @staticmethod
+    def _load_plugin():
         import importlib.util
 
         # The test package does not run the plugin's __init__.py; load it as a
@@ -1035,16 +1034,28 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
             plugin = importlib.util.module_from_spec(spec)
             sys.modules[name] = plugin
             spec.loader.exec_module(plugin)
+        return plugin
 
-        def missing(_name):
-            raise PackageNotFoundError(_name)
+    def test_dependency_check_accepts_sdk_without_metadata(self):
+        from importlib.metadata import PackageNotFoundError
 
-        old = plugin.package_version
-        plugin.package_version = missing
-        try:
+        plugin = self._load_plugin()
+        with mock.patch.object(plugin, "package_version", side_effect=PackageNotFoundError):
             self.assertTrue(plugin.check_dependencies())
-        finally:
-            plugin.package_version = old
+
+    def test_dependency_check_uses_release_order_including_prereleases(self):
+        plugin = self._load_plugin()
+        for patch in (60, 61, 62):
+            for suffix in ("", "a2", "b12", "rc1", ".dev2", ".post1", "+build7"):
+                version = f"3.0.{patch}{suffix}"
+                expected = patch > 61 or (patch == 61 and suffix in ("", ".post1", "+build7"))
+                with self.subTest(version=version), mock.patch.object(plugin, "package_version", return_value=version):
+                    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                        self.assertIs(plugin.check_dependencies(), expected)
+                    if not expected:
+                        self.assertIn("requirements.txt", output.getvalue())
+        with mock.patch.object(plugin, "package_version", return_value="bad3.0.99"):
+            self.assertFalse(plugin.check_dependencies())
 
 
 @requires_comfyui
