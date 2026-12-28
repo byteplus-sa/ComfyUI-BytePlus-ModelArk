@@ -1,0 +1,147 @@
+"""Old-host support for the core video join used in the two multi-shot templates."""
+
+import io
+import unittest
+from fractions import Fraction
+from types import SimpleNamespace
+from unittest import mock
+
+from tests.support import COMFY_ROOT, crop_video_file, isolate_credentials, requires_comfyui
+
+if COMFY_ROOT:
+    import av
+    import comfy.model_management as mm
+    import torch
+    from comfy_api.latest import InputImpl, Types, _io
+
+    from byteplus_plugin_test.nodes import video_compat
+    from byteplus_plugin_test.nodes.nodes_shared import BytePlusException
+
+
+def setUpModule():
+    if COMFY_ROOT:
+        unittest.addModuleCleanup(isolate_credentials())
+
+
+def sound(rate, channels=1):
+    samples = 0.3 * torch.sin(torch.arange(rate * 2) * 0.1)
+    return {"sample_rate": rate, "waveform": samples.repeat(1, channels, 1)}
+
+
+def clip(brightness, audio=None, width=96):
+    components = Types.VideoComponents(
+        images=torch.full((5, 64, width, 3), brightness),
+        frame_rate=Fraction(10),
+        audio=audio,
+    )
+    data = io.BytesIO()
+    InputImpl.VideoFromComponents(components).save_to(data, format=Types.VideoContainer.MP4)
+    return InputImpl.VideoFromFile(data)
+
+
+def encoded_frames(video):
+    with av.open(video.get_stream_source()) as source:
+        return [bytes(packet) for packet in source.demux(video=0) if packet.size]
+
+
+@requires_comfyui
+class VideoCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.join = video_compat._BytePlusConcatenateVideo
+
+    def test_only_backfills_an_absent_core_node(self):
+        registry = {}
+        with mock.patch.dict("sys.modules", {"nodes": SimpleNamespace(NODE_CLASS_MAPPINGS=registry)}):
+            expected = [] if hasattr(InputImpl, "VideoFromList") else [self.join]
+            self.assertEqual(video_compat.missing_video_nodes(), expected)
+            with mock.patch.object(video_compat, "InputImpl", SimpleNamespace()):
+                self.assertEqual(video_compat.missing_video_nodes(), [self.join])
+                registry["ConcatenateVideo"] = object()
+                self.assertEqual(video_compat.missing_video_nodes(), [])
+
+    def test_active_crop_is_applied(self):
+        cropped = crop_video_file(clip(0.3).get_stream_source()).as_cropped(0, 0, 48, 64)
+        (video,) = self.join.execute({"video0": [cropped]}).args
+        self.assertEqual(video.get_dimensions(), (48, 64))
+
+    def test_audio_offset_is_relative_to_each_clip(self):
+        # Shift the encoded tone forward by a quarter-second without adding silence to the data.
+        data = io.BytesIO()
+        source = clip(0.2, sound(16000))
+        with av.open(source.get_stream_source()) as src, av.open(data, "w", format="mp4") as dst:
+            streams = [dst.add_stream_from_template(s) for s in src.streams]
+            for packet in src.demux():
+                if packet.size:
+                    if packet.stream.type == "audio":
+                        delay = round(Fraction(1, 4) / packet.time_base)
+                        packet.pts += delay
+                        packet.dts += delay
+                    packet.stream = streams[packet.stream.index]
+                    dst.mux(packet)
+        delayed = InputImpl.VideoFromFile(data)
+        (video,) = self.join.execute({"video0": [delayed, delayed]}).args
+        samples = video.get_components().audio["waveform"][0, 0]
+        for start in (0, 8000):
+            self.assertLess(samples[start : start + 3200].abs().mean(), 0.01)
+            self.assertGreater(samples[start + 4800 : start + 7200].abs().mean(), 0.1)
+
+    def test_template_binding_preserves_packet_order_and_silent_gaps(self):
+        schema = self.join.define_schema()
+        self.assertEqual(schema.node_id, "ConcatenateVideo")
+        self.assertTrue(schema.is_input_list)
+        self.assertEqual(schema.inputs[1].default, "auto")
+        self.assertTrue(schema.inputs[2].optional)
+        clips = [clip(0.1, sound(16000)), clip(0.4), clip(0.8, sound(24000, 2))]
+        values = {f"videos.video{i}": [clips[i]] for i in (2, 0, 1)}
+        values["codec"] = ["auto"]
+        _, _, data = _io.get_finalized_class_inputs(self.join.INPUT_TYPES(), values)
+        inputs = _io.build_nested_inputs(values, data)
+        with mock.patch.object(InputImpl.VideoFromFile, "get_components", side_effect=AssertionError("decoded video")):
+            (video,) = self.join.execute(**inputs).args
+        self.assertEqual(encoded_frames(video), [frame for item in clips for frame in encoded_frames(item)])
+        self.assertEqual(video.get_frame_count(), 15)
+        self.assertAlmostEqual(video.get_duration(), 1.5, places=2)
+        result = video.get_components()
+        samples = result.audio["waveform"][0, 0]
+        rate = result.audio["sample_rate"]
+        energy = [samples[i * rate // 2 + 512 : (i + 1) * rate // 2 - 512].abs().mean() for i in range(3)]
+        self.assertGreater(energy[0], 0.1)
+        self.assertLess(energy[1], 0.01)
+        self.assertGreater(energy[2], 0.1)
+
+    def test_list_outputs_repeated_clip_and_complete_audio(self):
+        silent = clip(0.5)
+        inputs = {"video10": [silent], "video2": [silent, clip(0.9)]}
+        (video,) = self.join.execute(inputs, ["auto"]).args
+        self.assertIsNone(video.get_components().audio)
+        expected = [frame for item in [*inputs["video2"], silent] for frame in encoded_frames(item)]
+        self.assertEqual(encoded_frames(video), expected)
+        replacement = sound(16000, 2)
+        (video,) = self.join.execute({"video0": [silent, clip(0.3, sound(24000))]}, ["auto"], [replacement]).args
+        audio = video.get_components().audio
+        self.assertEqual(audio["sample_rate"], 16000)
+        self.assertEqual(audio["waveform"].shape[1], 2)
+        self.assertGreater(audio["waveform"][..., :8000].abs().mean(), 0.1)
+        self.assertAlmostEqual(video.get_duration(), 1.0, places=2)
+
+    def test_component_inputs_and_active_trim(self):
+        component = InputImpl.VideoFromComponents(clip(0.1).get_components())
+        (video,) = self.join.execute({"video0": [component, component]}, ["h264"]).args
+        self.assertEqual(video.get_frame_count(), 10)
+        trimmed = clip(0.3).as_trimmed(start_time=0.2, duration=0.2)
+        (video,) = self.join.execute({"video0": [trimmed]}).args
+        self.assertEqual(video.get_frame_count(), 2)
+
+    def test_rejects_incompatible_clips_and_honours_stop(self):
+        with self.assertRaises(BytePlusException):
+            self.join.execute({})
+        source = clip(0.3)
+        with self.assertRaises(BytePlusException):
+            self.join.execute({"video0": [source, clip(0.4, width=128)]})
+        with (
+            mock.patch.object(
+                mm, "throw_exception_if_processing_interrupted", side_effect=mm.InterruptProcessingException
+            ),
+            self.assertRaises(mm.InterruptProcessingException),
+        ):
+            self.join.execute({"video0": [source]})

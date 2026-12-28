@@ -177,6 +177,10 @@ class BytePlusExtension(ComfyExtension):
     """
 
     async def get_node_list(self) -> list[type]:
+        if _registered_nodes:
+            from .nodes.video_compat import missing_video_nodes
+
+            return [*_registered_nodes, *missing_video_nodes()]
         return _registered_nodes
 
 
