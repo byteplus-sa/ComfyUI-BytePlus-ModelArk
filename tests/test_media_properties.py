@@ -45,6 +45,20 @@ def setUpModule():
 
 @requires_comfyui
 class AudioProperties(unittest.TestCase):
+    def test_wav_matches_clipped_pcm_in_frame_order_without_mutating_strided_input(self):
+        for dtype, channels in itertools.product((torch.float16, torch.float32, torch.float64), (1, 2)):
+            with self.subTest(dtype=dtype, channels=channels):
+                source = torch.linspace(-1.25, 1.25, 1032, dtype=dtype).reshape(-1, 2, 2).movedim(0, -1)
+                clip = source[:, :channels, ::2]
+                original = source.clone()
+                payload = audio_utils.audio_to_wav_bytes({"waveform": clip, "sample_rate": 16000})
+                with wave.open(io.BytesIO(payload)) as wav:
+                    self.assertEqual((wav.getnchannels(), wav.getnframes(), wav.getsampwidth()), (channels, 129, 2))
+                    frames = wav.readframes(129)
+                expected = numpy.clip(clip[0].float().numpy(), -1, 1) * 32767
+                self.assertEqual(frames, expected.T.astype("<i2").tobytes())
+                self.assertTrue(torch.equal(source, original))
+
     def test_asr_resampling_preserves_timing_and_filters_out_of_band_tones(self):
         for rate in (8000, 24000, 32010, 44100, 48000):
             with self.subTest(rate=rate):

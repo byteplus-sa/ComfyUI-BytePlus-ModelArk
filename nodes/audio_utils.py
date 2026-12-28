@@ -106,13 +106,14 @@ def audio_to_wav_bytes(audio, sample_rate=None, mono=False):
         waveform = waveform.mean(dim=0, keepdim=True)
     target_rate = source_rate if sample_rate is None else _sample_rate(sample_rate)
     waveform = _resample(waveform, source_rate, target_rate)
-    samples = (torch.clamp(waveform, -1.0, 1.0).numpy() * 32767.0).astype(numpy.int16)
+    # Scale only the new clamp result. Interleave the channels while casting to PCM.
+    frames = torch.clamp(waveform, -1.0, 1.0).mul_(32767.0).T.to(torch.int16, memory_format=torch.contiguous_format)
     with io.BytesIO() as buffer:
         with wave.open(buffer, "wb") as wav_file:
-            wav_file.setnchannels(int(samples.shape[0]))
+            wav_file.setnchannels(int(waveform.shape[0]))
             wav_file.setsampwidth(2)
             wav_file.setframerate(target_rate)
-            wav_file.writeframes(numpy.ascontiguousarray(samples.T).tobytes())
+            wav_file.writeframes(frames.numpy())
         return buffer.getvalue()
 
 
