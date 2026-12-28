@@ -563,8 +563,18 @@ class ClientTests(IsolatedCredentials):
         with self.assertRaisesRegex(BytePlusException, "BYTEPLUS_VOD_MEDIAKIT_API_KEY"):
             nodes_mediakit.get_mediakit_client()
         self.write_env("BYTEPLUS_SEED_SPEECH_API_KEY=speech-key\nBYTEPLUS_VOD_MEDIAKIT_API_KEY=mk-key\n")
-        self.assertEqual(nodes_speech.get_speech_client().api_key, "speech-key")
-        self.assertEqual(nodes_mediakit.get_mediakit_client().api_key, "mk-key")
+        for factory, key, url in (
+            (nodes_speech.get_speech_client, "speech-key", "https://voice.ap-southeast-1.bytepluses.com"),
+            (nodes_mediakit.get_mediakit_client, "mk-key", "https://mediakit.ap-southeast-1.bytepluses.com/api/v1"),
+        ):
+            with self.subTest(service=url):
+                client = factory()
+                self.assertEqual((client.api_key, client.base_url), (key, url))
+                self.assertNotIn(key, repr(client))
+        overrides = {"BYTEPLUS_SEED_SPEECH_API_KEY": "env-speech", "BYTEPLUS_VOD_MEDIAKIT_API_KEY": "env-mk"}
+        with mock.patch.dict(os.environ, overrides):
+            self.assertEqual(nodes_speech.get_speech_client().api_key, "env-speech")
+            self.assertEqual(nodes_mediakit.get_mediakit_client().api_key, "env-mk")
 
     def test_a_node_runs_with_the_saved_key(self):
         # Asset Library sends one ListAssets call; the fake library records which client it got.
@@ -619,12 +629,14 @@ class WithClientTests(unittest.TestCase):
         self.assertFalse(inspect.iscoroutinefunction(Node.sync))
         self.assertEqual(asyncio.run(Node.run(prompt="x")), ("saved-client", "x"))
         self.assertEqual(Node.sync(prompt="y"), ("saved-client", "y"))
-        self.assertEqual(calls, ["built"] * 2)
+        self.assertEqual(asyncio.run(Node.run(client=None)), ("saved-client", "p"))
+        self.assertEqual(Node.sync(client=None), ("saved-client", "p"))
+        self.assertEqual(calls, ["built"] * 4)
         # A client passed by keyword or position is used as is, and nothing is built.
         self.assertEqual(asyncio.run(Node.run(client="mine")), ("mine", "p"))
         self.assertEqual(asyncio.run(Node.run("mine", "z")), ("mine", "z"))
         self.assertEqual(Node.sync("mine"), ("mine", "p"))
-        self.assertEqual(calls, ["built"] * 2)
+        self.assertEqual(calls, ["built"] * 4)
 
     def test_a_missing_key_is_the_nodes_error(self):
         def factory():
@@ -993,8 +1005,18 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(credentials.read_env_file()["BYTEPLUS_ACCESS_KEY"], "AK")
 
     async def test_a_new_or_removed_iam_pair_drops_the_old_session_token(self):
-        self.write_env("BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\nBYTEPLUS_SESSION_TOKEN=sts-token\n")
+        self.write_env(
+            "BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\n"
+            "BYTEPLUS_SESSION_TOKEN=sts-token\nBYTEPLUS_API_KEY=old-key\n"
+        )
         self.assertEqual(credentials.get_asset_credentials()["session_token"], "sts-token")
+        with mock.patch.object(credentials_routes, "check_api_key", return_value=True):
+            status, _ = await self.save({"credential": "modelark", "value": "new-key"})
+        self.assertEqual(status, 200)
+        self.assertEqual(credentials.get_setting("BYTEPLUS_API_KEY"), "new-key")
+        self.assertEqual(
+            credentials.get_asset_credentials(), {"access_key": "AK", "secret_key": "SK", "session_token": "sts-token"}
+        )
         status, _ = await self.save({"credential": "iam", "access_key": "AK2", "secret_key": "SK2"})
         self.assertEqual(status, 200)
         self.assertEqual(

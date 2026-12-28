@@ -243,6 +243,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(nodes_seed.BytePlusSeed, "hidden", SimpleNamespace(unique_id=node), create=True),
             ):
                 await nodes_seed.BytePlusSeed.execute(client, "Describe it.", {"model": model}, turns=2)
+            self.assertNotIn(key, repr(nodes_seed.SEED_LAST_RESPONSES))
             return responses.calls[0].get("previous_response_id")
 
         original = ("a", "7", "key-a", "ap-southeast-1", "Seed 2.0 Pro")

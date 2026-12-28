@@ -10,8 +10,10 @@ import asyncio
 import importlib
 import json
 import os
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -827,23 +829,47 @@ class Seedance1BatchOutputTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
             self.assertIn("24 hours", blocked.message)
         self.assertEqual(len(json.loads(response)), 3)  # the links are still in response
 
-    async def _run_batch(self, prompt_graph):
-        return await self._run(
-            T2V,
-            client=self._client(tasks={task.id: task for task in self._tasks()}),
-            prompt_graph=prompt_graph,
-            node_id="7",
-            model="seedance-1-0-pro-fast-251015",
-            generation_count=3,
-            non_blocking=False,
-        )
+    async def _run_batch(self, prompt_graph, generation_count=3):
+        # Stage real files because the former automatic copy skipped nonexistent sources.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            output.mkdir()
 
-    # Like core's nodes, these nodes save nothing: every video reaches the VIDEO
-    # output and Save Video keeps it. (One run per test: runs of the same node
-    # share task state.)
+            async def stage_video(session, url, prefix, seed, folder):
+                source = await self._fake_download(session, url, prefix, seed, folder)
+                path = Path(directory) / os.path.basename(source)
+                path.write_bytes(b"staged video")
+                self.frames[str(path)] = self.frames[source]
+                return str(path)
+
+            with (
+                mock.patch.object(nodes_video, "download_video_to_temp", stage_video),
+                mock.patch("folder_paths.get_output_directory", return_value=str(output)),
+            ):
+                result = await self._run(
+                    T2V,
+                    client=self._client(tasks={task.id: task for task in self._tasks()}),
+                    prompt_graph=prompt_graph,
+                    node_id="7",
+                    model="seedance-1-0-pro-fast-251015",
+                    generation_count=generation_count,
+                    non_blocking=False,
+                )
+            self.assertEqual(list(output.iterdir()), [])
+            return result
+
     async def test_every_video_of_a_batch_reaches_the_output(self):
         result = await self._run_batch({"8": {"class_type": "SaveVideo", "inputs": {"video": ["7", 0]}}})
         self.assertEqual(len(result.args[0]), 3)
+
+    async def test_frame_only_preview_does_not_save_the_batch(self):
+        result = await self._run_batch({"9": {"class_type": "PreviewImage", "inputs": {"images": ["7", 1]}}})
+        self.assertEqual(len(result.args[0]), 3)
+        self.assertEqual(result.args[1].shape[0], 3)
+
+    async def test_single_video_is_not_saved_here(self):
+        result = await self._run_batch({"8": {"class_type": "SaveVideo", "inputs": {"video": ["7", 0]}}}, 1)
+        self.assertEqual(len(result.args[0]), 1)
 
 
 if __name__ == "__main__":

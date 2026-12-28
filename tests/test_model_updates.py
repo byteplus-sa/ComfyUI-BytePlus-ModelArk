@@ -2409,6 +2409,8 @@ class SpeechRobustnessTests(SpeechTestBase):
         marker = "private speech content"
         for model in ("seed-asr-fast", "seed-asr-2.0"):
             for payload in (
+                "",
+                f"<html>{marker}</html>",
                 marker,
                 [marker],
                 {"text": marker},
@@ -2416,8 +2418,9 @@ class SpeechRobustnessTests(SpeechTestBase):
                 {"message": marker},
                 {"header": {}},
             ):
-                with self.subTest(model=model, payload=type(payload).__name__):
-                    responses = [(200, {}, payload)]
+                with self.subTest(model=model, payload=payload):
+                    headers = {"X-Api-Status-Code": "20000000"} if payload == "" else {}
+                    responses = [(200, headers, payload)]
                     if model == "seed-asr-2.0":
                         responses.insert(0, (200, {"X-Api-Status-Code": "20000000"}, {}))
                     self.serve(*responses)

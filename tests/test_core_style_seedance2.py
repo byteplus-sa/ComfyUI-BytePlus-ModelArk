@@ -1316,6 +1316,11 @@ class TextToVideoTests(_ExecutorHarness):
                     await node_cls.execute(self.client, model=self.model(), seed=1, non_blocking=True)
         self.assertEqual(self.submitted, [])
 
+    def test_draft_id_output_ignores_missing_or_invalid_responses(self):
+        for response in (None, "", "not JSON", "null", '{"error":"All tasks failed"}', '[null, {}, {"id":null}]'):
+            with self.subTest(response=response):
+                self.assertEqual(nodes_seedance2.task_ids_from_response(response), "")
+
     async def test_blocking_run_outputs_successful_task_ids(self):
         tasks = {}
 
@@ -2588,7 +2593,13 @@ class DraftToFinalTests(_ExecutorHarness):
         for resolution in ("1080p", "4k", None):
             with self.subTest(resolution=resolution):
                 nodes_video.NON_BLOCKING_TASK_CACHE.clear()
-                self.draft("dreamina-seedance-2-5-260628", resolution="480p")
+                self.draft(
+                    "dreamina-seedance-2-5-260628",
+                    resolution="480p",
+                    frames=144,
+                    omni_reference_task_type="reference",
+                    execution_expires_after=172800,
+                )
                 result = await self.run_node(
                     self.D2F, draft_task_id="cgt-draft-1", resolution=resolution, watermark=True
                 )
@@ -2597,7 +2608,17 @@ class DraftToFinalTests(_ExecutorHarness):
                 self.assertEqual(request["model"], "dreamina-seedance-2-5-260628")
                 self.assertEqual(request["content"], [{"type": "draft_task", "draft_task": {"id": "cgt-draft-1"}}])
                 self.assertTrue(request["watermark"])
-                for inherited in ("ratio", "duration", "seed", "generate_audio", "draft"):
+                for inherited in (
+                    "ratio",
+                    "duration",
+                    "frames",
+                    "seed",
+                    "generate_audio",
+                    "omni_reference_task_type",
+                    "draft",
+                    "service_tier",
+                    "execution_expires_after",
+                ):
                     self.assertNotIn(inherited, request)
                 self.assertEqual(len(result.args), 3)
 

@@ -887,10 +887,14 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["output_format"], "jpeg")
         self.assertEqual(request["optimize_prompt_options"].thinking, "enabled")
         self.assertIsNone(request["optimize_prompt_options"].mode)
-        for key in ("image", "sequential_image_generation", "sequential_image_generation_options", "extra_body", "stream"):
+        for key in (
+            "image", "tools", "sequential_image_generation", "sequential_image_generation_options",
+            "extra_body", "stream",
+        ):
             self.assertNotIn(key, request)
         image, response, mask = result
         self.assertEqual(tuple(image.shape), (1, 4, 4, 3))
+        self.assertEqual(mask.shape, image.shape[:3])
         self.assertEqual(float(mask.sum()), 0.0)
         self.assertEqual(json.loads(response)[0]["urls"], ["https://example.invalid/image0.png"])
 
@@ -1194,9 +1198,21 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
             await self.run_node(PRO, thinking=False, **{"images": refs})
 
         # Flash has no thinking and no prompt_optimization.
-        fake, _c, _r = await self.run_node(FLASH)
-        self.assertNotIn("optimize_prompt_options", fake.calls[0])
-        self.assertEqual(fake.calls[0]["model"], "dola-seedream-5-0-flash-260915")
+        for options in ({}, {"size_preset": "2K (adaptive)", "seed": 7, "watermark": True}):
+            with self.subTest(options=options):
+                fake, _, _ = await self.run_node(FLASH, **options)
+                request = fake.calls[0]
+                self.assertEqual(request["model"], "dola-seedream-5-0-flash-260915")
+                self.assertEqual(request["response_format"], "url")
+                for key in ("tools", "optimize_prompt_options", "sequential_image_generation"):
+                    self.assertNotIn(key, request)
+                if options:
+                    self.assertEqual((request["size"], request["seed"], request["watermark"]), ("2K", 7, True))
+
+        fake = FakeImages()
+        with self.assertRaisesRegex(nodes_seedream.BytePlusException, "prompt optimization.*standard"):
+            await self.run_node(FLASH, fake=fake, prompt_optimization="fast")
+        self.assertEqual(fake.calls, [])
 
         # Lite / 4.x: thinking for text-to-image only.
         fake, _c, _r = await self.run_node(V40)
@@ -1318,8 +1334,17 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_reference_limits(self):
         import torch
 
-        with self.assertRaisesRegex(Exception, "Maximum of 10 reference images .* 11 received"):
-            await self.run_node(FLASH, **{"images": {"image_1": torch.zeros((11, 8, 8, 3))}})
+        for model in (PRO, FLASH):
+            with self.subTest(model=model):
+                images = torch.zeros((11, 8, 8, 3))
+                fake, _, _ = await self.run_node(model, images={"image_1": images[:10]})
+                self.assertEqual(len(fake.calls[0]["image"]), 10)
+                rejected = FakeImages()
+                with self.assertRaisesRegex(
+                    nodes_seedream.BytePlusException, "Maximum of 10 reference images .* 11 received"
+                ):
+                    await self.run_node(model, fake=rejected, images={"image_1": images})
+                self.assertEqual(rejected.calls, [])
         with self.assertRaisesRegex(Exception, "Maximum of 14 reference images .* 15 received"):
             await self.run_node(LITE, **{"images": {"image_1": torch.zeros((15, 8, 8, 3))}})
         fake, _c, _r = await self.run_node(LITE, **{"images": {"image_1": torch.zeros((14, 8, 8, 3))}})
@@ -1388,6 +1413,7 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((png.getpixel((0, 0))[3], png.getpixel((7, 0))[3]), (0, 255))
         image, _response, output_mask = result
         self.assertEqual(image.shape[-1], 3)
+        self.assertEqual(output_mask.shape, image.shape[:3])
         self.assertAlmostEqual(float(output_mask[0, 0, 0]), 0.75)
 
         with self.assertRaisesRegex(Exception, "exactly one reference image"):
@@ -1738,8 +1764,10 @@ class LayerSeparationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_flash_has_no_prompt_optimization(self):
         leaf = self.layer_item((4, 4), (0, 255, 0, 255), 1, [0, 0, 4, 4])
-        calls, _client, _result = await self.run_node([self.base_item(), leaf], model=FLASH)
+        calls, _client, result = await self.run_node([self.base_item(), leaf], model=FLASH)
         self.assertEqual(calls[0]["model"], "dola-seedream-5-0-flash-260915")
+        self.assertTrue(calls[0]["layer_decomposition"])
+        self.assertEqual(json.loads(result[6])["model"], calls[0]["model"])
         self.assertNotIn("optimize_prompt_options", calls[0])
 
     async def test_layers_are_resized_to_bbox_and_sorted(self):
