@@ -623,12 +623,17 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
                 save.assert_called_once()
 
     def test_component_video_identity_tracks_every_frame_timing_and_encoding(self):
-        key = nodes_video.BytePlusVideoBase()._build_comfy_video_upload_cache_key
-        frames = torch.zeros((3, 6, 4, 3)).transpose(1, 2)
+        import comfyui_version
 
-        def identity(images=frames, rate=Fraction(24), metadata=None, alpha=None, **encoding):
+        key = nodes_video.BytePlusVideoBase()._build_comfy_video_upload_cache_key
+        frames = torch.zeros((3, 48, 32, 3)).transpose(1, 2)
+
+        def clip(images=frames, rate=Fraction(24), metadata=None, alpha=None, **encoding):
             parts = Types.VideoComponents(images=images, frame_rate=rate, metadata=metadata, alpha=alpha)
-            return key(InputImpl.VideoFromComponents(parts, **encoding))
+            return InputImpl.VideoFromComponents(parts, **encoding)
+
+        def identity(*args, **kwargs):
+            return key(clip(*args, **kwargs))
 
         original = identity()
         self.assertIsNotNone(original)
@@ -648,11 +653,27 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
             keys.add(identity(changed))
         self.assertEqual(len(keys), 13)
         self.assertNotIn(None, keys)
-        variations = [identity(frames.bfloat16())]
+        alpha = torch.ones(frames.shape[:-1])
+        variations = [identity(frames.bfloat16()), identity(torch.cat((frames, alpha.unsqueeze(-1)), dim=-1))]
         if hasattr(InputImpl.VideoFromComponents, "get_color_space"):
-            variations.extend([identity(color_space="HDR"), identity(alpha=torch.ones((3, 4, 6)))])
+            variations.append(identity(color_space="HDR"))
         if hasattr(InputImpl.VideoFromComponents, "get_chroma_subsampling"):
             variations.append(identity(chroma_subsampling="444"))
+        # 0.34 added color-space controls. Separate alpha survives get_components only from 0.35.
+        changed = alpha.clone()
+        changed[0, 0, 0] = 0
+        if tuple(map(int, comfyui_version.__version__.split(".")[:3])) >= (0, 35, 0):
+            variations.extend([identity(alpha=alpha), identity(alpha=changed)])
+        else:
+            from tests.test_video_compat import encoded_frames
+
+            packets = encoded_frames(clip())
+            self.assertEqual(len(packets), len(frames))
+            self.assertNotEqual(packets, encoded_frames(clip(frames + 1)))
+            for video in (clip(alpha=alpha), clip(alpha=changed)):
+                self.assertIsNone(video.get_components().alpha)
+                self.assertEqual(encoded_frames(video), packets)
+                self.assertEqual(key(video), original)
         self.assertNotIn(None, variations)
         self.assertEqual(len(keys.union(variations)), len(keys) + len(variations))
         self.assertEqual(frames.count_nonzero(), 0)
