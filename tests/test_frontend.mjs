@@ -79,6 +79,38 @@ test("seed controls with or without a generated widget never shift later values"
     }
 });
 
+test("delayed widget restoration cannot write into a later workflow using the same node ID", async t => {
+    const timers = [];
+    t.mock.method(globalThis, "setTimeout", callback => timers.push(callback));
+    for (const change of ["removed", "replaced", "moved", "reconfigured"]) {
+        for (const settled of [false, true]) {
+            let active;
+            const graph = { getNodeById: id => id === 3 ? active : undefined };
+            // Some frontends share backing storage by node ID, including across graph loads.
+            const writes = [];
+            const widget = { name: "prompt", set value(value) { writes.push(value); } };
+            const node = { id: 3, graph, comfyClass: "BytePlusSeedream", widgets: [widget],
+                setSize(size) { writes.push(size[0]); } };
+            active = node;
+            dynamic.nodeCreated(node);
+            node.configure({ widgets_values: ["previous", 1], size: [100, 200] });
+            if (settled) await Promise.resolve();
+            writes.length = 0;
+            if (change === "removed") node.graph = null;
+            if (change === "replaced") active = { id: 3 };
+            if (change === "moved") node.graph = { getNodeById: () => node };
+            if (change === "reconfigured") node.configure({ widgets_values: ["new", 1], size: [300, 200] });
+            await Promise.resolve();
+            for (const run of timers.splice(0).reverse()) run();
+            assert.ok(!writes.includes("previous") && !writes.includes(100), change);
+            if (change === "reconfigured") {
+                assert.ok(writes.includes("new"));
+                assert.ok(writes.includes(300));
+            }
+        }
+    }
+});
+
 test("effort follows reasoning and links without overriding values or other controls", () => {
     for (const vue of [false, true]) {
         app.extensionManager = { setting: { get: () => vue } };

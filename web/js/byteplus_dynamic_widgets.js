@@ -138,16 +138,24 @@ function restoreDynamicComboWidgetValues(node, values) {
 }
 
 // DynamicCombo children are created after configure. Keep the saved size.
-function refreshAfterConfigure(node, data) {
+function refreshAfterConfigure(node, data, latest) {
     const values = data?.widgets_values;
     const restore = DYNAMIC_COMBO_NODES.has(node.comfyClass) && Array.isArray(values) && values.length > 1;
+    // A new graph can reuse the same node ID and its backing widget store.
+    const graph = node.graph;
+    const current = () => latest() && (!graph || (node.graph === graph && graph.getNodeById(node.id) === node));
     const refresh = () => {
         if (restore) restoreDynamicComboWidgetValues(node, values);
         refreshReasoning(node);
     };
-    if (restore) queueMicrotask(() => restoreDynamicComboWidgetValues(node, values));
-    if (restore || node.comfyClass === "BytePlusSeed") setTimeout(refresh, 0);
+    if (restore) queueMicrotask(() => {
+        if (current()) restoreDynamicComboWidgetValues(node, values);
+    });
+    if (restore || node.comfyClass === "BytePlusSeed") setTimeout(() => {
+        if (current()) refresh();
+    }, 0);
     setTimeout(() => {
+        if (!current()) return;
         refresh();
         if (Array.isArray(data?.size) && data.size.length >= 2) {
             node.setSize?.([data.size[0], data.size[1]]);
@@ -210,11 +218,13 @@ app.registerExtension({
     nodeCreated(node) {
         if (!isBytePlusNode(node)) return;
         const origConfigure = node.configure;
+        let revision = 0;
         node.configure = function (data) {
+            const version = ++revision;
             this._isConfiguring = true;
             try {
                 const result = origConfigure?.apply(this, arguments);
-                refreshAfterConfigure(this, data);
+                refreshAfterConfigure(this, data, () => version === revision);
                 return result;
             } finally {
                 delete this._isConfiguring;
@@ -230,7 +240,10 @@ app.registerExtension({
         };
 
         refreshReasoning(node);
-        setTimeout(() => refreshReasoning(node), 0);
-        setTimeout(() => refreshReasoning(node), 120);
+        const update = () => {
+            if (node.graph?.getNodeById(node.id) === node) refreshReasoning(node);
+        };
+        setTimeout(update, 0);
+        setTimeout(update, 120);
     }
 });
