@@ -390,6 +390,7 @@ class BytePlusSeed(comfy_io.ComfyNode):
                         tooltip="The model used to generate the response.",
                     ),
                     {"images", "videos", "audios"},
+                    copy_inputs=False,
                 ),
                 seed_input(),
                 comfy_io.String.Input(

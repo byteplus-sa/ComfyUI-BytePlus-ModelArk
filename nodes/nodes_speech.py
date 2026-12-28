@@ -538,6 +538,7 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
                         ),
                     ),
                     {"reference_image", "reference_audio_1", "reference_audio_2", "reference_audio_3"},
+                    copy_inputs=False,
                 ),
                 comfy_io.Combo.Input(
                     "sample_rate",

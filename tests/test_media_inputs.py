@@ -37,6 +37,29 @@ class MediaInputTests(unittest.TestCase):
             result = self.helper.merge_media_inputs({"images": {"image_1": image}}, images=empty)
             self.assertIs(result["images"]["image_1"], image)
 
+    def test_lifting_external_options_copies_the_largest_template_and_keeps_the_first_tie(self):
+        for sizes in ((1, 3, 2), (4, 2, 4), (2, 2, 2)):
+            sockets = [
+                self.io.Autogrow.Input(
+                    "images",
+                    self.io.Autogrow.TemplateNames(self.io.Image.Input("image"), [f"image_{j}" for j in range(n)]),
+                    tooltip=f"Option {i}",
+                )
+                for i, n in enumerate(sizes)
+            ]
+            combo = self.io.DynamicCombo.Input(
+                "model", options=[self.io.DynamicCombo.Option(str(i), [item]) for i, item in enumerate(sockets)]
+            )
+            _, lifted = self.helper.lift_media_inputs(combo, {"images"})
+            winner = sizes.index(max(sizes))
+            self.assertTrue(lifted.optional)
+            self.assertTrue(lifted.tooltip.startswith(f"Option {winner}"))
+            self.assertEqual(len(lifted.template.names), max(sizes))
+            lifted.template.names.clear()
+            self.assertEqual(len(sockets[winner].template.names), max(sizes))
+            self.assertFalse(sockets[winner].optional)
+            self.assertEqual(sockets[winner].tooltip, f"Option {winner}")
+
     def test_all_media_is_top_level_once_and_native_v3_routes_it(self):
         cases = (
             (
@@ -67,6 +90,13 @@ class MediaInputTests(unittest.TestCase):
             top = {item.id: item for item in schema.inputs}
             self.assertEqual(len(top), len(schema.inputs))
             self.assertTrue(media <= top.keys())
+            other = {item.id: item for item in node.define_schema().inputs}
+            for key in media:
+                other[key].tooltip = "Edited in a separate workflow"
+                self.assertNotEqual(top[key].tooltip, other[key].tooltip)
+                if isinstance(top[key], self.io.Autogrow.Input):
+                    other[key].template.names.clear()
+                    self.assertTrue(top[key].template.names)
             for option in top[combo_id].options:
                 with self.subTest(node=name, option=option.key):
                     self.assertFalse(media & {item.id for item in option.inputs})

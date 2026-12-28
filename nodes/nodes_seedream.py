@@ -550,6 +550,7 @@ class BytePlusSeedream(EndpointDefaultsRerun, comfy_io.ComfyNode):
                         ],
                     ),
                     {"images", "reference_mask"},
+                    copy_inputs=False,
                 ),
             ],
             outputs=[
@@ -1116,6 +1117,7 @@ class BytePlusSeedreamLayerSeparation(EndpointDefaultsRerun, comfy_io.ComfyNode)
                         ],
                     ),
                     {"image"},
+                    copy_inputs=False,
                 ),
             ],
             outputs=_layer_separation_outputs(),

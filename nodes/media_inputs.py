@@ -7,8 +7,8 @@ from comfy_api.latest import io as comfy_io
 from .nodes_shared import BytePlusException, get_text
 
 
-def lift_media_inputs(combo, names):
-    """Move selected children out of a combo, taking the largest Autogrow capacity."""
+def lift_media_inputs(combo, names, *, copy_inputs=True):
+    """Lift the largest sockets. Only transfer ownership for freshly built options."""
     shared = {}
     for option in combo.options:
         remaining = []
@@ -20,13 +20,16 @@ def lift_media_inputs(combo, names):
             if previous is None or (
                 isinstance(item, comfy_io.Autogrow.Input) and len(item.template.names) > len(previous.template.names)
             ):
-                shared[item.id] = deepcopy(item)
+                shared[item.id] = item
         option.inputs = remaining
-    for item in shared.values():
+    # Autogrow templates contain a cached input per slot. Copy only the
+    # selected sockets, and only when the caller can still reference them.
+    media = [deepcopy(item) for item in shared.values()] if copy_inputs else list(shared.values())
+    for item in media:
         item.optional = True
         if isinstance(item, comfy_io.Autogrow.Input):
             item.tooltip = (item.tooltip or "") + " The selected model's limits still apply."
-    return [combo, *shared.values()]
+    return [combo, *media]
 
 
 def has_media(value):

@@ -174,6 +174,7 @@ class BytePlusSeedAudio15(comfy_io.ComfyNode):
                 *lift_media_inputs(
                     comfy_io.DynamicCombo.Input("mode", options=mode_options()),
                     {"reference_image", "video", "audio", *(f"reference_audio_{n}" for n in range(1, 7))},
+                    copy_inputs=False,
                 ),
                 comfy_io.Combo.Input("sample_rate", options=list(SAMPLE_RATES), default="44100"),
                 seed_input(

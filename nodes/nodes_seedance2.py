@@ -1052,6 +1052,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
                 *lift_media_inputs(
                     _model_input(_reference_option_inputs),
                     {"reference_images", "reference_videos", "reference_audios"},
+                    copy_inputs=False,
                 ),
                 seed_input(),
                 watermark_input(),
