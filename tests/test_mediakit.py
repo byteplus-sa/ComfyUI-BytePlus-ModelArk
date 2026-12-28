@@ -255,6 +255,23 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     await nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
                 self.assertEqual(len(fake.calls), 1)
 
+    async def test_media_errors_and_recovered_results_never_echo_the_service_key(self):
+        key = self.client.api_key
+        error = {"message": f"Rejected credential {key}", "param": key}
+        for reply in ((403, {"error": error}), (200, {"status": "failed", "error": error})):
+            with self.subTest(status=reply[0]), mock.patch.object(nodes_mediakit, "_send", FakeMediaKit([reply])):
+                with self.assertRaises(nodes_shared.BytePlusException) as failure:
+                    await nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
+                self.assertNotIn(key, str(failure.exception))
+
+        result = {**FakeMediaKit.VCUBE_RESULT, "diagnostics": [{f"echo-{key}": key, "note": key, "TOKEN": "private"}]}
+        with mock.patch.object(nodes_mediakit, "_send", FakeMediaKit(["completed"], result=result)):
+            task = await nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
+        metadata = nodes_mediakit.task_response(task)
+        self.assertNotIn(key, metadata)
+        self.assertNotIn("private", metadata)
+        self.assertEqual(json.loads(metadata)["result"]["video_url"], result["video_url"])
+
     async def test_unknown_task_status_is_private_and_stops_without_resubmitting(self):
         for status in ("cancelled", "Expired", "private-state", "https://cdn.example/?signature=private"):
             fake = FakeMediaKit(task_statuses=[status, "completed"])
@@ -421,6 +438,28 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(Exception, "HTTP 502"):
                 await nodes_mediakit.wait_for_mediakit_task(self.client, "t1", poll_seconds=0)
         self.assertEqual(len(down.calls), 5)
+
+    async def test_interrupted_status_queries_keep_the_accepted_task_recoverable(self):
+        for status, attempts in ((502, nodes_mediakit.MEDIAKIT_MAX_POLL_ERRORS), (401, 1)):
+            response = {"success": False, "error": {"message": "https://cdn.example/?signature=private"}}
+            service = FakeMediaKit(task_statuses=[(status, response)] * attempts + ["completed"])
+            with (
+                self.subTest(status=status),
+                mock.patch.object(nodes_mediakit, "_send", service),
+                mock.patch.object(nodes_mediakit, "MEDIAKIT_POLL_SECONDS", 0),
+            ):
+                with self.assertRaises(nodes_mediakit.RetryableRequestError) as failure:
+                    await nodes_mediakit.submit_and_wait(
+                        self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
+                    )
+                error = failure.exception
+                task_id = service.submit[1]["task_id"]
+                self.assertIn(task_id, str(error))
+                self.assertNotIn("private", str(error))
+                self.assertEqual((error.status, error.retryable), (status, status == 502))
+                task = await nodes_mediakit.wait_for_mediakit_task(self.client, task_id)
+                self.assertEqual(task["status"], "completed")
+                self.assertEqual([method for method, *_ in service.calls], ["POST"] + ["GET"] * (attempts + 1))
 
     async def test_failed_task_and_bad_key_stop_polling(self):
         # A failed task reported with success: false is a task failure, not a retryable error.

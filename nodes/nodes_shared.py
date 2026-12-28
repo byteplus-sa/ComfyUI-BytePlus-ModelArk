@@ -115,6 +115,23 @@ def submitted_task_id(task, client):
     return value if is_resource_id(value, client) else None
 
 
+def redact(value, api_key=""):
+    """Keep JSON result URLs for recovery, but never expose an echoed credential."""
+    if isinstance(value, dict):
+        return {
+            key: "[redacted]"
+            if key.lower() in ("authorization", "api_key", "apikey", "token")
+            else redact(item, api_key)
+            for key, item in value.items()
+            if not api_key or api_key not in key
+        }
+    if isinstance(value, list):
+        return [redact(item, api_key) for item in value]
+    if isinstance(value, str) and api_key:
+        return value.replace(api_key, "[redacted]")
+    return value
+
+
 def safe_diagnostic(value):
     """Remove capability-bearing references and credential headers from error text."""
     text = _PRIVATE_REFERENCE.sub("[redacted reference]", str(value))

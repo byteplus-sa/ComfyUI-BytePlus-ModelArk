@@ -66,6 +66,7 @@ from .nodes_shared import (
     _pil_to_tensor,
     _tensor_to_uint8,
     plain_text,
+    redact,
     run_file_worker,
     safe_diagnostic,
     send_node_text,
@@ -182,6 +183,7 @@ async def mediakit_request(client, method, path, body=None, timeout_seconds=None
         raise RetryableRequestError(
             get_text("err_mediakit_unexpected", status=status), is_retryable_status(status), status=status
         )
+    data = redact(data, client.api_key)
     if accept_failed_task and isinstance(data.get("status"), str):
         data = {**data, "status": data["status"].strip().lower()}
         if data["status"] == "failed":
@@ -512,7 +514,15 @@ async def submit_and_wait(client, path, body, node_id, submitted_key):
     if not is_resource_id(task_id, client):
         raise BytePlusException(get_text("err_mediakit_unexpected", status="invalid task_id"))
     log_msg(submitted_key, task_id=task_id)
-    return await wait_for_mediakit_task(client, task_id, node_id)
+    try:
+        return await wait_for_mediakit_task(client, task_id, node_id)
+    except RetryableRequestError as error:
+        # The accepted job can outlive a failed status lookup. Keep its ID in the editor.
+        raise RetryableRequestError(
+            get_text("err_mediakit_poll", task_id=task_id, detail=str(error).removeprefix(LOG_PREFIX)),
+            retryable=error.retryable,
+            status=error.status,
+        ) from None
 
 
 def task_response(task):

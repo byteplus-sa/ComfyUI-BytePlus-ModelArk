@@ -708,6 +708,7 @@ MESSAGES = {
     "err_mediakit_timeout": "AI MediaKit did not answer within {seconds}s. The request may still have been processed and billed; check the AI MediaKit console before running it again.",
     "err_mediakit_unexpected": "AI MediaKit returned an unexpected response ({status}).",
     "err_mediakit_task_failed": "MediaKit task {task_id} failed: {detail}",
+    "err_mediakit_poll": "MediaKit accepted task {task_id}. Check its status before running again to avoid another charge. {detail}",
     "err_mediakit_download_failed": "Could not download {url} ({reason}).",
     "vcube_task_submitted": "vCube enhancement task submitted: {task_id}",
     "err_mediakit_source_both": "Connect a video or set video_url, not both.",

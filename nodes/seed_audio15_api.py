@@ -8,7 +8,7 @@ import comfy.model_management
 from .constants import REGION_BASE_URLS
 from .http_requests import await_request, send_http_request
 from .models_config import SEED_AUDIO_15_MODEL_MAP
-from .nodes_shared import BytePlusException, format_api_error, get_text
+from .nodes_shared import BytePlusException, format_api_error, get_text, redact
 
 # Supplied API spec, retrieved 2026-11-26:
 # https://bytedance.larkoffice.com/wiki/IaAtwbHcuiGEoekYIa8cunhRnAg
@@ -74,22 +74,6 @@ def require_supported_region(client):
 def optional_value(value, default):
     """V3 passes None for omitted optional inputs; other values still need validation."""
     return default if value is None else value
-
-
-def redact(value, api_key=""):
-    """Keep result URLs for recovery, but never expose an echoed credential."""
-    if isinstance(value, dict):
-        return {
-            key: "[redacted]"
-            if key.lower() in ("authorization", "api_key", "apikey", "token")
-            else redact(item, api_key)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [redact(item, api_key) for item in value]
-    if isinstance(value, str):
-        return value.replace(api_key, "[redacted]") if api_key else value
-    return value
 
 
 def safe_error(value, api_key=""):
