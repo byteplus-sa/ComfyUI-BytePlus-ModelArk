@@ -2,8 +2,11 @@ import io
 import math
 import wave
 from collections.abc import Iterable
+from fractions import Fraction
 from importlib import import_module
+from itertools import chain
 
+import comfy.model_management
 import numpy
 import torch
 
@@ -160,6 +163,57 @@ def decode_audio_bytes(data):
         raise
     except Exception as e:
         raise BytePlusException(get_text("speech_audio_decode_failed", e=e)) from e
+
+
+def clip_audio_blocks(source, codec):
+    """Decode a clip on its own video timeline, resampled for the destination AAC track."""
+    import av
+
+    if not source.streams.audio:
+        return
+    video = source.streams.video[0]
+    origin = (video.start_time or 0) * video.time_base
+    # A video seek to zero can skip the AAC priming packet and erase the first sound.
+    audio = source.streams.audio[0]
+    source.seek((audio.start_time or 0) - 1, stream=audio)
+    resampler = av.AudioResampler(format="fltp", layout=codec.layout.name, rate=codec.rate)
+    cursor = 0
+    for frame in chain(source.decode(audio=0), (None,)):
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        for block in resampler.resample(frame):
+            # Preserve delayed audio and trim samples before this clip's video origin.
+            start = cursor
+            if block.pts is not None and block.time_base:
+                start = round((block.pts * block.time_base - origin) * codec.rate)
+            while cursor < start:
+                size = min(1024, start - cursor)
+                yield numpy.zeros((codec.channels, size), dtype=numpy.float32)
+                cursor += size
+            if start + block.samples > cursor:
+                yield block.to_ndarray()[:, cursor - start :]
+                cursor = start + block.samples
+
+
+def mux_audio_blocks(output, track, blocks, start, stop):
+    import av
+
+    # AAC pads the last packet. Trim each clip or fill a missing track with
+    # silence so the next soundtrack starts on its own video boundary.
+    codec = track.codec_context
+    cursor = start
+    while cursor < stop:
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        block = next(blocks, None)
+        if block is None:
+            block = numpy.zeros((codec.channels, min(1024, stop - cursor)), dtype=numpy.float32)
+        frame = av.AudioFrame.from_ndarray(
+            numpy.ascontiguousarray(block[:, : stop - cursor]), format="fltp", layout=codec.layout.name
+        )
+        frame.sample_rate = codec.rate
+        frame.pts = cursor
+        frame.time_base = Fraction(1, codec.rate)
+        output.mux(track.encode(frame))
+        cursor += frame.samples
 
 
 def _time_ms(item, ms_key, seconds_key):

@@ -80,7 +80,8 @@ python3 -m unittest tests.test_workflow_templates tests.test_agent_files tests.t
 COMFYUI_ROOT=/path/to/ComfyUI /path/to/python -m unittest discover -s tests -t .
 
 # For older releases missing partner schemas or crop support, also point to a trusted
-# ComfyUI v0.50.0 checkout. The tests import code from this second checkout.
+# ComfyUI v0.50.0 checkout. The tests import code from both checkouts. Use the
+# newer PyAV requirement (av>=17.1.0) for this comparison, including on 0.31.
 COMFYUI_ROOT=/path/to/older-ComfyUI COMFYUI_PARITY_ROOT=/path/to/ComfyUI-v0.50.0 \
   /path/to/python -m unittest discover -s tests -t .
 

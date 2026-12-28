@@ -11,10 +11,11 @@ from tests.support import COMFY_ROOT, crop_video_file, isolate_credentials, requ
 if COMFY_ROOT:
     import av
     import comfy.model_management as mm
+    import numpy as np
     import torch
     from comfy_api.latest import InputImpl, Types, _io
 
-    from byteplus_plugin_test.nodes import video_compat
+    from byteplus_plugin_test.nodes import nodes_seedance2, video_compat
     from byteplus_plugin_test.nodes.nodes_shared import BytePlusException
 
 
@@ -42,6 +43,27 @@ def clip(brightness, audio=None, width=96):
 def encoded_frames(video):
     with av.open(video.get_stream_source()) as source:
         return [bytes(packet) for packet in source.demux(video=0) if packet.size]
+
+
+def short_tone_clip(delay):
+    """A 15 ms tone exposes lost AAC priming, especially without B-frames."""
+    data = io.BytesIO()
+    with av.open(data, "w", format="mp4") as output:
+        video = output.add_stream("h264", rate=24)
+        encoder = video.codec_context
+        encoder.width, encoder.height, encoder.pix_fmt = 96, 64, "yuv420p"
+        encoder.options = {"bf": "0"}
+        audio = output.add_stream("aac", rate=16000, layout="mono")
+        for i in range(48):
+            output.mux(video.encode(av.VideoFrame.from_ndarray(np.full((64, 96, 3), i, np.uint8), format="rgb24")))
+        output.mux(video.encode(None))
+        samples = np.zeros((1, 32000 - delay), np.float32)
+        samples[0, :240] = 0.35 * np.sin(np.arange(240) * 0.12)
+        frame = av.AudioFrame.from_ndarray(samples, format="fltp", layout="mono")
+        frame.sample_rate, frame.time_base, frame.pts = 16000, Fraction(1, 16000), delay
+        output.mux(audio.encode(frame))
+        output.mux(audio.encode(None))
+    return InputImpl.VideoFromFile(data)
 
 
 @requires_comfyui
@@ -84,6 +106,26 @@ class VideoCompatibilityTests(unittest.TestCase):
         for start in (0, 8000):
             self.assertLess(samples[start : start + 3200].abs().mean(), 0.01)
             self.assertGreater(samples[start + 4800 : start + 7200].abs().mean(), 0.1)
+
+    def test_opening_sound_stays_at_its_video_offset_after_join_or_resize(self):
+        for delay in (0, 4000):
+            source = short_tone_clip(delay)
+            for operation in ("join", "resize"):
+                with self.subTest(delay=delay, operation=operation):
+                    if operation == "join":
+                        (result,) = self.join.execute({"video0": [source, source]}).args
+                        starts = (0, 32000)
+                    else:
+                        result = nodes_seedance2.scale_video(source, 128, 96)
+                        starts = (0,)
+                    with av.open(result.get_stream_source()) as container:
+                        samples = np.concatenate([f.to_ndarray()[0] for f in container.decode(audio=0)])
+                    self.assertEqual(result.get_frame_count(), 48 * len(starts))
+                    for start in starts:
+                        onset = start + delay
+                        self.assertGreater(np.abs(samples[onset : onset + 240]).mean(), 0.1)
+                        if delay:
+                            self.assertLess(np.abs(samples[start : onset - 240]).mean(), 0.01)
 
     def test_template_binding_preserves_packet_order_and_silent_gaps(self):
         schema = self.join.define_schema()
@@ -138,10 +180,11 @@ class VideoCompatibilityTests(unittest.TestCase):
         source = clip(0.3)
         with self.assertRaises(BytePlusException):
             self.join.execute({"video0": [source, clip(0.4, width=128)]})
-        with (
-            mock.patch.object(
-                mm, "throw_exception_if_processing_interrupted", side_effect=mm.InterruptProcessingException
-            ),
-            self.assertRaises(mm.InterruptProcessingException),
+        with mock.patch.object(
+            mm, "throw_exception_if_processing_interrupted", side_effect=mm.InterruptProcessingException
         ):
-            self.join.execute({"video0": [source]})
+            with self.assertRaises(mm.InterruptProcessingException):
+                self.join.execute({"video0": [source]})
+            with self.assertRaises(mm.InterruptProcessingException):
+                nodes_seedance2._fit_reference_video(source, 1, "Seedance 2.5", "720p", False, True)
+        self.assertEqual(source.get_frame_count(), 5)

@@ -3,13 +3,12 @@
 import io
 from contextlib import ExitStack
 from fractions import Fraction
-from itertools import chain
 
 import av
 import comfy.model_management
-import numpy as np
 from comfy_api.latest import InputImpl, Types, io as comfy_io
 
+from .audio_utils import clip_audio_blocks, mux_audio_blocks
 from .nodes_shared import BytePlusException, get_text, ordered_slot_values, video_variant
 
 
@@ -58,50 +57,6 @@ def _append_video(source, output, track, offset):
     return end
 
 
-def _audio_blocks(source, codec):
-    if not source.streams.audio:
-        return
-    video = source.streams.video[0]
-    origin = (video.start_time or 0) * video.time_base
-    source.seek(0)
-    resampler = av.AudioResampler(format="fltp", layout=codec.layout.name, rate=codec.rate)
-    cursor = 0
-    for frame in chain(source.decode(audio=0), (None,)):
-        comfy.model_management.throw_exception_if_processing_interrupted()
-        for block in resampler.resample(frame):
-            # Preserve delayed audio and trim samples before this clip's video origin.
-            start = cursor
-            if block.pts is not None and block.time_base:
-                start = round((block.pts * block.time_base - origin) * codec.rate)
-            while cursor < start:
-                size = min(1024, start - cursor)
-                yield np.zeros((codec.channels, size), dtype=np.float32)
-                cursor += size
-            if start + block.samples > cursor:
-                yield block.to_ndarray()[:, cursor - start :]
-                cursor = start + block.samples
-
-
-def _append_audio(output, track, blocks, start, stop):
-    # AAC pads the last packet. Trim each clip or fill a missing track with
-    # silence so the next soundtrack starts on its own video boundary.
-    codec = track.codec_context
-    cursor = start
-    while cursor < stop:
-        comfy.model_management.throw_exception_if_processing_interrupted()
-        block = next(blocks, None)
-        if block is None:
-            block = np.zeros((codec.channels, min(1024, stop - cursor)), dtype=np.float32)
-        frame = av.AudioFrame.from_ndarray(
-            np.ascontiguousarray(block[:, : stop - cursor]), format="fltp", layout=codec.layout.name
-        )
-        frame.sample_rate = codec.rate
-        frame.pts = cursor
-        frame.time_base = Fraction(1, codec.rate)
-        output.mux(track.encode(frame))
-        cursor += frame.samples
-
-
 def _join(clips, audio):
     def config(clip):
         codec = clip.streams.video[0].codec_context
@@ -130,15 +85,19 @@ def _join(clips, audio):
         for clip in clips:
             end = _append_video(clip, output, video, elapsed)
             if track is not None and audio is None:
-                _append_audio(
-                    output, track, _audio_blocks(clip, track.codec_context), round(elapsed * rate), round(end * rate)
+                mux_audio_blocks(
+                    output,
+                    track,
+                    clip_audio_blocks(clip, track.codec_context),
+                    round(elapsed * rate),
+                    round(end * rate),
                 )
             elapsed = end
         if track is not None:
             if audio is not None:
                 samples = min(waveform.shape[-1], round(elapsed * rate))
                 blocks = (chunk.float().cpu().numpy() for chunk in waveform[:, :samples].split(4096, dim=-1))
-                _append_audio(output, track, blocks, 0, samples)
+                mux_audio_blocks(output, track, blocks, 0, samples)
             output.mux(track.encode(None))
     result.seek(0)
     return InputImpl.VideoFromFile(result)

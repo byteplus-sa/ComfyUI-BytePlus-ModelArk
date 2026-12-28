@@ -16,12 +16,13 @@ import math
 import re
 import time
 from datetime import datetime, timezone
+from fractions import Fraction
 from io import BytesIO
 
 import comfy.model_management
 from comfy_api.latest import io as comfy_io
 
-from .audio_utils import audio_duration, audio_to_wav_bytes
+from .audio_utils import audio_duration, audio_to_wav_bytes, clip_audio_blocks, mux_audio_blocks
 from .ark_tasks import FAILED_TASK_STATUSES, known_task_status, task_field, task_identity_matches
 from .model_endpoints import canonical_model_id, request_model_id
 from .media_inputs import lift_media_inputs, merge_media_inputs
@@ -608,43 +609,32 @@ def scale_video(video, width, height):
     if hasattr(source, "seek"):
         source.seek(0)
     output = BytesIO()
-    input_container = av.open(source, mode="r")
     try:
-        output_container = av.open(output, mode="w", format="mp4")
-        try:
-            in_video = input_container.streams.video[0]
-            rate = in_video.average_rate or video.get_frame_rate()
-            video_stream = output_container.add_stream("h264", rate=rate)
-            video_stream.width = int(width)
-            video_stream.height = int(height)
-            video_stream.pix_fmt = "yuv420p"
-            audio_stream = None
-            for stream in input_container.streams:
-                if stream.type == "audio":
-                    audio_stream = output_container.add_stream("aac", rate=stream.sample_rate)
-                    audio_stream.sample_rate = stream.sample_rate
-                    audio_stream.layout = stream.layout
-                    break
-            for frame in input_container.decode(video=0):
-                frame = frame.reformat(width=int(width), height=int(height), format="yuv420p")
-                # Fresh frame: the encoder assigns clean timestamps.
-                frame = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
-                for packet in video_stream.encode(frame):
-                    output_container.mux(packet)
-            for packet in video_stream.encode():
-                output_container.mux(packet)
-            if audio_stream is not None:
-                input_container.seek(0)
-                for audio_frame in input_container.decode(audio=0):
-                    audio_frame.pts = None
-                    for packet in audio_stream.encode(audio_frame):
-                        output_container.mux(packet)
-                for packet in audio_stream.encode():
-                    output_container.mux(packet)
-        finally:
-            output_container.close()
+        with av.open(source) as src, av.open(output, "w", format="mp4") as dst:
+            rate = src.streams.video[0].average_rate or video.get_frame_rate()
+            time_base = 1 / Fraction(rate)
+            track = dst.add_stream("h264", rate=rate)
+            encoder = track.codec_context
+            encoder.width, encoder.height, encoder.pix_fmt = int(width), int(height), "yuv420p"
+            sound = None
+            if src.streams.audio:
+                codec = src.streams.audio[0].codec_context
+                sound = dst.add_stream("aac", rate=codec.rate, layout=codec.layout.name)
+            count = 0
+            for count, frame in enumerate(src.decode(video=0), 1):
+                comfy.model_management.throw_exception_if_processing_interrupted()
+                frame = frame.reformat(width=encoder.width, height=encoder.height, format=encoder.pix_fmt)
+                # Reset the source clock and picture type without a round-trip through NumPy.
+                frame.time_base = time_base
+                frame.pts = count - 1
+                frame.pict_type = av.video.frame.PictureType.NONE
+                dst.mux(track.encode(frame))
+            dst.mux(track.encode(None))
+            if sound is not None:
+                blocks = clip_audio_blocks(src, sound.codec_context)
+                mux_audio_blocks(dst, sound, blocks, 0, round(count * sound.codec_context.rate / rate))
+                dst.mux(sound.encode(None))
     finally:
-        input_container.close()
         if hasattr(source, "seek"):
             source.seek(0)
     output.seek(0)
@@ -666,6 +656,8 @@ def _fit_reference_video(video, index, model_key, resolution, auto_downscale, au
         return video
     try:
         return scale_video(video, *dims)
+    except comfy.model_management.InterruptProcessingException:
+        raise
     except Exception as e:
         raise BytePlusException(get_text("err_seedance2_ref_video_resize_failed", index=index, e=e)) from e
 
