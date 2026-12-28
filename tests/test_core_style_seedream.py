@@ -12,7 +12,14 @@ from unittest import mock
 
 # Needs a ComfyUI checkout and a Python env with torch and the BytePlus SDK:
 #   COMFYUI_ROOT=/path/to/ComfyUI python -m unittest tests.test_core_style_seedream
-from tests.support import COMFY_ROOT, PACKAGE_NAME, assert_matches_sdk, isolate_credentials, requires_comfyui
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    assert_matches_sdk,
+    isolate_credentials,
+    requires_comfyui,
+    seedream_55_modules,
+)
 
 if COMFY_ROOT:
     import comfy.model_management
@@ -472,17 +479,11 @@ class SeedreamSchemaTests(unittest.TestCase):
             self.assertIn("0-999", inputs["prompt"].tooltip)
 
     def core_node_pairs(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-            return [
-                (core.ByteDanceSeedreamNodeV3, nodes_seedream.BytePlusSeedream),
-                (
-                    core.ByteDanceSeedreamLayerSeparationNodeV2,
-                    nodes_seedream.BytePlusSeedreamLayerSeparation,
-                ),
-            ]
-        except Exception as exc:  # core API nodes unavailable in this checkout
-            self.skipTest(f"comfy_api_nodes.nodes_bytedance not importable: {exc}")
+        core, _ = seedream_55_modules()
+        return [
+            (core.ByteDanceSeedreamNodeV3, nodes_seedream.BytePlusSeedream),
+            (core.ByteDanceSeedreamLayerSeparationNodeV2, nodes_seedream.BytePlusSeedreamLayerSeparation),
+        ]
 
     def assert_shared_input_matches_core(self, core_item, our_item, node_id, model=None):
         expected = deepcopy(core_item.as_dict())
@@ -662,7 +663,7 @@ class SeedreamSchemaTests(unittest.TestCase):
                 self.assert_schema_matches_core(changed, our_node.define_schema())
 
     def test_55_fixed_presets_resolve_to_exact_pixels_across_core_versions(self):
-        core_api = importlib.import_module("comfy_api_nodes.apis.bytedance")
+        _, core_api = seedream_55_modules()
         core_presets = core_api.RECOMMENDED_PRESETS_SEEDREAM_5_5[:-1]
         core_uhd = [preset for preset in core_presets if preset[0].startswith("(4K) ")]
         self.assertIn(core_uhd, ([], V55_UHD_PRESETS))

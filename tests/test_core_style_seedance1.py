@@ -15,7 +15,14 @@ import uuid
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.support import COMFY_ROOT, PACKAGE_NAME, assert_matches_sdk, isolate_credentials, requires_comfyui
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    assert_matches_sdk,
+    isolate_credentials,
+    partner_core,
+    requires_comfyui,
+)
 
 if COMFY_ROOT:
     import torch  # noqa: E402
@@ -177,10 +184,7 @@ class Seedance1SchemaTests(unittest.TestCase):
                 self.assertEqual(info["output_is_list"], [True, False, False])
 
     def _core_pairs(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-        except Exception as e:  # e.g. an older ComfyUI or API nodes unavailable
-            self.skipTest(f"comfy_api_nodes.nodes_bytedance unavailable: {e}")
+        core = partner_core()
         return [
             (core.ByteDanceTextToVideoNode, T2V),
             (core.ByteDanceImageToVideoNode, I2V),
@@ -221,11 +225,20 @@ class Seedance1SchemaTests(unittest.TestCase):
             core_inputs = {**core_info["input"]["required"], **core_info["input"]["optional"]}
             inputs = {**info["input"]["required"], **info["input"]["optional"]}
             with self.subTest(node=info["name"]):
-                # model: core's options in core's order, minus Seedance 1.5 Pro.
+                # ComfyUI 0.31 still listed the two explicitly deprecated Lite models.
                 core_model, model = core_inputs["model"][1], inputs["model"][1]
-                self.assertIn(DEPRECATED_MODEL, core_model["options"])
-                self.assertEqual(model["options"], [o for o in core_model["options"] if o != DEPRECATED_MODEL])
+                options = list(core_model["options"])
                 expected_default = core_model["default"]
+                core = partner_core()
+                if hasattr(core, "ByteDanceImageReferenceNode"):
+                    lite = "seedance-1-0-lite-t2v-250428" if node is T2V else "seedance-1-0-lite-i2v-250428"
+                    self.assertIn(lite, core.DEPRECATED_MODELS)
+                    self.assertEqual(options.pop(2), lite)
+                    if node is FLF:
+                        self.assertEqual(expected_default, lite)
+                        expected_default = "seedance-1-0-pro-250528"
+                self.assertIn(DEPRECATED_MODEL, options)
+                self.assertEqual(model["options"], [o for o in options if o != DEPRECATED_MODEL])
                 if expected_default == DEPRECATED_MODEL:  # core's First-Last-Frame default
                     expected_default = "seedance-1-0-pro-250528"
                 self.assertEqual(model["default"], expected_default)
@@ -437,6 +450,20 @@ class Seedance1ValidationTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
     async def test_prompt_must_not_be_empty(self):
         for prompt in ("", "   \n"):
             await self._assert_rejected(T2V, "prompt is empty", model="seedance-1-0-pro-250528", prompt=prompt)
+
+    async def test_linked_output_controls_are_validated_before_submission(self):
+        frame = _image(640, 360)
+        for node, frames in ((T2V, {}), (I2V, {"image": frame}), (FLF, {"first_frame": frame, "last_frame": frame})):
+            model = next(i for i in node.define_schema().inputs if i.id == "model").default
+            for name, values in (
+                ("resolution", ("360p", "4k")),
+                ("aspect_ratio", ("unsupported", [])),
+                ("duration", (1, 13, 4.5, False, float("inf"))),
+            ):
+                for value in values:
+                    with self.subTest(node=node.__name__, name=name, value=value):
+                        self.submitted.clear()
+                        await self._assert_rejected(node, name, model=model, **frames, **{name: value})
 
     async def test_prompt_flags_are_rejected(self):
         for flag in ("--resolution 1080p", "--duration 5", "--watermark true", "--camerafixed true"):

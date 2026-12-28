@@ -9,7 +9,7 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 if COMFY_ROOT:
     import comfy.model_management
@@ -549,7 +549,7 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             inputs = {**info["input"]["required"], **info["input"].get("optional", {})}
             self.assertFalse(set(inputs) & {"api_key", "client", "omnihuman_client"})
         info = nodes.BytePlusOmniHuman.GET_NODE_INFO_V1()
-        partner = importlib.import_module("comfy_api_nodes.nodes_bytedance").ByteDanceTalkingAvatarNode
+        partner = partner_core("ByteDanceTalkingAvatarNode").ByteDanceTalkingAvatarNode
         core = partner.define_schema()
         self.assertTrue({core.display_name, *core.search_aliases} <= set(info["search_aliases"]))
         option = core.inputs[0].options[0]

@@ -30,6 +30,7 @@ from tests.support import (
     PLUGIN_ROOT,
     assert_matches_sdk,
     isolate_credentials,
+    partner_core,
     requires_comfyui,
 )
 
@@ -89,9 +90,14 @@ def option_inputs(node_cls, label):
     return option["inputs"]
 
 
+def seedance2_core():
+    # The parity checks and mutation tests need all four nodes from the same release.
+    return partner_core("ByteDance2ReferenceNodeV2", "ByteDance2DraftToFinalVideoNode")
+
+
 @contextmanager
 def core_enterprise_4k_schemas():
-    core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+    core = seedance2_core()
     node_classes = (
         core.ByteDance2TextToVideoNode,
         core.ByteDance2FirstLastFrameNode,
@@ -125,7 +131,7 @@ def core_enterprise_4k_schemas():
 
 @contextmanager
 def core_flash_schemas():
-    core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+    core = seedance2_core()
     schemas = {}
     with ExitStack() as patches:
         for node_cls in (
@@ -505,20 +511,24 @@ class SchemaTests(unittest.TestCase):
 
     def test_core_display_names_are_search_aliases(self):
         """Every mirrored node is findable by core's name, and those names are still core's."""
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-            core_llm = importlib.import_module("comfy_api_nodes.nodes_bytedance_llm")
-        except Exception as e:  # pragma: no cover - depends on the ComfyUI checkout
-            self.skipTest(f"core ByteDance nodes unavailable: {e}")
+        core = partner_core()
+        core_llm = importlib.import_module("comfy_api_nodes.nodes_bytedance_llm")
+        partners = partner_core("ByteDanceTalkingAvatarNode", "ByteDanceSeedTTS3Node")
         # ModelArk's 3D catalog lists Hyper3D and Hitem3D only.
         # https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-list#3d-generation
         unmirrored_ids = {"ByteDanceSeed3DImageToModel", "ByteDanceSeed3DImageToMesh"}
         core_names = set()
         current_names = set()
-        for extension in (core.ByteDanceExtension(), core_llm.ByteDanceLLMExtension()):
+        extensions = [core.ByteDanceExtension(), core_llm.ByteDanceLLMExtension()]
+        if partners is not core:
+            extensions.append(partners.ByteDanceExtension())
+        for extension in extensions:
             for node in asyncio.run(extension.get_node_list()):
                 schema = node.define_schema()
                 core_names.add(schema.display_name)
+                if partners is not core and schema.node_id == "ByteDanceImageReferenceNode":
+                    self.assertEqual(schema.display_name, "ByteDance Reference Images to Video")
+                    continue  # This retired 0.31 node has no current counterpart.
                 if not schema.is_deprecated and schema.node_id not in unmirrored_ids:
                     current_names.add(schema.display_name)
         ours = {}
@@ -561,7 +571,7 @@ class SchemaTests(unittest.TestCase):
                 self.assertTrue(names <= set(core_style.core_search_aliases(node_id)))
 
     def test_search_aliases_remain_valid_when_core_deprecates_a_node(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = partner_core()
         schema = core.ByteDanceTextToVideoNode.define_schema()
         schema.is_deprecated = True
         with mock.patch.object(core.ByteDanceTextToVideoNode, "define_schema", return_value=schema):
@@ -572,7 +582,7 @@ class SchemaTests(unittest.TestCase):
             self.test_matches_core_nodes()
 
     def test_matches_core_nodes_accepts_removed_enterprise_wording(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = seedance2_core()
         with core_enterprise_4k_schemas() as schemas:
             for node_cls, info in schemas.items():
                 if node_cls is core.ByteDance2DraftToFinalVideoNode:
@@ -607,7 +617,7 @@ class SchemaTests(unittest.TestCase):
                     inputs["required"][name][1][field] = value
                 with self.assertRaises(AssertionError):
                     self.test_matches_core_nodes()
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = seedance2_core()
         for name in REFERENCE_TAIL:
             for field, value in (
                 ("names", ["unexpected_1"]),
@@ -625,7 +635,7 @@ class SchemaTests(unittest.TestCase):
                 self.test_matches_core_nodes()
 
     def test_matches_core_nodes_rejects_other_reference_defaults_and_tooltips(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = seedance2_core()
         for name, field, value in (
             ("ratio", "default", "4:3"),
             ("ratio", "tooltip", "Changed ratio guidance"),
@@ -639,7 +649,7 @@ class SchemaTests(unittest.TestCase):
                     self.test_matches_core_nodes()
 
     def test_matches_core_nodes_rejects_other_generation_schema_changes(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = seedance2_core()
         cases = (
             ("Seedance 2.5", "prompt", "tooltip", "Changed prompt guidance"),
             ("Seedance 2.5", "resolution", "options", ["480p", "720p", "1080p", "8k"]),
@@ -657,7 +667,7 @@ class SchemaTests(unittest.TestCase):
                     self.test_matches_core_nodes()
 
     def test_matches_core_nodes_rejects_other_final_schema_changes(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = seedance2_core()
         for field, value in (
             ("options", ["1080p", "4k", "8k"]),
             ("default", "4k"),
@@ -676,16 +686,22 @@ class SchemaTests(unittest.TestCase):
                 self.test_matches_core_nodes()
 
     def test_matches_core_nodes(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-        except Exception as e:  # pragma: no cover - depends on the ComfyUI checkout
-            self.skipTest(f"core ByteDance nodes unavailable: {e}")
+        core = seedance2_core()
         pairs = [
             (nodes_seedance2.BytePlusSeedance2TextToVideo, core.ByteDance2TextToVideoNode),
             (nodes_seedance2.BytePlusSeedance2FirstLastFrame, core.ByteDance2FirstLastFrameNode),
             (nodes_seedance2.BytePlusSeedance2Reference, core.ByteDance2ReferenceNodeV2),
             (nodes_seedance2.BytePlusSeedanceDraftToFinal, core.ByteDance2DraftToFinalVideoNode),
         ]
+        native = partner_core()
+        early_nodes = set()
+        if native is not core:
+            # Keep all overlapping host comparisons alongside the complete Draft-era family.
+            extra = [(ours, getattr(native, cls.__name__)) for ours, cls in pairs if hasattr(native, cls.__name__)]
+            pairs += extra
+            if not hasattr(native, "ByteDance2ReferenceNodeV2"):
+                early_nodes = {cls for _, cls in extra}
+
         # Deliberate differences: mov output, our tooltips on inputs that accept more.
         allowed = {
             ("output_format", "options"),
@@ -704,6 +720,10 @@ class SchemaTests(unittest.TestCase):
                 b = {**b, "options": ["480p", "720p", "1080p"]}
             if where == "Seedance 2.5.resolution":
                 b = dict(b)
+                if core_cls in early_nodes:
+                    # ComfyUI 0.31 offered only the two smaller sizes before the 1080p/4k expansion.
+                    self.assertEqual(b["options"], ["480p", "720p"])
+                    b["options"] = ["480p", "720p", "1080p", "4k"]
                 if b.get("options") == ["480p", "720p", "1080p"]:
                     b["options"] = ["480p", "720p", "1080p", "4k"]
                 if b.get("tooltip") == ("Resolution of the output video. 4k is available to enterprise accounts only."):
@@ -818,8 +838,8 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(our_outputs["output_node"], core_info["output_node"], ours_cls.NODE_ID)
 
         for ours_cls, core_cls in (
-            (nodes_assets.BytePlusCreateImageAsset, core.ByteDanceCreateImageAsset),
-            (nodes_assets.BytePlusCreateVideoAsset, core.ByteDanceCreateVideoAsset),
+            (nodes_assets.BytePlusCreateImageAsset, native.ByteDanceCreateImageAsset),
+            (nodes_assets.BytePlusCreateVideoAsset, native.ByteDanceCreateVideoAsset),
         ):
             core_info = core_cls.GET_NODE_INFO_V1()
             info = ours_cls.GET_NODE_INFO_V1()
@@ -990,6 +1010,13 @@ class TextToVideoTests(_ExecutorHarness):
             values["output_format"] = "mp4"
         values.update(overrides)
         return values
+
+    async def test_linked_ratio_is_checked_for_each_text_model(self):
+        for label in MODEL_LABELS:
+            model = self.model(label, ratio="bad-ratio", resolution="480p" if "Draft" in label else "720p")
+            with self.subTest(model=label), self.assertRaisesRegex(nodes_shared.BytePlusException, "ratio"):
+                await self.run_node(self.T2V, model=model)
+        self.assertEqual(self.submitted, [])
 
     async def test_seedance25_request(self):
         result = await self.run_node(self.T2V, model=self.model(), seed=42, watermark=False)
@@ -1427,6 +1454,18 @@ class FirstLastFrameTests(_ExecutorHarness):
         self.assertEqual(data_uri_size(frames[1]["image_url"]["url"]), (1920, 1080))
         self.assertEqual(request["content"][0], {"type": "text", "text": "walk"})
 
+    async def test_local_frame_resizing_cannot_hide_a_bad_ratio(self):
+        frame = image(480, 320)
+        for label in ("Seedance 2.0", "Seedance 2.0 Fast", "Seedance 2.0 Mini"):
+            for ratio in ("5:4", ["16:9"]):
+                with (
+                    self.subTest(label=label, ratio=ratio),
+                    self.assertRaisesRegex(nodes_shared.BytePlusException, "ratio"),
+                ):
+                    model = self.model(label, ratio=ratio, resolution="480p")
+                    await self.run_node(self.FLF, model=model, seed=1, first_frame=frame)
+        self.assertEqual(self.submitted, [])
+
     async def test_adaptive_ratio_snaps_to_frame_aspect(self):
         self.assertEqual(nodes_seedance2.seedance2_target_dims("720p", "adaptive", image(600, 1000)), (720, 1280))
         self.assertEqual(nodes_seedance2.seedance2_target_dims("4k", "21:9", image(600, 600)), (5040, 2160))
@@ -1857,6 +1896,32 @@ class ReferenceTests(_ExecutorHarness):
                 return Response(status, headers)
 
         return Session, calls
+
+    async def test_reference_links_must_report_a_supported_video_container(self):
+        for suffix, mime in ((".webm", "Video/WebM"), (".avi", "video/x-msvideo"), ("", "video/x-matroska")):
+            url = f"https://bucket.example/clip{suffix}?signature=private"
+            session, _ = self._probe_session({("HEAD", url): (200, {"Content-Type": mime})})
+            with (
+                self.subTest(mime=mime),
+                mock.patch.object(core_style.aiohttp, "ClientSession", session),
+                mock.patch.object(core_style, "_host_is_public", mock.AsyncMock(return_value=True)),
+            ):
+                with self.assertRaisesRegex(nodes_shared.BytePlusException, "(?i)mp4.*mov") as error:
+                    await self.run_node(self.REF, model=self.model(reference_assets={"asset_1": url}), seed=1)
+                self.assertNotIn("private", str(error.exception))
+        self.assertEqual(self.submitted, [])
+
+    async def test_signed_video_links_keep_the_original_url_for_supported_types(self):
+        for suffix, mime in ((".webm", "Video/MP4; codecs=avc1"), ("", "video/quicktime"), (".bin", "video/x-m4v")):
+            url = f"https://bucket.example/clip{suffix}?signature=private"
+            session, _ = self._probe_session({("HEAD", url): (200, {"Content-Type": mime})})
+            with (
+                self.subTest(mime=mime),
+                mock.patch.object(core_style.aiohttp, "ClientSession", session),
+                mock.patch.object(core_style, "_host_is_public", mock.AsyncMock(return_value=True)),
+            ):
+                await self.run_node(self.REF, model=self.model(reference_assets={"asset_1": url}), seed=1)
+                self.assertEqual(self.submitted[-1]["content"][1]["video_url"]["url"], url)
 
     async def test_link_kind_falls_back_to_ranged_get(self):
         url = "https://bucket.example/obj?X-Signature=abc"

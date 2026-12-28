@@ -8,7 +8,7 @@ import struct
 import unittest
 from unittest import mock
 
-from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 if COMFY_ROOT:
     speech = importlib.import_module(f"{PACKAGE_NAME}.nodes.speech_api")
@@ -239,7 +239,7 @@ class SeedTTS3Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bool(srt), expected_srt)
 
     def test_shared_tts_controls_match_official_partner_node(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = partner_core("ByteDanceSeedTTS3Node")
         theirs = core.ByteDanceSeedTTS3Node.GET_NODE_INFO_V1()
         ours = self.nodes.BytePlusSeedTTS3.GET_NODE_INFO_V1()
         self.assertEqual(ours["output_node"], theirs["output_node"])

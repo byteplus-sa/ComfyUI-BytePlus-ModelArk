@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 
 def setUpModule():
@@ -102,7 +102,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("text_prompt", {item.id for item in translation.inputs})
 
     def test_shared_controls_and_output_types_match_official_audio_nodes(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = partner_core("ByteDanceSeedAudio15Node")
         ours = self.nodes.BytePlusSeedAudio15.define_schema()
         controls = {field.id: field for field in ours.inputs}
         translation = next(option for option in controls["mode"].options if option.key == "video translation")
