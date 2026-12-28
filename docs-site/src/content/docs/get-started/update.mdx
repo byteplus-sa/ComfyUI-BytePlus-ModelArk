@@ -16,6 +16,8 @@ Registry publication and security review are separate steps. A pending or flagge
 
 - The current source adds `project_name` for Seedance [asset lookups](../../concepts/reference-media/) and honors the [14-day window for new drafts](../../concepts/draft-mode/#task-id-validity). The v0.18.2 tag still checks drafts against a seven-day limit.
 - On ComfyUI 0.31 the updated editor sets the bit depth for [Image to UGC Video](../../templates/image-to-ugc-video/) automatically. With v0.18.2 or a direct API prompt on that core, set `CreateVideo.bit_depth` to the number `8`.
+- The current source gives each new Comfy.org upload a unique file name. This keeps earlier links pointing to the right clips, pictures and audio when you connect several files of the same type.
+- The current source supplies **Concatenate Video** on older hosts for [Seedance Video Extension](../../templates/seedance-video-extension/) and [Consistent Character Shots](../../templates/consistent-character-shots/). Match the dimensions and encoding across clips.
 - For [Seed Audio 1.5](../../nodes/seed-audio-1-5/) translation, the current source lets ModelArk detect the language and skips subtitle requests when you supply a custom SRT. With v0.18.2, leave `source_language` on `auto`.
 
 ## Seedance 2.6 Flash in v0.18.2

@@ -47,6 +47,7 @@ The node needs your separate Seed Speech API key (Singapore region only), and ev
 ## Limits and tips
 
 - `seed-tts-2.0` accepts only the sample rates 24000, 16000 and 8000. The node stops with an error for the others.
+- For `seed-tts-1.0`, copy an ID from the [TTS 1.0 voice list](https://docs.byteplus.com/en/docs/byteplusvoice/voicelist) into `custom_speaker_id`. For English, try `en_female_candice_emo_v2_mars_bigtts` if your key has access. The preset menu contains TTS 2.0 voices.
 - `context_text` works only with `seed-tts-2.0`, and `tone_fidelity` only with `seed-icl-2.0` (same language as the training audio).
 - Timestamps are available for Chinese and English. Cached audio (`use_cache`, identical text within the last hour) comes without timestamps.
 - A voice supports specific languages. If the service says the voice is not available, check that the model matches the voice: TTS 2.0 voices need `seed-tts-2.0`, cloned voices need `seed-icl-*`.
@@ -59,7 +60,7 @@ The node needs your separate Seed Speech API key (Singapore region only), and ev
 |---|---|
 | `[BytePlus] No Seed Speech API key is set. Add it in Settings > BytePlus …` | Add the Seed Speech key in **Settings → BytePlus**. See [API keys](../../get-started/api-keys/). |
 | `[BytePlus] … needs custom_speaker_id: the voice list only holds TTS 2.0 voices.` | You picked `seed-tts-1.0` or a `seed-icl-*` model. Fill `custom_speaker_id`, or switch to `seed-tts-2.0`. |
-| `… The voice is not available for this key or model. Check the speaker ID …` | Check the speaker ID and that the model fits it. TTS 2.0 voices need `seed-tts-2.0`, cloned voices `seed-icl-*`. |
+| `… The voice is not available for this key or model. …` | Check the speaker ID and your access. Use `seed-tts-2.0` for a preset or `seed-icl-*` for a clone. |
 | `[BytePlus] seed-tts-2.0 supports the sample rates 24000, 16000 and 8000 Hz.` | Set `sample_rate` to 24000, 16000 or 8000. |
 | `… The text is longer than the model accepts.` | Split the text into shorter parts and run the node once per part. |
 

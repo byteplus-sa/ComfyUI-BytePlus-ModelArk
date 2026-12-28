@@ -79,6 +79,11 @@ python3 -m unittest tests.test_workflow_templates tests.test_agent_files tests.t
 # ComfyUI's requirements and this pack's requirements)
 COMFYUI_ROOT=/path/to/ComfyUI /path/to/python -m unittest discover -s tests -t .
 
+# For older releases missing partner schemas or crop support, also point to a trusted
+# ComfyUI v0.50.0 checkout. The tests import code from this second checkout.
+COMFYUI_ROOT=/path/to/older-ComfyUI COMFYUI_PARITY_ROOT=/path/to/ComfyUI-v0.50.0 \
+  /path/to/python -m unittest discover -s tests -t .
+
 # Lint (ruff settings are in pyproject.toml; nothing to install with uv)
 uvx ruff@0.17.1 check .
 uvx ruff@0.17.1 format --check .
@@ -126,7 +131,9 @@ Tests use stdlib `unittest` (pytest is not a dependency). `test_model_updates` f
 
 ## Gotchas
 
-- ComfyUI 0.31 requires numeric `CreateVideo.bit_depth`. The frontend converts `auto` to `8` only for the Image to UGC Video voiceover wiring with the original `auto`, `sRGB`, `none` settings and an unlinked bit depth. Raw API prompts bypass this hook and need the number `8`. Keep the shipped graph unchanged. Consistent Character Shots and Seedance Video Extension require `ConcatenateVideo`, absent on 0.31 and present on 0.36 and 0.50.
+- ComfyUI 0.31 requires numeric `CreateVideo.bit_depth`. The frontend converts `auto` to `8` only for the Image to UGC Video voiceover wiring with the original `auto`, `sRGB`, `none` settings and an unlinked bit depth. Raw API prompts bypass this hook and need the number `8`. Keep the shipped graph unchanged.
+- Consistent Character Shots and Seedance Video Extension use the upstream ID `ConcatenateVideo`. On older hosts without `VideoFromList`, `nodes/video_compat.py` supplies that ID only if the registry lacks it. Keep matching video packets, preserve audio timing relative to each clip and fail explicitly on incompatible codecs or dimensions.
+- Comfy.org can replace the bytes at a repeated object name, even when each upload returns a different signed URL. Allocate a fresh object name on every upload cache miss. Test earlier links again after uploading later inputs.
 - Seedance `edit` duration is provider-determined. One edit returned 89 frames from 97 input frames at 24 fps. Do not assume frame counts match.
 
 - Seedream parity for v0.12.0 follows ComfyUI 0.45.4 shared 5.5 controls and fixed presets while keeping Pro first, BytePlus limits, 5.5 adaptive 2K/PNG/auto defaults and local-only seed behavior. New 5.5 layer-separation nodes default to cropped layers; Pro/Flash remain full canvas and explicit saved crop settings still win. Reload and inspect saved 5.5 widgets and fixed-size selections before billing. Old and new core search names are retained.

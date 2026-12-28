@@ -449,7 +449,9 @@ Seedance draft task IDs created at or after 10:00 on October 28, 2026 (UTC+8) ar
 
 Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** in ComfyUI or browse [the workflow files](./example_workflows). **2.6 Model Updates** combines Seedream, Seedance 2.6 and the LLM. **Image to Video - Seedance 2.6 and 2.0** starts with 2.6 and leaves the 2.0 comparison disabled. Use **Image to Draft to 1080p** for a 2.5 Draft preview.
 
-**ComfyUI 0.31.** The editor adapts **Image to UGC Video** automatically. If you submit the workflow directly to the API, set `CreateVideo` input `bit_depth` to the number `8`. **Consistent Character Shots** and **Seedance Video Extension** need the built-in **Concatenate Video** node, which is absent in 0.31. Use a version that includes it, such as 0.36 or 0.50.
+**ComfyUI 0.31.** The editor adapts **Image to UGC Video** automatically. If you submit the workflow directly to the API, set `CreateVideo` input `bit_depth` to the number `8`.
+
+**Joining clips on older hosts.** The current source supplies **Concatenate Video** for **Consistent Character Shots** and **Seedance Video Extension** when an older host lacks the node. Use matching dimensions and compatible encodings across clips. The pack keeps the built-in node on newer hosts. If you use the v0.18.2 package, choose a ComfyUI version with the built-in node, such as 0.36 or 0.50.
 
 | Template | What it does |
 |---|---|
