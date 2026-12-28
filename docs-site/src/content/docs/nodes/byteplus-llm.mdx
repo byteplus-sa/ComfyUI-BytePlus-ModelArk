@@ -61,6 +61,7 @@ Use it to describe pictures, write or rewrite prompts for other nodes, or answer
 |---|---|
 | `[BytePlus] No BytePlus API key is set. Add it in Settings > BytePlus …` | Add the key in **Settings → BytePlus**. See [API keys](../../get-started/api-keys/). |
 | `[BytePlus] prompt is empty.` | Write a prompt. |
+| `[BytePlus] ModelArk did not complete this response. …` | A partial answer may have appeared in the console. The node stops before sending it downstream or using it as conversation history. Check the request in ModelArk before requeuing, since a new request can incur another charge. |
 | `[BytePlus] Up to 4 videos are supported per request; … are connected.` | Disconnect videos until four or fewer remain. The same limit applies to images (20) and audio clips (4). |
 | `[BytePlus] The audio clips total … minutes; ModelArk accepts at most 120 minutes of audio per request.` | Shorten or remove audio clips. |
 | `[BytePlus] The model refused to respond: …` | Rephrase the prompt or change the media. The message includes the reason the model gave. |

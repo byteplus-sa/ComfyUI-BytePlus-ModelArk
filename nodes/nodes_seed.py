@@ -44,6 +44,7 @@ from .nodes_shared import (
     upload_file_to_ark,
     workflow_client_id,
     is_local_single_user,
+    is_resource_id,
 )
 
 FILE_EXPIRE_MIN_SECONDS = 86400
@@ -318,7 +319,7 @@ def build_seed_payload(
     return payload
 
 
-def response_text(response):
+def response_text(response, *, separator="\n"):
     """Text of all assistant output_text blocks; API errors and refusals raise."""
     if not isinstance(response, dict):
         return ""
@@ -327,6 +328,14 @@ def response_text(response):
         code = error.get("code") if isinstance(error, dict) else ""
         message = error.get("message") if isinstance(error, dict) else str(error)
         raise BytePlusException(get_text("seed_llm_api_error", code=code or "-", message=message or ""))
+    details = response.get("incomplete_details") or {}
+    if (
+        response.get("status") not in (None, "completed", "completed (stream)")
+        or not isinstance(details, dict)
+        or details.get("reason")
+        or details.get("content_filter")
+    ):
+        raise BytePlusException(get_text("seed_llm_incomplete"))
     output = response.get("output")
     if not isinstance(output, list):
         return ""
@@ -336,6 +345,8 @@ def response_text(response):
             continue
         if item.get("type") != "message" and item.get("role") != "assistant":
             continue
+        if item.get("status") not in (None, "completed"):
+            raise BytePlusException(get_text("seed_llm_incomplete"))
         for block in item.get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -343,7 +354,7 @@ def response_text(response):
                 chunks.append(block["text"])
             elif block.get("type") == "refusal" and block.get("refusal"):
                 raise BytePlusException(get_text("seed_llm_refusal", refusal=block["refusal"]))
-    return "\n".join(chunks)
+    return separator.join(chunks)
 
 
 class BytePlusSeed(comfy_io.ComfyNode):
@@ -511,8 +522,10 @@ class BytePlusSeed(comfy_io.ComfyNode):
             try:
                 response = json.loads(raw_json)
             except ValueError:
-                response = {}
-            response_text(response)  # raises on API errors and refusals
+                raise BytePlusException(get_text("seed_llm_incomplete")) from None
+            # Lifecycle completion carries the authoritative text, even if a
+            # delta was missing. Preserve the stream's exact block boundaries.
+            text = response_text(response, separator="") or text
         else:
             task_id = await executor.create_response_task(payload)
             response = await executor.poll_response_result(task_id)
@@ -522,11 +535,15 @@ class BytePlusSeed(comfy_io.ComfyNode):
         if not text:
             raise BytePlusException(get_text("seed_llm_empty_response"))
 
-        if conversation and turns > 1 and isinstance(response, dict) and response.get("id"):
+        response_id = response.get("id") if isinstance(response, dict) else None
+        if response_id is not None and not is_resource_id(response_id, client):
+            raise BytePlusException(get_text("seed_llm_invalid_id"))
+        if conversation and turns > 1:
             SEED_LAST_RESPONSES.pop(conversation, None)
-            SEED_LAST_RESPONSES[conversation] = {"id": response["id"], "owner": owner, "turn": turn}
-            while len(SEED_LAST_RESPONSES) > SEED_LAST_RESPONSES_MAX:
-                SEED_LAST_RESPONSES.pop(next(iter(SEED_LAST_RESPONSES)))
+            if response_id:
+                SEED_LAST_RESPONSES[conversation] = {"id": response_id, "owner": owner, "turn": turn}
+                while len(SEED_LAST_RESPONSES) > SEED_LAST_RESPONSES_MAX:
+                    SEED_LAST_RESPONSES.pop(next(iter(SEED_LAST_RESPONSES)))
 
         return comfy_io.NodeOutput(text, raw_json)
 

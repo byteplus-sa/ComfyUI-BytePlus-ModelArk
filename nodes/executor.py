@@ -1140,7 +1140,7 @@ class BytePlusVisualExecutor:
         try:
             response = await call_billed_interruptible(self.ark_client.responses.create, **payload)
 
-            task_id = getattr(response, "id", "N/A")
+            task_id = submitted_task_id(response, self.client) or "N/A"
             self._results_cache[task_id] = response
 
             log_msg("visual_task_complete", id=task_id)
@@ -1203,17 +1203,17 @@ class BytePlusVisualExecutor:
 
         def _run_stream():
             nonlocal final_json
+            stream = None
+            lifecycle = text_done = False
             try:
                 stream = call_billed(self.ark_client.responses.create, _stop=stop, **payload)
 
                 for event in stream:
                     if stop.is_set():
-                        close = getattr(stream, "close", None)
-                        if callable(close):
-                            close()
-                        break
+                        return
                     if isinstance(event, ResponseTextDeltaEvent):
                         if event.delta:
+                            text_done = False
                             _print_chunk(event.delta)
                             output_chunks.append(event.delta)
                     elif isinstance(event, ResponseReasoningSummaryTextDeltaEvent) or (
@@ -1222,19 +1222,43 @@ class BytePlusVisualExecutor:
                         if event.delta:
                             _print_chunk(event.delta)
                     elif isinstance(event, ResponseTextDoneEvent):
+                        text_done = True
                         if not is_single_node and line_chunks:
                             _flush_line()
                         elif is_single_node:
                             print("")
-
-                    if isinstance(event, ResponseCompletedEvent):
+                    elif isinstance(event, ResponseCompletedEvent):
                         if hasattr(event.response, "model_dump"):
                             final_json = event.response.model_dump()
                         else:
                             final_json = event.response.dict()
+                        # Do not turn a completed, billed result into a failure
+                        # by reading past it on a connection that can still reset.
+                        break
+                    else:
+                        kind = getattr(event, "type", None)
+                        if kind in ("error", "response.failed", "response.incomplete"):
+                            raise BytePlusException(get_text("seed_llm_incomplete"))
+                        if kind in ("response.created", "response.in_progress"):
+                            lifecycle = True
 
+                # A text block may finish before the response fails. Only accept
+                # text.done alone from streams without response lifecycle events.
+                if not final_json and (lifecycle or not text_done):
+                    raise BytePlusException(get_text("seed_llm_incomplete"))
+            except (BytePlusException, comfy.model_management.InterruptProcessingException):
+                raise
             except Exception as e:
                 raise _visual_error(task_short_id, e) from e
+            finally:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except comfy.model_management.InterruptProcessingException:
+                        raise
+                    except Exception as error:
+                        log_msg("seed_llm_close_failed", e=type(error).__name__)
 
         try:
             await wait_interruptible(asyncio.to_thread(_run_stream))

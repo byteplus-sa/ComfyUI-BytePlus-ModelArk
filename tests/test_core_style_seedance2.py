@@ -1320,6 +1320,12 @@ class TextToVideoTests(_ExecutorHarness):
         for response in (None, "", "not JSON", "null", '{"error":"All tasks failed"}', '[null, {}, {"id":null}]'):
             with self.subTest(response=response):
                 self.assertEqual(nodes_seedance2.task_ids_from_response(response), "")
+        for invalid in ("a\nb", "a,b", "../a", 3, True, {"id": "a"}, ["a"]):
+            for data in ({"task_ids": ["first", invalid, "last"]}, [{"id": "first"}, {"id": invalid}, {"id": "last"}]):
+                with self.subTest(data=data):
+                    self.assertEqual(nodes_seedance2.task_ids_from_response(json.dumps(data)), "first\nlast")
+        for value in (3, True, "a", {"a": 1}):
+            self.assertEqual(nodes_seedance2.task_ids_from_response(json.dumps({"task_ids": value})), "")
 
     async def test_blocking_run_outputs_successful_task_ids(self):
         tasks = {}

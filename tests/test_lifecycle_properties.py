@@ -1064,6 +1064,39 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
                         picture.convert("RGB").save(expected, format="JPEG", quality=95)
                         self.assertEqual(Path(path).read_bytes(), expected.getvalue())
 
+    async def test_partial_llm_text_cannot_mask_a_stream_failure(self):
+        class Delta:
+            delta = "partial"
+
+        class Done:
+            pass
+
+        client = video_client(FakeVideoTasks())
+        visual = executor.BytePlusVisualExecutor(client)
+        for signal, done in itertools.product((None, "error", "response.failed", "response.incomplete"), (True, False)):
+            events = [SimpleNamespace(type="response.created"), Delta()]
+            if done:
+                events.append(Done())
+            if signal:
+                events.append(SimpleNamespace(type=signal, message="private detail"))
+            stream = mock.MagicMock()
+            stream.__iter__.return_value = iter(events)
+            if done:
+                stream.close.side_effect = OSError("private detail")
+            create = mock.Mock(return_value=stream)
+            client.ark.responses = SimpleNamespace(create=create)
+            with (
+                self.subTest(signal=signal, done=done),
+                mock.patch.object(executor, "ResponseTextDeltaEvent", Delta),
+                mock.patch.object(executor, "ResponseTextDoneEvent", Done),
+                mock.patch.object(executor, "print", create=True),
+            ):
+                with self.assertRaises(nodes_shared.BytePlusException) as caught:
+                    await visual.stream_response_task({})
+                self.assertNotIn("private detail", str(caught.exception))
+                create.assert_called_once()
+                stream.close.assert_called_once()
+
     async def test_visual_text_is_independent_of_stream_chunking(self):
         class Delta:
             def __init__(self, text):

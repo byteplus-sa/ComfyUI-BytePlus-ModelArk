@@ -380,12 +380,14 @@ def task_ids_from_response(response_text):
     except (TypeError, ValueError):
         return ""
     if isinstance(data, dict):
-        ids = data.get("task_ids") or []
+        ids = data.get("task_ids")
+        if not isinstance(ids, list):
+            return ""
     elif isinstance(data, list):
         ids = [item.get("id") for item in data if isinstance(item, dict)]
     else:
-        ids = []
-    return "\n".join(str(task_id) for task_id in ids if task_id)
+        return ""
+    return "\n".join(task_id for task_id in ids if is_resource_id(task_id))
 
 
 def build_seedance2_request_params(model, label, ratio, watermark, *, reference_mode=False):

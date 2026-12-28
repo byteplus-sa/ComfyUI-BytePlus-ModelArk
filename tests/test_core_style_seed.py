@@ -765,6 +765,57 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(BytePlusException, r"^\[BytePlus\] "):
                     await self.run_node(client)
 
+    async def test_only_complete_answers_can_continue_a_conversation(self):
+        for details in ({"reason": "max_output_tokens"}, {"content_filter": {"type": "filtered"}}):
+            client, responses = self.client(reply("Partial.", status=None, incomplete_details=details))
+            with self.subTest(details=details), self.assertRaises(BytePlusException):
+                await self.run_node(client, turns=2)
+            self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
+        for status in ("failed", "incomplete", "in_progress"):
+            for item in (False, True):
+                data = reply("Partial text.", "resp-partial", status="completed")
+                (data["output"][-1] if item else data)["status"] = status
+                client, responses = self.client(data)
+                with self.subTest(status=status, item=item):
+                    with self.assertRaises(BytePlusException):
+                        await self.run_node(client, turns=2)
+                    self.assertEqual(len(responses.calls), 1)
+                    self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
+
+    async def test_completed_stream_preserves_full_text_despite_missing_deltas_or_a_late_reset(self):
+        class Completed:
+            response = SimpleNamespace(model_dump=lambda: reply("Finished.", status="completed"))
+
+        def stream():
+            yield Completed()
+            raise ConnectionResetError("after completion")
+
+        client, responses = self.client()
+        responses.create = mock.Mock(return_value=stream())
+        with mock.patch(f"{PACKAGE_NAME}.nodes.executor.ResponseCompletedEvent", Completed):
+            text, raw = await self.run_node(client, stream=True)
+        self.assertEqual(text, "Finished.")
+        self.assertEqual(nodes_seed.response_text(json.loads(raw)), text)
+        responses.create.assert_called_once()
+
+    async def test_missing_response_id_cannot_replay_an_older_answer(self):
+        client, responses = self.client(reply("First."), reply("Second.", None), reply("Third."))
+        for expected in ("First.", "Second.", "Third."):
+            text, _ = await self.run_node(client, turns=3)
+            self.assertEqual(text, expected)
+        self.assertEqual([q.get("previous_response_id") for q in responses.calls], [None, "resp-1", None])
+
+    async def test_bad_response_ids_cannot_be_logged_or_reused(self):
+        for value in ("ark-key", "bad\nid", "https://example.invalid/result", ["nested"]):
+            client, responses = self.client(reply("Text.", value))
+            with self.subTest(value=value), mock.patch(f"{PACKAGE_NAME}.nodes.executor.log_msg") as messages:
+                with self.assertRaises(BytePlusException) as caught:
+                    await self.run_node(client, turns=2)
+                self.assertEqual(len(responses.calls), 1)
+                self.assertNotIn(str(value), str(caught.exception))
+                self.assertNotIn(str(value), str(messages.call_args_list))
+                self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
+
     async def test_stream_uses_executor_stream(self):
         payloads = []
 
