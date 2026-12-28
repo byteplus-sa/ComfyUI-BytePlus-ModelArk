@@ -173,11 +173,20 @@ function onRendererChanged() {
     }, 150);
 }
 
-// Core 0.31 reads bit_depth as an integer. The UGC template's later
-// auto/sRGB setting means 8-bit. Leave other CreateVideo graphs alone.
-let integerVideoDepth = false;
+// CreateVideo changed its widget types and order. Use the host's accepted
+// equivalent for the original UGC voiceover, without touching other graphs.
+let voiceoverFix;
 
-function restoreVoiceoverDepth(graph) {
+function voiceoverSetting(inputs) {
+    if (inputs?.bit_depth?.[0] === "INT") return { name: "bit_depth", index: 1, value: 8 };
+    const chroma = inputs?.chroma_subsampling;
+    const options = Array.isArray(chroma?.[0]) ? chroma[0] : chroma?.[1]?.options;
+    if (Array.isArray(options) && options.includes("auto") && !options.includes("none")) {
+        return { name: "chroma_subsampling", index: 3, value: "auto" };
+    }
+}
+
+function restoreVoiceoverSetting(graph, { name, index, value }) {
     const videos = graph?.nodes?.filter(({ type, widgets_values: values }) =>
         type === "CreateVideo" && values?.[1] === "auto" && values[2] === "sRGB" && values[3] === "none");
     if (!videos?.length) return;
@@ -193,8 +202,8 @@ function restoreVoiceoverDepth(graph) {
         if (frames?.type === "GetVideoComponents" && frames === source(video, "fps") &&
             source(frames, "video")?.type === "BytePlusSeedance2Reference" &&
             source(video, "audio")?.type === "BytePlusSeedTTS" &&
-            !video.inputs.some(input => input.name === "bit_depth" && input.link != null)) {
-            video.widgets_values[1] = 8;
+            !video.inputs.some(input => input.name === name && input.link != null)) {
+            video.widgets_values[index] = value;
         }
     }
 }
@@ -203,12 +212,12 @@ app.registerExtension({
     name: "ComfyUI.BytePlus.DynamicWidgets",
 
     beforeRegisterNodeDef(_nodeType, data) {
-        if (data.name === "CreateVideo") integerVideoDepth = data.input?.optional?.bit_depth?.[0] === "INT";
+        if (data.name === "CreateVideo") voiceoverFix = voiceoverSetting(data.input?.optional);
     },
 
     beforeConfigureGraph(graphData) {
         migrateMediaInputs(graphData);
-        if (integerVideoDepth) restoreVoiceoverDepth(graphData);
+        if (voiceoverFix) restoreVoiceoverSetting(graphData, voiceoverFix);
     },
 
     async setup() {

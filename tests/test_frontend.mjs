@@ -334,3 +334,37 @@ test("the UGC voiceover uses 8-bit only on cores requiring an integer", () => {
         }
     }
 });
+
+test("the UGC voiceover maps an unlinked none to auto only on hosts that require it", () => {
+    const template = new URL("../example_workflows/Image to UGC Video.json", import.meta.url);
+    const original = JSON.parse(readFileSync(template, "utf8"));
+    const video = graph => graph.nodes.find(node => node.type === "CreateVideo");
+    const modes = ["auto", "444", "422", "420"];
+    for (const [chroma, needsAuto] of [
+        [["COMBO", { options: modes }], true],
+        [[modes, { default: "auto" }], true],
+        [["COMBO", { options: [...modes, "none"] }], false],
+        [["COMBO", { options: ["420", "444"] }], false],
+        [undefined, false],
+    ]) {
+        const optional = { bit_depth: ["COMBO", { options: ["auto", 8, 10] }], chroma_subsampling: chroma };
+        dynamic.beforeRegisterNodeDef(null, { name: "CreateVideo", input: { optional } });
+        for (const change of [
+            null,
+            graph => { video(graph).widgets_values[3] = "444"; },
+            graph => { video(graph).widgets_values[2] = "HDR"; },
+            graph => { video(graph).inputs.push({ name: "chroma_subsampling", link: 30 }); },
+            graph => { video(graph).inputs.find(i => i.name === "images").link = null; },
+            graph => { graph.nodes.find(n => n.type === "BytePlusSeedTTS").type = "LoadAudio"; },
+        ]) {
+            const graph = structuredClone(original);
+            change?.(graph);
+            const expected = structuredClone(video(graph));
+            if (needsAuto && !change) expected.widgets_values[3] = "auto";
+            dynamic.beforeConfigureGraph(graph);
+            dynamic.beforeConfigureGraph(graph);
+            assert.deepEqual(video(graph), expected);
+            assert.deepEqual(graph.links, original.links);
+        }
+    }
+});
