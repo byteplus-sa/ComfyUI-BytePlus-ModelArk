@@ -46,12 +46,12 @@ Use your separate Seed Speech API key for Singapore. You can train a purchased v
 
 ## Limits and tips
 
-- Each voice slot can be trained 15 times. Every run with changed inputs trains again and uses one of them (see the tooltip of `speaker_id`).
-- Training can return a ready voice immediately. Otherwise the node checks its status every 2 seconds and stops with an error after 600 seconds of waiting.
+- A slot allows up to 15 training attempts. An activated postpaid voice cannot be retrained, even if an earlier result showed attempts remaining. Use its saved ID directly in TTS.
+- Training can return a ready voice immediately. Otherwise the node checks every 2 seconds for up to 600 seconds. After transient errors on a postpaid lookup, it spaces the five status attempts 20 seconds apart. A status retry never sends the training clip again.
 - The voice is ready when the status is 2 (success) or 4 (active).
 - To preview a postpaid voice before committing to a slot, connect only `demo_audio` to **Preview Audio** and disconnect the TTS branch. The first regular TTS call [activates the slot and fixes the voice](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication). [Synthesis charges](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplicationbilling) may also apply.
 - Turn on `disable_volume_normalization` only if you want the loudness of the clip kept. According to its tooltip, this gives a closer match.
-- Training can continue after an interrupt or timeout. Check the voice in the Seed Speech console before retrying. Running the node again can start another training request.
+- Training can continue after an interrupt or timeout. Check a custom ID with [get_voice](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication-v3-voice-status-query) or a purchased slot in the Seed Speech console before running the node again.
 
 ## Common errors
 

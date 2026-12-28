@@ -337,7 +337,7 @@ Needs Dreamina Seedance Advanced Creation Rights and IAM AK/SK. See [Private Ass
 **Seed Voice Clone** (Voice Replication 2.0)
 - Trains into a voice slot (`S_…`, bought in the Seed Speech console) or a postpaid custom voice ID, waits until it's ready, and outputs `speaker_id`, a demo clip and `status_json`. The current source omits demo links and audio data from the status. In v0.18.2, nested demo links can remain in the JSON. If the service returns no demo, the node supplies half a second of silence.
 - Use the `speaker_id` with TTS model `seed-icl-2.0` (`custom_speaker_id`) or in a Seed Audio reference slot.
-- Each slot can be trained 15 times. **The first TTS call with the voice starts the slot's billing.**
+- **The first regular TTS call activates a postpaid slot, incurs the slot fee and permanently fixes the voice.** To review the demo first, disconnect the TTS branch and preview only `demo_audio`. Save the speaker ID for [later synthesis](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication).
 
 ### 3D generation (ModelArk)
 

@@ -1604,6 +1604,23 @@ class SeedTTSTests(SpeechTestBase):
         self.assertIn("00:00:00,100 --> 00:00:00,400\nHi", srt)
         self.assertEqual(json.loads(subtitles)["segments"][0]["start_ms"], 100)
 
+    async def test_cloned_speakers_keep_their_generation_and_timestamp_format(self):
+        stream = self._stream({"code": 0, "data": "AAAA"}, {"code": 20000000})
+        for model, speaker, timestamp in (
+            ("seed-icl-1.0", "S_fixture", "enable_timestamp"),
+            ("seed-icl-2.0", "Narrator01", "enable_subtitle"),
+        ):
+            with self.subTest(model=model):
+                service = self.serve((200, {}, stream))
+                await self._run(model=model, custom_speaker_id=speaker, enable_subtitle=True)
+                (call,) = service.calls
+                self.assertTrue(call.url.endswith("/tts/unidirectional"))
+                self.assertEqual(call.headers["X-Api-Resource-Id"], model)
+                params = call.body["req_params"]
+                self.assertEqual(params["speaker"], speaker)
+                options = params["audio_params"]
+                self.assertEqual({k for k in ("enable_timestamp", "enable_subtitle") if options.get(k)}, {timestamp})
+
     async def test_voice_rules(self):
         fake = self.serve((200, {}, self._stream({"code": 0, "data": "AAAA"}, {"code": 20000000})))
         await self._run(model="seed-icl-2.0", custom_speaker_id="S_abc123", sample_rate="48000")
@@ -2346,6 +2363,28 @@ class SeedVoiceCloneTests(SpeechTestBase):
             await self._run()
         self.assertEqual([call.url.rsplit("/", 1)[1] for call in fake.calls], ["voice_clone", "get_voice"])
 
+    async def test_training_deadline_cancels_an_in_flight_status_lookup(self):
+        calls = []
+        stopped = asyncio.Event()
+
+        async def send(method, url, headers, body, timeout):
+            calls.append(url.rsplit("/", 1)[-1])
+            if calls == ["voice_clone"]:
+                return self.api.SpeechResponse(200, {}, b'{"status":1}')
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with (
+            mock.patch.object(self.nodes, "SEED_VOICE_TRAINING_TIMEOUT_SECONDS", 0.1),
+            mock.patch.object(self.api, "_send", send),
+            self.assertRaisesRegex(nodes_shared.BytePlusException, "get_voice"),
+        ):
+            await asyncio.wait_for(self._run(speaker_id="Narrator01"), timeout=3)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(calls, ["voice_clone", "get_voice"])
+
     async def test_training_failure_and_error_codes(self):
         self.serve(
             (200, {}, {"code": 0, "status": 1}),
@@ -2357,6 +2396,49 @@ class SeedVoiceCloneTests(SpeechTestBase):
         self.assertNotIn("private voice transcript", str(caught.exception))
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "no training attempts left"):
             await self._run()
+
+    async def test_postpaid_status_can_lag_training_without_resubmission(self):
+        # A newly registered custom ID returned HTTP 500 for nearly a minute.
+        http = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
+        speaker = "Narrator01"
+        ids = {"speaker_id": "custom_speaker_id", "custom_speaker_id": speaker}
+
+        async def check(ready_after):
+            elapsed = 0
+            requests = []
+
+            async def advance(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            async def send(method, url, headers, body, timeout):
+                requests.append(url.rsplit("/", 1)[-1])
+                if requests == ["voice_clone"]:
+                    return self.api.SpeechResponse(200, {}, b'{"status":1}')
+                self.assertEqual((method, requests[-1], body), ("POST", "get_voice", ids))
+                if ready_after is None or elapsed < ready_after:
+                    return self.api.SpeechResponse(500, {}, b'{"code":55000000}')
+                return self.api.SpeechResponse(200, {}, b'{"speaker_id":"Narrator01","status":2}')
+
+            with (
+                mock.patch.object(self.nodes, "SEED_VOICE_POLL_SECONDS", 2),
+                mock.patch.object(self.nodes, "sleep_interruptible", advance),
+                mock.patch.object(http, "sleep_interruptible", advance),
+                mock.patch.object(self.api, "_send", send),
+            ):
+                call = self._run(speaker_id=speaker)
+                if ready_after is None:
+                    with self.assertRaises(nodes_shared.BytePlusException):
+                        await call
+                    self.assertEqual(len(requests), 1 + self.api.SPEECH_POLL_MAX_ERRORS)
+                else:
+                    self.assertEqual((await call).result[0], speaker)
+                self.assertEqual(requests.count("voice_clone"), 1)
+                self.assertLess(elapsed, self.nodes.SEED_VOICE_TRAINING_TIMEOUT_SECONDS)
+
+        for ready_after in (0, 10, 53, 80, None):
+            with self.subTest(ready_after=ready_after):
+                await check(ready_after)
 
     async def test_transient_voice_status_failures_retry_the_lookup_never_the_training(self):
         # A paid upload can acknowledge training before it reports a status.

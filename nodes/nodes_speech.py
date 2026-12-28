@@ -60,6 +60,7 @@ from .constants import (
     SEED_VOICE_CLONE_LANGUAGES,
     SEED_VOICE_CLONE_MAX_BYTES,
     SEED_VOICE_CLONE_PATH,
+    SEED_VOICE_CUSTOM_RETRY_SECONDS,
     SEED_VOICE_FAILED_STATUS,
     SEED_VOICE_NOT_FOUND_STATUS,
     SEED_VOICE_POLL_SECONDS,
@@ -1762,8 +1763,8 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
                     "speaker_id",
                     default="",
                     tooltip=(
-                        "Voice slot ID (S_...) bought in the Seed Speech console, or your own postpaid custom "
-                        "voice ID. Each slot can be trained 15 times; every run with changed inputs trains again."
+                        "Enter a purchased voice slot (S_...) or a postpaid custom ID. The first regular TTS call "
+                        "charges for a postpaid slot and permanently locks its voice. Preview demo_audio alone first."
                     ),
                 ),
                 comfy_io.Combo.Input(
@@ -1831,6 +1832,9 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
         response = await speech_post(speech_client, SEED_VOICE_CLONE_PATH, body, operation=operation)
         result = _voice_result(operation, response, ids)
         log_msg("voice_clone_started", speaker=speaker)
+        retry_seconds = SEED_VOICE_CUSTOM_RETRY_SECONDS if "custom_speaker_id" in ids else SEED_VOICE_POLL_SECONDS
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + SEED_VOICE_TRAINING_TIMEOUT_SECONDS
         waited = 0
         while True:
             # A submission can acknowledge the request without a status. A poll must report one.
@@ -1851,15 +1855,22 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
                 raise BytePlusException(get_text("voice_clone_not_found", speaker=speaker))
             if status not in (SEED_VOICE_NOT_FOUND_STATUS, 1):
                 raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
-            if waited >= SEED_VOICE_TRAINING_TIMEOUT_SECONDS:
+            try:
+                if waited >= SEED_VOICE_TRAINING_TIMEOUT_SECONDS or clock() >= deadline:
+                    raise asyncio.TimeoutError
+                await sleep_interruptible(min(SEED_VOICE_POLL_SECONDS, deadline - clock()))
+                # Count network delays and transient retries against the same training deadline.
+                response = await asyncio.wait_for(
+                    speech_poll(
+                        speech_client, SEED_VOICE_STATUS_PATH, ids, operation=operation, poll_seconds=retry_seconds
+                    ),
+                    timeout=deadline - clock(),
+                )
+            except asyncio.TimeoutError:
                 raise BytePlusException(
                     get_text("voice_clone_timeout", speaker=speaker, seconds=SEED_VOICE_TRAINING_TIMEOUT_SECONDS)
-                )
-            await sleep_interruptible(SEED_VOICE_POLL_SECONDS)
+                ) from None
             waited += max(SEED_VOICE_POLL_SECONDS, 1)
-            response = await speech_poll(
-                speech_client, SEED_VOICE_STATUS_PATH, ids, operation=operation, poll_seconds=SEED_VOICE_POLL_SECONDS
-            )
             result = _voice_result(operation, response, ids)
         log_msg("voice_clone_ready", speaker=speaker, status=status)
 

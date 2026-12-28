@@ -235,6 +235,9 @@ SEED_VOICE_READY_STATUSES = (2, 4)
 SEED_VOICE_FAILED_STATUS = 3
 SEED_VOICE_NOT_FOUND_STATUS = 0
 SEED_VOICE_POLL_SECONDS = 2
+# New postpaid IDs can take over a minute to resolve. Space out the same five
+# transient status attempts without delaying a healthy poll or resending audio.
+SEED_VOICE_CUSTOM_RETRY_SECONDS = 20
 SEED_VOICE_TRAINING_TIMEOUT_SECONDS = 600
 # Postpaid custom voice IDs must not match this (reserved prefixes/suffixes, format).
 SEED_CUSTOM_VOICE_ID_REJECT = (
@@ -551,9 +554,9 @@ MESSAGES = {
     "voice_clone_demo_text_length": "demo_text must be 4 to 80 characters.",
     "voice_clone_failed": "Voice cloning failed for {speaker}: {message}",
     "voice_clone_not_found": "Voice {speaker} was not found. Check the speaker ID.",
-    "voice_clone_timeout": "Voice {speaker} was still training after {seconds} s. Check its status in the Seed Speech console before training again.",
+    "voice_clone_timeout": "Could not confirm voice {speaker} within {seconds} s. Check get_voice for a custom ID or the Seed Speech console for a purchased slot before training again.",
     "voice_clone_started": "Training voice {speaker}...",
-    "voice_clone_ready": "Voice {speaker} is ready (status {status}). The first TTS call with it activates the voice slot and starts its billing.",
+    "voice_clone_ready": "Voice {speaker} is ready (status {status}). The first regular TTS call activates a postpaid slot and locks its voice.",
     "voice_clone_no_demo": "No demo audio was returned for {speaker}; outputting silence.",
     "speech_upload_unavailable": "This Seed Speech option needs a URL, so the connected {kind} is uploaded through Comfy.org storage, which is unavailable in this ComfyUI ({e}). Pass a public URL instead.",
     "speech_upload_failed": "Uploading the {kind} to Comfy.org storage failed: {e}. Log in to your Comfy.org account in ComfyUI (or set a Comfy.org API key), or pass a public URL instead.",

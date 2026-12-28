@@ -7471,7 +7471,7 @@
     "type": "text",
     "required": true,
     "advanced": false,
-    "tooltip": "Voice slot ID (S_...) bought in the Seed Speech console, or your own postpaid custom voice ID. Each slot can be trained 15 times; every run with changed inputs trains again.",
+    "tooltip": "Enter a purchased voice slot (S_...) or a postpaid custom ID. The first regular TTS call charges for a postpaid slot and permanently locks its voice. Preview demo_audio alone first.",
     "default": ""
    },
    {
