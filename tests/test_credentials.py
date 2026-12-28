@@ -1093,6 +1093,25 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 client.api_key = "queued-key"
                 nodes_shared.check_query_owner(graph_node, client, None, refresh_scope=("", ""))
 
+    async def test_chunk_boundaries_cannot_change_the_body_limit_or_save_a_valid_prefix(self):
+        # Simulate a speech settings clear, without ever modifying a real file.
+        prefix = b'{"credential":"speech","clear":true}'
+        limit = credentials_routes.MAX_BODY_BYTES
+        for size in (limit - 1, limit, limit + 1):
+            data = prefix.ljust(size, b" ")
+            for offset in (1, len(prefix) - 1, len(prefix), 4095, 4096, 4097, size - 1):
+                with (
+                    self.subTest(size=size, offset=offset),
+                    mock.patch.object(credentials, "update_env_file", return_value="fixture") as write,
+                ):
+                    status, _ = await self.save(None, chunks=[data[:offset], data[offset:]])
+                    if size <= limit:
+                        self.assertEqual(status, 200)
+                        write.assert_called_once_with({credentials.CREDENTIAL_VARS["speech"]: ""})
+                    else:
+                        self.assertEqual(status, 413)
+                        write.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1077,6 +1077,35 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(plugin, "package_version", return_value="bad3.0.99"):
             self.assertFalse(plugin.check_dependencies())
 
+    async def test_failed_activation_reclaims_only_the_created_file_and_preserves_the_failure(self):
+        # Failure to clean up must not hide the reason the upload could not be used.
+        for result, message in (
+            (SimpleNamespace(status="failed", error=SimpleNamespace(message="bad codec")), "bad codec"),
+            (SimpleNamespace(status="active", id="other-file"), "different file"),
+            (SimpleNamespace(status="unknown"), "invalid file metadata"),
+            (asyncio.CancelledError(), None),
+        ):
+            for cleanup_error in (None, OSError("cleanup failed")):
+                files = SimpleNamespace(
+                    create=mock.Mock(return_value=SimpleNamespace(id="created-file", status="processing")),
+                    retrieve=mock.Mock(side_effect=[SimpleNamespace(status="processing"), result]),
+                    delete=mock.Mock(side_effect=cleanup_error),
+                )
+                with (
+                    self.subTest(result=result, cleanup_error=cleanup_error),
+                    mock.patch.object(nodes_shared, "UPLOAD_CACHE_STORE") as cache,
+                ):
+                    cache.get.return_value = None
+                    if message:
+                        with self.assertRaisesRegex(nodes_shared.BytePlusException, message) as caught:
+                            await self._upload(files)
+                        self.assertEqual(str(caught.exception).count("[BytePlus]"), 1)
+                    else:
+                        with self.assertRaises(asyncio.CancelledError):
+                            await self._upload(files)
+                    files.delete.assert_called_once_with(file_id="created-file")
+                    cache.set.assert_not_called()
+
 
 @requires_comfyui
 class ComfyStorageUploadTests(unittest.IsolatedAsyncioTestCase):
@@ -2328,6 +2357,36 @@ class SeedVoiceCloneTests(SpeechTestBase):
         self.assertNotIn("private voice transcript", str(caught.exception))
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "no training attempts left"):
             await self._run()
+
+    async def test_transient_voice_status_failures_retry_the_lookup_never_the_training(self):
+        # A paid upload can acknowledge training before it reports a status.
+        speaker = "S_fixture"
+        clip = _sine_audio(0.1)
+        for ack in ({}, {"status": 0}, {"status": 1}):
+            for refusal in (429, 503):
+                for terminal in (0, 2, 3, 4):
+                    with self.subTest(ack=ack, refusal=refusal, terminal=terminal):
+                        service = self.serve(
+                            (200, {}, ack),
+                            (refusal, {}, {}),
+                            (200, {}, {"status": 1}),
+                            (200, {}, {"status": terminal, "message": "private transcript"}),
+                        )
+                        task = self.nodes.BytePlusSeedVoiceClone.execute(self.client, speaker, clip)
+                        if terminal in (2, 4):
+                            actual, _, metadata = (await task).result
+                            self.assertEqual((actual, json.loads(metadata)["status"]), (speaker, terminal))
+                            self.assertNotIn("private transcript", metadata)
+                        else:
+                            reason = "not found" if terminal == 0 else "Voice cloning failed"
+                            with self.assertRaisesRegex(nodes_shared.BytePlusException, reason) as caught:
+                                await task
+                            self.assertNotIn("private transcript", str(caught.exception))
+                        self.assertEqual(
+                            [call.url.rsplit("/", 1)[-1] for call in service.calls],
+                            ["voice_clone", "get_voice", "get_voice", "get_voice"],
+                        )
+                        self.assertTrue(all(c.body == {"speaker_id": speaker} for c in service.calls[1:]))
 
 
 @requires_comfyui
