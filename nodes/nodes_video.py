@@ -35,8 +35,11 @@ from .nodes_shared import (
     get_client,
     query_fingerprint,
     check_query_owner,
+    checked_choice,
+    checked_number,
     comfy_storage_principal,
     encode_video_mp4,
+    video_variant,
     upload_bytes_to_comfy_storage,
     with_client,
     BytePlusException,
@@ -410,27 +413,7 @@ class BytePlusVideoBase:
                 get_text(key, name=frame_name, min=IMAGE_MIN_RATIO, max=IMAGE_MAX_RATIO, ratio=f"{ratio:.4f}")
             )
 
-    @staticmethod
-    def _video_variant(video):
-        """
-        Trim window and crop of a VideoFromFile ("" for neither, None when
-        unknown). Core's trim and crop nodes keep the same file, and the upload
-        (save_to) applies them, so they must be part of the cache key or a
-        trimmed clip would reuse the full clip's link.
-        """
-        parts = []
-        window = getattr(video, "get_active_trim_window", None)
-        if callable(window):
-            try:
-                start, duration = (float(x) for x in window())
-            except Exception:
-                return None  # unknown variant: do not cache
-            if start or duration:
-                parts.append(f"trim={start.hex()},{duration.hex()}")
-        crop = getattr(video, "_VideoFromFile__crop", None)
-        if crop is not None:
-            parts.append(f"crop={tuple(crop)}")
-        return "".join(f"|{part}" for part in parts)
+    _video_variant = staticmethod(video_variant)
 
     def _build_comfy_video_upload_cache_key(self, video):
         try:
@@ -902,6 +885,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     """
 
     MODELS = QUERY_TASKS_MODEL_LIST
+    SERVICE_TIERS = ["default", "flex"]
     STATUSES = [
         "all",
         "succeeded",
@@ -933,7 +917,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
                 comfy_io.Int.Input("page_num", default=1, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
                 comfy_io.Int.Input("page_size", default=10, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
                 comfy_io.Combo.Input("status", options=cls.STATUSES, default="all"),
-                comfy_io.Combo.Input("service_tier", options=["default", "flex"], default="default"),
+                comfy_io.Combo.Input("service_tier", options=cls.SERVICE_TIERS, default="default"),
                 comfy_io.String.Input("task_ids", default=""),
                 comfy_io.Combo.Input("model_version", options=cls.MODELS, default="all"),
                 comfy_io.Int.Input("seed", default=0, min=0, max=VIDEO_MAX_SEED),
@@ -958,13 +942,15 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
         seed,
     ) -> comfy_io.NodeOutput:
         ark_client = client.ark
+        page_num = checked_number("page_num", page_num, 1, VIDEO_TASK_LIST_MAX_PAGE)
+        page_size = checked_number("page_size", page_size, 1, VIDEO_TASK_LIST_MAX_PAGE)
         base_kwargs = {"page_num": page_num, "page_size": page_size}
 
-        if status != "all":
+        if checked_choice("status", status, cls.STATUSES) != "all":
             base_kwargs["status"] = status
 
-        if service_tier:
-            base_kwargs["service_tier"] = service_tier
+        if service_tier is not None and service_tier != "":
+            base_kwargs["service_tier"] = checked_choice("service_tier", service_tier, cls.SERVICE_TIERS)
 
         requested_ids = _parse_task_ids(task_ids, client)
         if requested_ids:

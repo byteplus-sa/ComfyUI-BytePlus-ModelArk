@@ -18,7 +18,6 @@ import hashlib
 import json
 import os
 import time
-import uuid
 from urllib.parse import urlparse
 
 import comfy.model_management
@@ -41,6 +40,8 @@ from .nodes_shared import (
     get_client,
     query_fingerprint,
     check_query_owner,
+    checked_choice,
+    checked_number,
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
@@ -456,6 +457,9 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
         project_name="default",
     ) -> comfy_io.NodeOutput:
         check_query_owner(cls, client, getattr(client, "asset_credentials", None))
+        checked_choice("group_type", group_type, GROUP_TYPES)
+        checked_choice("status", status, ASSET_STATUSES)
+        max_results = checked_number("max_results", max_results, 1, 100)
         library = _asset_library(client)
         group_id = (group_id or "").strip()
         result = await asyncio.to_thread(
@@ -472,7 +476,7 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
                     }.items()
                     if v is not None
                 },
-                "MaxResults": int(max_results),
+                "MaxResults": max_results,
                 "ProjectName": (project_name or "").strip() or "default",
             },
         )
@@ -730,7 +734,7 @@ async def upload_asset_audio(node_cls, wav_bytes):
     return await upload_bytes_to_comfy_storage(
         node_cls,
         wav_bytes,
-        f"{uuid.uuid4()}.wav",
+        "asset.wav",
         "audio/wav",
         cache_kind="asset-audio",
         unavailable_key="err_comfy_audio_upload_unavailable_asset",

@@ -1,6 +1,7 @@
 import io
 import math
 import wave
+from collections.abc import Iterable
 from importlib import import_module
 
 import numpy
@@ -43,6 +44,17 @@ def audio_waveform(audio):
 def audio_duration(audio):
     waveform, sample_rate = _audio_input(audio)
     return waveform.shape[-1] / sample_rate
+
+
+def reported_duration(value):
+    """A finite, non-negative duration in the provider's units, or None if missing or invalid."""
+    if isinstance(value, bool):
+        return None
+    try:
+        duration = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return duration if 0 <= duration < math.inf else None
 
 
 def audio_channels(audio):
@@ -178,8 +190,12 @@ def subtitle_segments(items):
     (start_time/end_time) and second fields (startTime/endTime), and falls back
     to the first/last timed word.
     """
+    if isinstance(items, dict):
+        items = (items,)
+    elif not isinstance(items, Iterable):
+        return []
     segments = []
-    for item in items or []:
+    for item in items:
         if not isinstance(item, dict):
             continue
         text = item.get("text")

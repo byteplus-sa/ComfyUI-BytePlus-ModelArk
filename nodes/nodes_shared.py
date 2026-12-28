@@ -6,13 +6,16 @@ import functools
 import inspect
 import base64
 import contextlib
+from collections.abc import Mapping
 from contextvars import ContextVar
+from numbers import Real
 import hashlib
 import json
 import re
 import stat
 import tempfile
 import time
+import uuid
 import numpy
 import PIL.Image
 import torch
@@ -635,12 +638,22 @@ async def wait_for_file_active(client, file_id, max_wait_seconds=FILE_ACTIVE_MAX
         await asyncio.sleep(FILE_ACTIVE_POLL_SECONDS)
 
 
+def _pil_to_tensor(pil_image, mode=None):
+    """Make a fresh HWC float buffer before scaling the pixels in place."""
+    if mode and pil_image.mode != mode:
+        pil_image = pil_image.convert(mode)
+    pixels = numpy.array(pil_image, dtype=numpy.float32)
+    pixels /= 255.0
+    return torch.from_numpy(pixels)
+
+
+def _tensor_to_uint8(tensor):
+    scaled = tensor.cpu().numpy() * 255.0
+    return scaled.clip(0, 255.0, out=scaled).astype(numpy.uint8)
+
+
 def _tensor2images(tensor: torch.Tensor) -> list:
-    """
-    Convert a PyTorch tensor to a list of PIL images.
-    """
-    np_imgs = numpy.clip(tensor.cpu().numpy() * 255.0, 0, 255.0).astype(numpy.uint8)
-    return [PIL.Image.fromarray(np_img) for np_img in np_imgs]
+    return [PIL.Image.fromarray(frame) for frame in _tensor_to_uint8(tensor)]
 
 
 def _first_rgb_image(image: torch.Tensor) -> PIL.Image.Image:
@@ -686,6 +699,28 @@ def safe_cat_tensors(tensors, dim=0):
     return torch.cat(processed_tensors, dim=dim)
 
 
+def video_variant(video):
+    """
+    Trim window and crop of a VideoFromFile ("" for neither, None when
+    unknown). Core's trim and crop nodes keep the same file, and the upload
+    (save_to) applies them, so they must be part of the cache key or a
+    trimmed clip would reuse the full clip's link.
+    """
+    parts = []
+    window = getattr(video, "get_active_trim_window", None)
+    if callable(window):
+        try:
+            start, duration = (float(x) for x in window())
+        except Exception:
+            return None  # unknown variant: do not cache
+        if start or duration:
+            parts.append(f"trim={start.hex()},{duration.hex()}")
+    crop = getattr(video, "_VideoFromFile__crop", None)
+    if crop is not None:
+        parts.append(f"crop={tuple(crop)}")
+    return "".join(f"|{part}" for part in parts)
+
+
 def encode_video_mp4(video):
     """Use the same format and codec as ComfyUI's video uploader."""
     from comfy_api.latest import Types
@@ -707,15 +742,9 @@ def video_source_size_bytes(video):
     # would encode the entire video, even when collecting a pending task.
     if isinstance(video, (InputImpl.VideoFromComponents, getattr(InputImpl, "VideoFromList", ()))):
         return None
-    if getattr(video, "_VideoFromFile__crop", None) is not None:
-        return None
     try:
-        start, duration = video.get_active_trim_window()
-    except Exception:
-        start, duration = 0, 0
-    if start or duration:
-        return None
-    try:
+        if video_variant(video) != "":
+            return None
         source = video.get_stream_source()
     except Exception:
         return None
@@ -770,11 +799,33 @@ def slot_number(key):
     return int(match.group(1)) if match else 10**6
 
 
-def ordered_slot_values(values):
+def ordered_slot_values(values, name="media"):
     """Return connected Autogrow values in numeric slot order."""
-    if not isinstance(values, dict):
+    if values is None:
         return []
+    if not isinstance(values, Mapping):
+        raise BytePlusException(get_text("err_media_slots", name=name))
     return [values[key] for key in sorted(values, key=slot_number) if values[key] is not None]
+
+
+def checked_choice(name, value, options):
+    if not isinstance(value, str) or value not in options:
+        raise BytePlusException(get_text("err_control_choice", name=name))
+    return value
+
+
+def checked_number(name, value, minimum, maximum, *, integer=True):
+    """Check linked widget values without rounding fractions or treating booleans as counts."""
+    if not isinstance(value, bool) and isinstance(value, (str, Real)):
+        try:
+            parsed = int(value) if integer else float(value)
+        except (ValueError, OverflowError):
+            pass
+        else:
+            if minimum <= parsed <= maximum and (not integer or isinstance(value, str) or parsed == value):
+                return parsed
+    key = "err_control_integer" if integer else "err_control_number"
+    raise BytePlusException(get_text(key, name=name, min=minimum, max=maximum))
 
 
 async def finish_cleanup(awaitable):
@@ -1040,7 +1091,9 @@ async def upload_bytes_to_comfy_storage(
         except Exception as e:
             raise BytePlusException(get_text(unavailable_key, e=e, **message_kwargs)) from e
         try:
-            url = await upload_file_to_comfyapi(node_cls, io.BytesIO(data), filename, mime_type, wait_label=None)
+            # A repeated name can overwrite the object behind an earlier signed URL.
+            object_name = uuid.uuid4().hex + os.path.splitext(filename)[1]
+            url = await upload_file_to_comfyapi(node_cls, io.BytesIO(data), object_name, mime_type, wait_label=None)
         except comfy.model_management.InterruptProcessingException:
             raise
         except Exception as e:

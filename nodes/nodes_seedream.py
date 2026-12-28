@@ -12,7 +12,6 @@ import logging
 import math
 import threading
 
-import numpy
 import torch
 import comfy.model_management
 import comfy.utils
@@ -73,6 +72,7 @@ from .nodes_shared import (
     get_node_count_in_workflow,
     get_text,
     log_msg,
+    _pil_to_tensor,
     safe_cat_tensors,
 )
 
@@ -930,18 +930,13 @@ def split_layer_response(items, strict=False):
     return base_item, layer_items
 
 
-def _pil_to_tensor(pil_image):
-    """PIL image -> (H, W, C) float tensor in 0..1."""
-    return torch.from_numpy(numpy.array(pil_image).astype(numpy.float32) / 255.0)
-
-
 def assemble_layer_outputs(base_rgba, layers_rgba, layer_items, crop_layers):
     """
     Core's layer-separation output assembly. base_rgba / layers_rgba are decoded
     PIL RGBA images; layer_items the matching response items (bottom to top).
     Returns (base_image, base_mask, layers, masks, bboxes, layer_stack, flags per layer).
     """
-    base_image = _pil_to_tensor(base_rgba.convert("RGB")).unsqueeze(0).contiguous()
+    base_image = _pil_to_tensor(base_rgba, "RGB").unsqueeze(0)
     height, width = int(base_image.shape[1]), int(base_image.shape[2])
 
     specs = []
@@ -982,14 +977,13 @@ def assemble_layer_outputs(base_rgba, layers_rgba, layer_items, crop_layers):
     for i, (spec, layer) in enumerate(zip(specs, layers_rgba, strict=True)):
         item, flags = spec["item"], spec["flags"]
         left, top, rect_w, rect_h = spec["left"], spec["top"], spec["rect_w"], spec["rect_h"]
-        rgba = _pil_to_tensor(layer.convert("RGBA"))
+        rgba = _pil_to_tensor(layer, "RGBA")
         spec["native_size"] = f"{rgba.shape[1]}x{rgba.shape[0]}"
         if "bbox_degenerate" in flags:
             continue
         if (rgba.shape[1], rgba.shape[0]) != (rect_w, rect_h):
             # premultiply before resizing: interpolating straight alpha bleeds the undefined
             # colors of transparent pixels into the anti-aliased edges
-            rgba = rgba.clone()
             rgba[..., :3] *= rgba[..., 3:4]
             rgba = (
                 torch.nn.functional.interpolate(

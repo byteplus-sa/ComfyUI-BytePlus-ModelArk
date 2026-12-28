@@ -29,6 +29,7 @@ from .models_config import (
     SEED_LLM_UI_OPTIONS,
 )
 from .nodes_shared import (
+    checked_number,
     client_owner,
     get_client,
     with_client,
@@ -38,6 +39,7 @@ from .nodes_shared import (
     get_node_count_in_workflow,
     get_text,
     log_msg,
+    ordered_slot_values,
     run_file_worker,
     upload_file_to_ark,
     workflow_client_id,
@@ -47,6 +49,7 @@ from .nodes_shared import (
 FILE_EXPIRE_MIN_SECONDS = 86400
 FILE_EXPIRE_MAX_SECONDS = 2592000
 FILE_EXPIRE_DEFAULT_SECONDS = 604800
+MAX_TURNS = 10
 
 # Last stored response per workflow session and node. Provider credentials,
 # region and model must also match to continue.
@@ -164,7 +167,7 @@ def _extra_inputs():
             "turns",
             default=1,
             min=1,
-            max=10,
+            max=MAX_TURNS,
             tooltip=(
                 "1: every run starts a new conversation (the response is not stored). "
                 "2 or more: the length of a conversation. Each run continues this node's last "
@@ -423,17 +426,20 @@ class BytePlusSeed(comfy_io.ComfyNode):
         model_id = SEED_LLM_MODEL_MAP.get(label)
         if model_id is None:
             raise BytePlusException(get_text("seed_llm_unknown_model", model=label))
-        temperature = model.get("temperature", 1.0)
+        turns = checked_number("turns", 1 if turns is None else turns, 1, MAX_TURNS)
+        temperature = checked_number("temperature", model.get("temperature", 1.0), 0.0, 2.0, integer=False)
 
-        images = [t for t in (model.get("images") or {}).values() if t is not None]
+        images = ordered_slot_values(model.get("images"), "images")
         count = image_count(images)
         if count > SEED_LLM_MAX_IMAGES:
             raise BytePlusException(get_text("seed_llm_too_many_images", max=SEED_LLM_MAX_IMAGES, count=count))
-        videos = [v for v in (model.get("videos") or {}).values() if v is not None]
+        videos = ordered_slot_values(model.get("videos"), "videos")
         if len(videos) > SEED_LLM_MAX_VIDEOS:
             raise BytePlusException(get_text("seed_llm_too_many_videos", max=SEED_LLM_MAX_VIDEOS, count=len(videos)))
+        if videos and fps is not None:
+            fps = checked_number("fps", fps, 0.2, 5.0, integer=False)
 
-        audios = [a for a in (model.get("audios") or {}).values() if a is not None]
+        audios = ordered_slot_values(model.get("audios"), "audios")
         if audios and label not in SEED_LLM_AUDIO_MODELS:
             raise BytePlusException(get_text("err_media_input_mode", name="audios", mode=label))
         if len(audios) > SEED_LLM_MAX_AUDIOS:
@@ -451,7 +457,6 @@ class BytePlusSeed(comfy_io.ComfyNode):
         node_id = cls.hidden.unique_id
         conversation = (workflow_client_id(), node_id) if node_id and is_local_single_user() else None
         owner = (*client_owner(client), model_id)
-        turns = int(turns or 1)
         if turns > 1 and conversation is None:
             raise BytePlusException(get_text("err_seed_llm_session_required"))
         previous_response_id = None

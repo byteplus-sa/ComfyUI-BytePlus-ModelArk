@@ -19,6 +19,7 @@ from tests.support import (
     PACKAGE_NAME,
     PLUGIN_ROOT,
     assert_matches_sdk,
+    file_video_key,
     isolate_credentials,
     requires_comfyui,
 )
@@ -519,7 +520,7 @@ class UploadCacheKeyTests(unittest.TestCase):
             full = helper._build_comfy_video_upload_cache_key(VideoFromFile(path))
             trimmed = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=2.0, duration=4.0))
             later = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=3.0, duration=4.0))
-            cropped = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, crop=(0, 0, 320, 240)))
+            cropped = file_video_key(helper, path, crop=(0, 0, 320, 240))
             same = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=2.0, duration=4.0))
         self.assertEqual(len({full, trimmed, later, cropped}), 4)
         self.assertEqual(trimmed, same)
@@ -950,6 +951,25 @@ class AssetLibraryTests(unittest.IsolatedAsyncioTestCase):
         body = self.calls[0][1]
         self.assertEqual(body["Filter"], {"GroupType": "AIGC", "GroupIds": ["group-7"], "Statuses": ["Active"]})
         self.assertEqual(body["MaxResults"], 5)
+
+    async def test_linked_asset_filters_cannot_broaden_a_query(self):
+        execute = self.assets.BytePlusAssetLibrary.execute
+        for field, values in (
+            ("max_results", (0, 101, True, 1.5, float("inf"), "all")),
+            ("group_type", (None, "", "unknown")),
+            ("status", (None, "", "unknown")),
+        ):
+            for value in values:
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(nodes_shared.BytePlusException, field),
+                ):
+                    await execute(self.client, **{field: value})
+        self.assertEqual(self.calls, [])
+        for bound in (1, 100):
+            await execute(self.client, max_results=bound, status="all")
+            self.assertEqual(self.calls[-1][1]["MaxResults"], bound)
+            self.assertNotIn("Statuses", self.calls[-1][1]["Filter"])
 
     def test_real_library_uses_region_host_and_formats_errors(self):
         from byteplussdkcore.rest import ApiException
@@ -1565,6 +1585,50 @@ class SeedTTSTests(SpeechTestBase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(nodes_shared.BytePlusException):
                     await self._run(**kwargs)
+
+    async def test_invalid_tts_controls_never_reach_speech(self):
+        invalid = {
+            "model": ("seed-tts-unknown", "seed-tts-2.0\r\n"),
+            "custom_speaker_id": ("Voice\nOther", 4),
+            "speech_rate": (-51, 101, 1.25, True),
+            "loudness_rate": (-51, 101),
+            "pitch": (-13, 13, "invalid"),
+            "silence_duration": (-1, 30001),
+            "unsupported_char_ratio": (-0.1, 1.1, float("nan"), float("inf")),
+            "emotion_scale": (0, 6),
+        }
+        fake = self.serve()
+        for name, values in invalid.items():
+            for value in values:
+                with self.subTest(name=name, value=value), self.assertRaises(nodes_shared.BytePlusException):
+                    await self._run(emotion="happy", **{name: value})
+        for speaker in self.nodes.TTS_2_VOICE_IDS:
+            with self.subTest(voice=speaker), self.assertRaisesRegex(nodes_shared.BytePlusException, "seed-tts-2.0"):
+                await self._run(model="seed-tts-1.0", custom_speaker_id=speaker)
+        with self.assertRaises(nodes_shared.BytePlusException):
+            await self._run(model="seed-tts-1.0", custom_speaker_id="Speaker01", sample_rate="100")
+        self.assertEqual(fake.calls, [])
+
+    def test_legacy_speaker_and_numeric_boundaries(self):
+        for speaker in ("en_female_candice_emo_v2_mars_bigtts", "MyPrivateVoice01"):
+            for lo, hi in ((-50, 100), (100, -50)):
+                headers, body = self.nodes.build_tts_request(
+                    "seed-tts-1.0",
+                    "Hello.",
+                    "",
+                    custom_speaker_id=speaker,
+                    sample_rate=8000,
+                    speech_rate=str(lo),
+                    loudness_rate=hi,
+                    pitch=12,
+                    silence_duration=30000,
+                )
+                self.assertEqual(headers["X-Api-Resource-Id"], "seed-tts-1.0")
+                params = body["req_params"]
+                self.assertEqual(params["speaker"], speaker)
+                self.assertEqual(params["audio_params"]["speech_rate"], lo)
+                self.assertEqual(params["audio_params"]["loudness_rate"], hi)
+                self.assertEqual(json.loads(params["additions"])["silence_duration"], 30000)
 
     async def test_error_inside_stream(self):
         self.serve(

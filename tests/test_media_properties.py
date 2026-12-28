@@ -168,6 +168,88 @@ class AudioProperties(unittest.TestCase):
 
 @requires_comfyui
 class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
+    async def test_asr_rejects_invalid_requests_before_sharing_media(self):
+        audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
+        image = torch.zeros(1, 16, 16, 3)
+        excess = ",".join(f"term{i}" for i in range(5001))
+        invalid = [
+            {"audio": audio, "hotwords": excess},
+            {"context_image": image},
+            {"audio": audio, "context_image": image, "audio_url": "https://cdn.example/file.wav"},
+            {"audio": audio, "context_image": image, "context_image_url": "https://cdn.example/context.jpg"},
+            {"audio": audio, "context_image": image, "language": "en-US"},
+            {"audio": audio, "context_image": image, "enable_channel_split": True},
+            {"audio": audio, "context_image": image, "end_window_size": 200},
+            {"audio": audio, "context_image": image, "end_window_size": 300.5},
+            {"audio": audio, "context_image": image[:0]},
+            {"audio": audio, "context_image": image[:, :0]},
+            {"audio": {"waveform": torch.zeros(1, 18000), "sample_rate": 1}, "context_image": image},
+        ]
+        for model, options in itertools.product(nodes_speech.SEED_ASR_MODELS, invalid):
+            with (
+                self.subTest(model=model, fields=list(options)),
+                mock.patch.object(nodes_speech, "upload_to_comfy_storage", side_effect=AssertionError("upload")),
+                mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
+                self.assertRaises(BytePlusException),
+            ):
+                await nodes_speech.BytePlusSeedASR.execute(SimpleNamespace(), model, **options)
+        with self.assertRaises(BytePlusException):
+            nodes_speech.context_image_jpeg(image, max_bytes=64)
+
+    def test_asr_hotword_limit_counts_distinct_terms_in_input_order(self):
+        words = [f"term{i}" for i in range(5000)]
+        hotwords = ", ".join(words) + "\n term0, ,term4999"
+        for model in nodes_speech.SEED_ASR_MODELS:
+            options = {"audio_url": "https://cdn.example/file.wav", "language": "zh-CN"}
+            with self.subTest(model=model):
+                _, _, body = nodes_speech.build_asr_request(model, hotwords=hotwords, **options)
+                context = json.loads(body["request"]["corpus"]["context"])
+                self.assertEqual([entry["word"] for entry in context["hotwords"]], words)
+                self.assertEqual(body["audio"]["language"], "zh-CN")
+                with self.assertRaises(BytePlusException):
+                    nodes_speech.build_asr_request(model, hotwords=hotwords + ",extra", **options)
+
+    async def test_asr_uploads_preserve_the_same_context_as_direct_links(self):
+        audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
+        image = torch.zeros(1, 16, 16, 3)
+        options = {"language": "zh-CN", "hotwords": "City, Town, City", "context_text": "user: here\nbot: where"}
+        audio_url, image_url = "https://cdn.example/asr.wav", "https://cdn.example/context.jpg"
+
+        async def upload(_cls, kind, *_args):
+            return {"audio": audio_url, "image": image_url}[kind]
+
+        for model in ("seed-asr-2.0", "seed-asr-fast"):
+            _, _, direct = nodes_speech.build_asr_request(
+                model, audio_url=audio_url, context_image_url=image_url, **options
+            )
+            for source in ({"context_image": image}, {"context_image_url": image_url}):
+                with (
+                    self.subTest(model=model, input=next(iter(source))),
+                    mock.patch.object(nodes_speech, "upload_to_comfy_storage", upload),
+                    mock.patch.object(nodes_speech, "speech_post", side_effect=mm.InterruptProcessingException) as send,
+                    self.assertRaises(mm.InterruptProcessingException),
+                ):
+                    await nodes_speech.BytePlusSeedASR.execute(
+                        SimpleNamespace(), model, audio=audio, **source, **options
+                    )
+                self.assertEqual(send.await_args.args[2]["request"], direct["request"])
+
+    async def test_asr_upload_interrupt_stops_remaining_transfers_and_submission(self):
+        audio = {"waveform": torch.zeros(1, 1, 32), "sampler_rate": 16000}
+        for model in ("seed-asr-fast", "seed-asr-2.0"):
+            with (
+                self.subTest(model=model),
+                mock.patch.object(
+                    nodes_speech, "upload_to_comfy_storage", side_effect=mm.InterruptProcessingException
+                ) as upload,
+                mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
+                self.assertRaises(mm.InterruptProcessingException),
+            ):
+                await nodes_speech.BytePlusSeedASR.execute(
+                    SimpleNamespace(), model, audio=audio, context_image=torch.zeros(1, 16, 16, 3)
+                )
+            upload.assert_awaited_once()
+
     async def test_asr_size_limit_precedes_encoding_and_upload(self):
         for model, seconds in (("seed-asr-fast", 1800), ("seed-asr-1.0", 9000), ("seed-asr-2.0", 9000)):
             clip = {"waveform": torch.zeros(2, seconds), "sample_rate": 1}

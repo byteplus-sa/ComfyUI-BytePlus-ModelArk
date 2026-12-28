@@ -530,6 +530,57 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(responses.calls[0]["input"][0]["content"], [{"type": "input_text", "text": "Describe it."}])
         self.assertEqual(self.uploads, [])
 
+    async def test_numbered_media_order_is_independent_of_serialization(self):
+        import itertools
+        import wave
+
+        import torch
+        from PIL import Image
+
+        async def identify_file(client, path, **kwargs):
+            if path.endswith(".jpg"):
+                with Image.open(path) as image:
+                    return f"image-{image.width}"
+            if path.endswith(".wav"):
+                with wave.open(path, "rb") as audio:
+                    return f"audio-{audio.getnframes()}"
+            with open(path, "rb") as file:
+                return file.read().decode()
+
+        nodes_seed.upload_file_to_ark = identify_file
+        for order in itertools.permutations((1, 2, 3)):
+            with self.subTest(order=order):
+                client, responses = self.client(reply())
+                await self.run_node(
+                    client,
+                    model={"model": "Seed 2.0 Mini"},
+                    images={f"image_{i if i < 3 else 10}": torch.zeros((1, 8, i, 3)) for i in order},
+                    videos={f"video_{i}": FakeVideo(f"video-{i}".encode()) for i in order},
+                    audios={f"audio_{i}": sine_audio(0.01 * i, 8000) for i in order},
+                )
+                content = responses.calls[0]["input"][0]["content"]
+                self.assertEqual(
+                    [item["file_id"] for item in content if "file_id" in item],
+                    [
+                        "image-1",
+                        "image-2",
+                        "image-3",
+                        "video-1",
+                        "video-2",
+                        "video-3",
+                        "audio-80",
+                        "audio-160",
+                        "audio-240",
+                    ],
+                )
+
+    async def test_malformed_media_group_fails_before_billing(self):
+        client, responses = self.client(reply())
+        for group in ("images", "videos", "audios"):
+            with self.subTest(group=group), self.assertRaisesRegex(BytePlusException, group):
+                await self.run_node(client, model={"model": "Seed 2.0 Mini"}, **{group: ["invalid"]})
+        self.assertEqual((self.uploads, responses.calls), ([], []))
+
     async def test_audio_limits(self):
         client, _responses = self.client(reply())
         too_many = {f"audio_{i}": sine_audio(0.1) for i in range(1, 6)}
@@ -604,6 +655,33 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         await self.run_node(client, "Fresh.", model, turns=1)
         self.assertNotIn("previous_response_id", responses.calls[2])
         self.assertNotIn((self.session, "7"), nodes_seed.SEED_LAST_RESPONSES)
+
+    async def test_invalid_linked_controls_stop_before_upload_or_billing(self):
+        for name, invalid in {
+            "turns": (0, 11, True, 1.5),
+            "fps": (0.19, 5.01, False),
+            "temperature": (-0.01, 2.01, True),
+        }.items():
+            for value in (*invalid, float("inf"), float("nan"), "invalid"):
+                with self.subTest(name=name, value=value):
+                    client, responses = self.client(reply())
+                    params = {"model": "Seed 2.0 Mini", "videos": {"video_1": FakeVideo()}}
+                    controls = {name: value}
+                    if name == "temperature":
+                        params.update(controls)
+                        controls = {}
+                    with self.assertRaisesRegex(BytePlusException, name):
+                        await self.run_node(client, model=params, **controls)
+                    self.assertEqual(self.uploads, [])
+                    self.assertEqual(responses.calls, [])
+
+    async def test_linked_turn_limits_and_media_bounds(self):
+        for turns, fps, temp in ((None, 0.2, 0.0), ("1", 5.0, 2.0), (10, 1.0, 1.5)):
+            client, responses = self.client(reply())
+            model = {"model": "Seed 2.0 Mini", "temperature": temp, "videos": {"video_1": FakeVideo()}}
+            await self.run_node(client, model=model, turns=turns, fps=fps)
+            self.assertEqual(self.uploads[-1]["fps"], fps)
+            self.assertEqual(responses.calls[0]["temperature"], temp)
 
     async def test_turns_limits_the_conversation_length(self):
         client, responses = self.client(*[reply(f"R{i}", f"resp-{i}") for i in range(1, 8)])

@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.support import COMFY_ROOT, requires_comfyui
+from tests.support import COMFY_ROOT, file_video_key, requires_comfyui
 from tests.test_interrupt_fixes import FakeVideoTasks, QuietServer, run_videos, video_client
 
 if COMFY_ROOT:
@@ -740,10 +740,9 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
         for middle in (b"1", b"2"):
             for start in (0, 0.25):
                 for crop in (None, (0, 0, 320, 240)):
-                    video = nodes_video.VideoFromFile(
-                        io.BytesIO(b"a" + middle + b"z"), start_time=start, duration=1, crop=crop
+                    key = file_video_key(
+                        helper, io.BytesIO(b"a" + middle + b"z"), start_time=start, duration=1, crop=crop
                     )
-                    key = helper._build_comfy_video_upload_cache_key(video)
                     self.assertIsNotNone(key)
                     self.assertNotIn(key, keys)
                     keys.add(key)
@@ -806,6 +805,41 @@ class LifecycleProperties(unittest.IsolatedAsyncioTestCase):
         ):
             await query.execute(video_client(tasks), 1, 1, "all", "default", "", "dreamina-seedance-2-5", 0)
         tasks.list.assert_not_called()
+
+    async def test_query_bounds_apply_to_linked_values_before_lookup(self):
+        query = nodes_video.BytePlusVideoQueryTasks
+        tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[], total=0)))
+        client = video_client(tasks)
+        for field in ("page_num", "page_size"):
+            for bad in (0, 501, False, 1.5, float("nan"), None, "all"):
+                with self.subTest(field=field, value=bad):
+                    params = {"page_num": 1, "page_size": 10, field: bad}
+                    with self.assertRaisesRegex(nodes_shared.BytePlusException, field):
+                        await query.execute(
+                            client, **params, status="all", service_tier="", task_ids="", model_version="all", seed=0
+                        )
+        tasks.list.assert_not_called()
+        for page, size in ((500, 1), (1, 500)):
+            await query.execute(client, page, size, "all", "", "", "all", 0)
+            tasks.list.assert_called_with(page_num=page, page_size=size)
+
+    async def test_bad_query_filters_never_expand_into_an_unfiltered_list(self):
+        query = nodes_video.BytePlusVideoQueryTasks
+        tasks = SimpleNamespace(list=mock.Mock(return_value=SimpleNamespace(items=[], total=0)))
+        client = video_client(tasks)
+        for status, tier in ((None, "default"), ("", "flex"), ("done", ""), ([], None), ("all", False), ("all", "any")):
+            with self.subTest(status=status, tier=tier), self.assertRaises(nodes_shared.BytePlusException):
+                await query.execute(client, 1, 10, status, tier, "", "all", 0)
+        tasks.list.assert_not_called()
+        for status in query.STATUSES:
+            for tier in ("default", "flex", "", None):
+                await query.execute(client, 1, 10, status, tier, "", "all", 0)
+                filters = {"page_num": 1, "page_size": 10}
+                if status != "all":
+                    filters["status"] = status
+                if tier:
+                    filters["service_tier"] = tier
+                tasks.list.assert_called_with(**filters)
 
     async def test_other_pages_are_not_reported_as_missing_tasks(self):
         ids = ["task-1", "task-2", "task-3"]

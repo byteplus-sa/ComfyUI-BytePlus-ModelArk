@@ -57,10 +57,14 @@ from .nodes_shared import (
     BytePlusException,
     check_batch_stop,
     gather_cancelling,
+    checked_choice,
+    checked_number,
     get_text,
     is_resource_id,
     keyed_lock,
     log_msg,
+    _pil_to_tensor,
+    _tensor_to_uint8,
     plain_text,
     run_file_worker,
     safe_diagnostic,
@@ -93,6 +97,7 @@ VCUBE_RESOLUTION_PRESETS = ["1080p", "720p", "2k", "4k", "8k"]
 VCUBE_FPS_PRESETS = ["source", "24", "25", "30", "48", "50", "60", "120"]
 VCUBE_SCENES = ["aigc", "common", "ugc", "short_series", "old_film"]
 VCUBE_STYLES = ["hd", "natural"]
+VCUBE_BITRATE_LEVELS = ["low", "medium", "high"]
 VCUBE_MIN_BITRATE_KBPS = 10
 VCUBE_MAX_BITRATE_KBPS = 150000
 
@@ -300,6 +305,18 @@ def _resolution_input():
     )
 
 
+def _option_group(name, value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BytePlusException(get_text("err_control_choice", name=name))
+    return value
+
+
+def _option_flag(name, value):
+    return value if isinstance(value, bool) else bool(checked_number(name, value, 0, 1))
+
+
 def build_enhance_request(
     video_url, tool_version, resolution, fps, bitrate_level, bitrate=0, source_size=None, source_fps=None
 ):
@@ -308,30 +325,49 @@ def build_enhance_request(
     sends the source rate (when known and within 15-120), resolution 'source'
     sends the source short side as resolution_limit.
     """
-    version = tool_version.get("tool_version", "standard")
+    tool_version = _option_group("tool_version", tool_version)
+    resolution = _option_group("resolution", resolution)
+    version = checked_choice("tool_version", tool_version.get("tool_version", "standard"), ("standard", "professional"))
     body = {"video_url": video_url, "tool_version": version}
-    if version == "standard" and tool_version.get("scene"):
-        body["scene"] = tool_version["scene"]
-    if tool_version.get("enhance_style"):
-        body["enhance_style"] = tool_version["enhance_style"]
+    # Preserve direct API values beyond the core-compatible widget menus.
+    if version == "standard" and tool_version.get("scene") not in (None, ""):
+        body["scene"] = checked_choice("scene", tool_version["scene"], [*VCUBE_SCENES, "general"])
+    if tool_version.get("enhance_style") not in (None, ""):
+        styles = [*VCUBE_STYLES, "balanced", "clear"]
+        if version == "professional":
+            styles.append("soft")
+        body["enhance_style"] = checked_choice("enhance_style", tool_version["enhance_style"], styles)
 
-    target = resolution.get("resolution", VCUBE_RESOLUTION_PRESETS[0])
-    if target in VCUBE_RESOLUTION_PRESETS:
+    # The API accepts additional presets beyond the core widget's choices.
+    resolutions = [*VCUBE_RESOLUTION_PRESETS, "240p", "360p", "480p", "540p", "6k"]
+    target = checked_choice(
+        "resolution",
+        resolution.get("resolution", VCUBE_RESOLUTION_PRESETS[0]),
+        [*resolutions, "custom", "source"],
+    )
+    if target in resolutions:
         body["resolution"] = target
     elif target == "custom":
-        body["resolution_limit"] = int(resolution.get("short_side", 1080))
+        body["resolution_limit"] = checked_number(
+            "short_side", resolution.get("short_side", 1080), VCUBE_MIN_SHORT_SIDE, VCUBE_MAX_SHORT_SIDE
+        )
     elif target == "source" and source_size and min(source_size) >= VCUBE_MIN_SHORT_SIDE:
         body["resolution_limit"] = int(min(source_size))
 
-    if fps == "source":
-        if source_fps and source_fps >= VCUBE_MIN_FPS:
+    if isinstance(fps, str) and fps == "source":
+        if source_fps is not None and math.isfinite(source_fps) and source_fps >= VCUBE_MIN_FPS:
             body["fps"] = round(min(float(source_fps), VCUBE_MAX_FPS), 3)
     else:
-        body["fps"] = float(fps)
+        body["fps"] = checked_number("fps", fps, VCUBE_MIN_FPS, VCUBE_MAX_FPS, integer=False)
 
-    body["bitrate_level"] = bitrate_level
-    if bitrate and int(bitrate) > 0:
-        body["bitrate"] = int(bitrate)
+    body["bitrate_level"] = checked_choice("bitrate_level", bitrate_level, VCUBE_BITRATE_LEVELS)
+    bitrate = 0 if bitrate is None else checked_number("bitrate", bitrate, 0, VCUBE_MAX_BITRATE_KBPS)
+    if bitrate:
+        if bitrate < VCUBE_MIN_BITRATE_KBPS:
+            raise BytePlusException(
+                get_text("err_vcube_bitrate", min=VCUBE_MIN_BITRATE_KBPS, max=VCUBE_MAX_BITRATE_KBPS, value=bitrate)
+            )
+        body["bitrate"] = bitrate
     return body
 
 
@@ -841,7 +877,7 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
                 ),
                 comfy_io.Combo.Input(
                     "bitrate_level",
-                    options=["low", "medium", "high"],
+                    options=VCUBE_BITRATE_LEVELS,
                     default="medium",
                     advanced=True,
                     tooltip="Target bitrate of the delivered file, scaled to the output resolution and frame rate.",
@@ -921,10 +957,10 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
         compare_time=-1.0,
     ) -> comfy_io.NodeOutput:
         link = check_source(video, video_url)
-        if bitrate and not VCUBE_MIN_BITRATE_KBPS <= int(bitrate) <= VCUBE_MAX_BITRATE_KBPS:
-            raise BytePlusException(
-                get_text("err_vcube_bitrate", min=VCUBE_MIN_BITRATE_KBPS, max=VCUBE_MAX_BITRATE_KBPS, value=bitrate)
-            )
+        if comparison is not None:
+            comparison = _option_flag("comparison", comparison)
+        if comparison and compare_time is not None:
+            compare_time = checked_number("compare_time", compare_time, -1, VCUBE_MAX_DURATION_SECONDS, integer=False)
         source_size = source_fps = None
         if video is not None:
             source_size = validate_source_video(video)
@@ -932,11 +968,12 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
                 source_fps = float(video.get_frame_rate())
             except Exception:
                 source_fps = None
-            link = await upload_source(cls, video)
 
         body = build_enhance_request(
-            link, tool_version or {}, resolution or {}, fps, bitrate_level, bitrate, source_size, source_fps
+            link, tool_version, resolution, fps, bitrate_level, bitrate, source_size, source_fps
         )
+        if video is not None:
+            link = body["video_url"] = await upload_source(cls, video)
         task = await submit_and_wait(
             mediakit_client, "/tools/enhance-video", body, cls.hidden.unique_id, "vcube_task_submitted"
         )
@@ -1015,17 +1052,22 @@ def build_smoothness_request(video_url, periodic_stutter, duplicate_frames):
     always sent, so the request states what is repaired; align_source_fps and
     insert_frame_indices only apply while the stutter repair is on.
     """
-    repair_stutter = periodic_stutter.get("periodic_stutter", "repair") != SMOOTH_DETECT_ONLY
+    periodic_stutter = _option_group("periodic_stutter", periodic_stutter)
+    mode = checked_choice(
+        "periodic_stutter", periodic_stutter.get("periodic_stutter", "repair"), ("repair", SMOOTH_DETECT_ONLY)
+    )
+    duplicate_frames = checked_choice("duplicate_frames", duplicate_frames, ("remove", SMOOTH_DETECT_ONLY))
+    repair_stutter = mode == "repair"
     stutter = {"periodic_stutter_repair": repair_stutter}
     if repair_stutter:
-        stutter["align_source_fps"] = bool(periodic_stutter.get("align_source_fps", False))
+        stutter["align_source_fps"] = _option_flag("align_source_fps", periodic_stutter.get("align_source_fps", False))
         indices = parse_frame_indices(periodic_stutter.get("insert_frame_indices", ""))
         if indices:
             stutter["insert_frame_indices"] = indices
     return {
         "video_url": video_url,
         "periodic_stutter_detect": stutter,
-        "duplicate_frame_detect": {"duplicate_frame_repair": duplicate_frames != SMOOTH_DETECT_ONLY},
+        "duplicate_frame_detect": {"duplicate_frame_repair": duplicate_frames == "remove"},
     }
 
 
@@ -1150,7 +1192,7 @@ class BytePlusVideoSmoothness(comfy_io.ComfyNode):
         comparison=True,
     ) -> comfy_io.NodeOutput:
         link = check_source(video, video_url)
-        body = build_smoothness_request(link, periodic_stutter or {}, duplicate_frames)
+        body = build_smoothness_request(link, periodic_stutter, duplicate_frames)
         if video is not None:
             validate_smoothness_source(video, smoothness_repairs(body))
             link = body["video_url"] = await upload_source(cls, video)
@@ -1322,18 +1364,30 @@ def _image_output_size_input():
 
 def build_image_enhance_request(image_url, tool_version, output_size):
     """The POST /tools-sync/enhance-image body; version options only for the versions that take them."""
-    version = tool_version.get("tool_version", "standard")
+    tool_version = _option_group("tool_version", tool_version)
+    output_size = _option_group("output_size", output_size)
+    version = checked_choice("tool_version", tool_version.get("tool_version", "standard"), IMAGE_VERSION_LIMITS)
     body = {"image_url": image_url, "tool_version": version}
-    if version in ("professional", "max") and tool_version.get("generative_enhance_mode"):
-        body["generative_enhance_mode"] = tool_version["generative_enhance_mode"]
+    mode = tool_version.get("generative_enhance_mode")
+    if version in ("professional", "max") and mode not in (None, ""):
+        body["generative_enhance_mode"] = checked_choice("generative_enhance_mode", mode, IMAGE_GENERATIVE_MODES)
     if version == "max":
-        body["enable_correct_color"] = bool(tool_version.get("enable_correct_color", True))
-    if output_size.get("output_size", IMAGE_SIZE_MULTIPLE) == IMAGE_SIZE_TARGET:
+        body["enable_correct_color"] = _option_flag(
+            "enable_correct_color", tool_version.get("enable_correct_color", True)
+        )
+    size = checked_choice(
+        "output_size", output_size.get("output_size", IMAGE_SIZE_MULTIPLE), (IMAGE_SIZE_MULTIPLE, IMAGE_SIZE_TARGET)
+    )
+    if size == IMAGE_SIZE_TARGET:
         for name in ("target_width", "target_height"):
-            if int(output_size.get(name) or 0) > 0:
-                body[name] = int(output_size[name])
+            value = output_size.get(name)
+            if value not in (None, ""):
+                target = checked_number(name, value, 0, 10240)
+                if target:
+                    body[name] = target
     else:
-        body["multiple"] = round(float(output_size.get("multiple", 2.0)), 2)
+        multiple = checked_number("multiple", output_size.get("multiple", 2.0), 1, 30, integer=False)
+        body["multiple"] = round(multiple, 2)
     return body
 
 
@@ -1415,11 +1469,9 @@ def encode_image_for_upload(image, max_bytes=IMAGE_MAX_UPLOAD_BYTES):
     the PNG is over MediaKit's 10 MB limit. Professional and max keep the
     input format in their output.
     """
-    import numpy
     from PIL import Image
 
-    array = numpy.clip(image[..., :3].cpu().numpy() * 255.0, 0, 255).astype(numpy.uint8)
-    picture = Image.fromarray(array, "RGB")
+    picture = Image.fromarray(_tensor_to_uint8(image[..., :3]), "RGB")
     with io.BytesIO() as buffer:
         picture.save(buffer, format="PNG", compress_level=6)
         data = buffer.getvalue()
@@ -1449,17 +1501,14 @@ async def upload_image_source(node_cls, data, filename, mime_type):
 
 def _load_image(path, remove=False):
     """[1, H, W, 3] float tensor from an image file (deleted afterwards when remove)."""
-    import numpy
     from PIL import Image, ImageOps
 
     try:
         with Image.open(path) as picture:
-            rgb = ImageOps.exif_transpose(picture).convert("RGB")
-            array = numpy.asarray(rgb, dtype=numpy.float32) / 255.0
+            return _pil_to_tensor(ImageOps.exif_transpose(picture), "RGB").unsqueeze(0)
     finally:
         if remove:
             _remove_quietly(path)
-    return torch.from_numpy(array).unsqueeze(0)
 
 
 def resize_like(image, height, width):
@@ -1529,7 +1578,7 @@ class BytePlusImageEnhance(comfy_io.ComfyNode):
             both_key="err_mediakit_image_source_both",
             missing_key="err_mediakit_image_source_missing",
         )
-        template = build_image_enhance_request(link, tool_version or {}, output_size or {})
+        template = build_image_enhance_request(link, tool_version, output_size)
         version = template["tool_version"]
         if image is not None and (image.ndim != 4 or not image.numel()):
             raise BytePlusException(get_text("err_mediakit_image_source_missing"))

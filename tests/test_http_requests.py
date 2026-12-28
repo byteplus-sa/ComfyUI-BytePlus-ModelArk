@@ -219,6 +219,31 @@ class ComfyUploadCacheTests(unittest.IsolatedAsyncioTestCase):
         await self.upload(b"abc", "asset-audio")
         self.assertEqual(len(self.uploads), 2)
 
+    async def test_each_cached_link_still_serves_its_own_media_after_subsequent_uploads(self):
+        # Comfy storage can sign the same object repeatedly. A different URL
+        # alone does not imply that the earlier link still serves the same bytes.
+        objects = {}
+
+        async def store(node, payload, filename, mime, wait_label=None):
+            objects[filename] = payload.getvalue()
+            return f"https://storage.example/{filename}?revision={len(objects)}"
+
+        async def upload(name, mime, data):
+            return await self.nodes_shared.upload_bytes_to_comfy_storage(
+                self.node, data, name, mime, cache_kind=mime, unavailable_key="", failed_key=""
+            )
+
+        with mock.patch.object(sys.modules["comfy_api_nodes.util"], "upload_file_to_comfyapi", store):
+            for name, mime in (("reference.mp4", "video/mp4"), ("asr.wav", "audio/wav"), ("image.png", "image/png")):
+                with self.subTest(name=name):
+                    first = await upload(name, mime, b"first")
+                    second = await upload(name, mime, b"second")
+                    self.assertEqual(await upload(name, mime, b"first"), first)
+                    for url, expected in ((first, b"first"), (second, b"second")):
+                        key = url.split("?")[0].rsplit("/", 1)[-1]
+                        self.assertTrue(key.endswith(name[name.index(".") :]))
+                        self.assertEqual(objects[key], expected)
+
     async def test_upload_is_never_reused_across_credentials_or_anonymous_calls(self):
         first = await self.upload(b"abc", "speech-audio")
         self.node.hidden.api_key_comfy_org = "other-fake-comfy-key"

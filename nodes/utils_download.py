@@ -5,7 +5,6 @@ import base64
 import asyncio
 import aiohttp
 import torch
-import numpy
 import PIL.Image
 import folder_paths
 import tempfile
@@ -15,7 +14,7 @@ import comfy.model_management
 from yarl import URL
 from comfy_api.input_impl import VideoFromFile
 from .core_style import PublicOnlyResolver, _is_global_address
-from .nodes_shared import log_msg, run_file_worker, wait_interruptible
+from .nodes_shared import log_msg, _pil_to_tensor, run_file_worker, wait_interruptible
 
 DEFAULT_DOWNLOAD_TIMEOUT = 60
 DEFAULT_DOWNLOAD_RETRIES = 3
@@ -161,9 +160,7 @@ async def _bounded_chunks(response, max_bytes):
 def _image_bytes_to_tensor(image_data: bytes, mode: str = "RGB") -> torch.Tensor:
     """Decode RGB or RGBA as a single floating point image in [0, 1]."""
     with PIL.Image.open(io.BytesIO(image_data)) as source:
-        pixels = numpy.array(source if source.mode == mode else source.convert(mode), dtype=numpy.float32)
-    pixels /= 255.0
-    return torch.from_numpy(pixels)[None,]
+        return _pil_to_tensor(source, mode).unsqueeze(0)
 
 
 def _image_bytes_to_rgba_tensor(image_data: bytes) -> torch.Tensor:

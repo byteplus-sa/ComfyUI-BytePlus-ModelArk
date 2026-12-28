@@ -75,6 +75,7 @@ from .models_config import (
     VIDEO_MODEL_MAP,
 )
 from .nodes_shared import (
+    checked_choice,
     gather_cancelling,
     encode_video_mp4,
     ordered_slot_values,
@@ -403,6 +404,8 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
         ratio, auto_duration = "adaptive", True
     elif task_type == "extend":
         ratio = "adaptive"
+    if ratio is not None:
+        checked_choice("ratio", ratio, RATIO_OPTIONS)
     extra = {
         "generate_audio": bool(model.get("generate_audio", True)),
         "watermark": bool(watermark),
@@ -522,7 +525,9 @@ def seedance2_target_dims(resolution, ratio, image):
     supported one closest to the image's own aspect.
     """
     short = SEEDANCE2_RES_SHORT_SIDE[resolution]
-    if ratio not in SEEDANCE2_RATIO_WH:
+    if ratio is not None:
+        checked_choice("ratio", ratio, RATIO_OPTIONS)
+    if ratio in (None, "adaptive"):
         width, height = _image_size(image)
         aspect = width / height
         ratio = min(

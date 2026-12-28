@@ -19,7 +19,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 if COMFY_ROOT:
     import comfy.model_management
@@ -100,10 +100,7 @@ class FakeMediaKit:
 @requires_comfyui
 class SchemaTests(unittest.TestCase):
     def test_matches_core_vcube_node(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-        except Exception as e:  # pragma: no cover - depends on the ComfyUI checkout
-            self.skipTest(f"core ByteDance nodes unavailable: {e}")
+        core = partner_core("ByteDanceVideoEnhanceNode")
         ours = nodes_mediakit.BytePlusVideoEnhance.GET_NODE_INFO_V1()
         theirs = core.ByteDanceVideoEnhanceNode.GET_NODE_INFO_V1()
         self.assertEqual(ours["display_name"], "BytePlus vCube Video Enhance")
@@ -173,6 +170,11 @@ class RequestTests(unittest.TestCase):
 
     def test_resolution_options(self):
         self.assertEqual(self.build(resolution={"resolution": "4k"})["resolution"], "4k")
+        for resolution in ("240p", "360p", "480p", "540p", "6k"):
+            with self.subTest(resolution=resolution):
+                direct = self.build(resolution={"resolution": resolution})
+                self.assertEqual(direct["resolution"], resolution)
+                self.assertNotIn("resolution_limit", direct)
         custom = self.build(resolution={"resolution": "custom", "short_side": 1440})
         self.assertEqual(custom["resolution_limit"], 1440)
         self.assertNotIn("resolution", custom)
@@ -190,6 +192,34 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(self.build(fps="60")["fps"], 60.0)
         self.assertEqual(self.build(bitrate=8000)["bitrate"], 8000)
         self.assertNotIn("bitrate", self.build(bitrate=0))
+
+    def test_vcube_boundaries_defaults_and_inactive_fields(self):
+        for short, fps, bitrate in ((128, "15", 10), ("4320", 120, "150000"), (480, "29.97", 8000)):
+            with self.subTest(short=short, fps=fps, bitrate=bitrate):
+                body = self.build(resolution={"resolution": "custom", "short_side": short}, fps=fps, bitrate=bitrate)
+                self.assertEqual(body["resolution_limit"], int(short))
+                self.assertEqual(body["fps"], float(fps))
+                self.assertEqual(body["bitrate"], int(bitrate))
+        self.assertEqual(self.build(tool={})["tool_version"], "standard")
+        self.assertEqual(self.build(resolution={"resolution": "custom"})["resolution_limit"], 1080)
+        self.assertNotIn("bitrate", self.build(bitrate=None))
+        self.assertNotIn("fps", self.build(source_fps=float("inf")))
+        body = self.build(
+            tool={**PROFESSIONAL, "scene": "unused"},
+            resolution={"resolution": "720p", "short_side": 0},
+        )
+        self.assertEqual(body["resolution"], "720p")
+        self.assertNotIn("resolution_limit", body)
+        self.assertNotIn("scene", body)
+        for tool in ({**STANDARD, "scene": "general"}, PROFESSIONAL):
+            styles = ["hd", "natural", "balanced", "clear"]
+            if tool == PROFESSIONAL:
+                styles.append("soft")
+            for style in styles:
+                with self.subTest(tool=tool, style=style):
+                    body = self.build(tool={**tool, "enhance_style": style})
+                    self.assertEqual(body["enhance_style"], style)
+                    self.assertEqual(body.get("scene"), tool.get("scene"))
 
     def test_source_video_limits(self):
         video = SimpleNamespace(get_duration=lambda: 30.0, get_dimensions=lambda: (2560, 1440))
@@ -670,6 +700,72 @@ class NodeTests(NodeFixture):
                 await self.run_node(video_url="https://cdn.example/source.mp4", bitrate=5)
         self.assertEqual(fake.calls, [])
 
+    async def test_vcube_direct_calls_keep_optional_defaults_and_numeric_flags(self):
+        for version, flag in ((None, 0), ({"scene": None, "enhance_style": ""}, 1)):
+            fake = FakeMediaKit()
+            with (
+                self.subTest(tool_version=version, comparison=flag),
+                mock.patch.object(nodes_mediakit, "_send", fake),
+                mock.patch.object(nodes_mediakit, "make_comparison", return_value=None) as compare,
+            ):
+                await self.run_node(
+                    video_url="https://cdn.example/source.mp4", tool_version=version, resolution=None, comparison=flag
+                )
+                body = fake.calls[0][2]
+                self.assertEqual((body["tool_version"], body["resolution"]), ("standard", "1080p"))
+                self.assertNotIn("scene", body)
+                self.assertNotIn("enhance_style", body)
+                self.assertEqual(compare.await_count, flag)
+
+    async def test_malformed_linked_vcube_options_stop_before_upload_or_submission(self):
+        private = "https://cdn.example/clip?signature=private"
+        invalid = {
+            "tool_version": ([], "professional", {"tool_version": "unsupported"}),
+            "scene": ({"scene": private},),
+            "enhance_style": ({"enhance_style": ["hd"]},),
+            "resolution": (False, {"resolution": "unknown"}),
+            "short_side": (127, 4321, 128.5, True, float("nan"), private),
+            "fps": (14.99, 120.01, False, float("nan"), "inf", private),
+            "bitrate_level": ("unknown", []),
+            "bitrate": (-1, 9, 150001, 10.5, False, float("inf"), private),
+            "comparison": ("false",),
+            "compare_time": (float("nan"), 601),
+        }
+        video = SimpleNamespace(get_duration=lambda: 1, get_dimensions=lambda: (320, 180), get_frame_rate=lambda: 24)
+        for field, values in invalid.items():
+            for value in values:
+                options = {field: value}
+                if field == "short_side":
+                    options = {"resolution": {"resolution": "custom", "short_side": value}}
+                elif field in ("scene", "enhance_style"):
+                    options = {"tool_version": value}
+                fake = FakeMediaKit()
+                with (
+                    self.subTest(field=field, value=value),
+                    mock.patch.object(
+                        nodes_mediakit, "upload_source", return_value="https://storage.example/v.mp4"
+                    ) as upload,
+                    mock.patch.object(nodes_mediakit, "_send", fake),
+                    mock.patch.object(nodes_mediakit, "make_comparison", return_value=None),
+                ):
+                    with self.assertRaisesRegex(nodes_shared.BytePlusException, field) as raised:
+                        await self.run_node(video=video, **options)
+                    self.assertNotIn("private", str(raised.exception))
+                    upload.assert_not_awaited()
+                    self.assertEqual(fake.calls, [])
+
+    async def test_custom_128_terminal_error_never_submits_another_resolution(self):
+        failed = {"success": False, "status": "failed", "error": {"code": "InternalError"}}
+        fake = FakeMediaKit(task_statuses=[(200, failed)])
+        with mock.patch.object(nodes_mediakit, "_send", fake):
+            with self.assertRaisesRegex(nodes_shared.BytePlusException, "InternalError"):
+                await self.run_node(
+                    video_url="https://cdn.example/source.mp4", resolution={"resolution": "custom", "short_side": 128}
+                )
+        self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
+        self.assertEqual(fake.calls[0][2]["resolution_limit"], 128)
+        self.assertEqual(self.downloads, [])
+
     async def test_connected_video_is_uploaded(self):
         from comfy_api.input_impl import VideoFromFile
 
@@ -864,6 +960,19 @@ class SmoothnessRequestTests(unittest.TestCase):
         )
         self.assertTrue(nodes_mediakit.smoothness_repairs(body))
 
+    def test_repair_controls_are_independent_and_inactive_settings_are_ignored(self):
+        stale = {**DETECT, "align_source_fps": "false", "insert_frame_indices": "bad"}
+        for settings, repair in (({}, True), (REPAIR, True), (stale, False)):
+            for duplicate in ("remove", "detect only"):
+                with self.subTest(settings=settings, duplicate=duplicate):
+                    body = nodes_mediakit.build_smoothness_request(self.URL, settings, duplicate)
+                    flags = {"periodic_stutter_repair": repair}
+                    if repair:
+                        flags["align_source_fps"] = False
+                    self.assertEqual(body["periodic_stutter_detect"], flags)
+                    self.assertEqual(body["duplicate_frame_detect"]["duplicate_frame_repair"], duplicate == "remove")
+                    self.assertEqual(nodes_mediakit.smoothness_repairs(body), repair or duplicate == "remove")
+
     def test_frame_indices(self):
         self.assertEqual(nodes_mediakit.parse_frame_indices(" 3 1,2 "), [1, 2, 3])
         self.assertEqual(nodes_mediakit.parse_frame_indices(""), [])
@@ -1049,6 +1158,29 @@ class SmoothnessNodeTests(NodeFixture):
                 )
         self.assertEqual(fake.calls, [])
 
+    async def test_invalid_controls_cannot_turn_detection_into_a_paid_repair(self):
+        video = SimpleNamespace(get_duration=lambda: 2.0, get_dimensions=lambda: (1280, 720))
+        with (
+            mock.patch.object(nodes_mediakit, "upload_source", side_effect=AssertionError("uploaded")) as upload,
+            mock.patch.object(nodes_mediakit, "submit_and_wait", side_effect=AssertionError("submitted")) as submit,
+        ):
+            for bad in ("detect_only", False, [], 2):
+                for settings, duplicates in (
+                    (bad, "detect only"),
+                    ({"periodic_stutter": bad}, "detect only"),
+                    (DETECT, bad),
+                ):
+                    with (
+                        self.subTest(settings=settings, duplicates=duplicates),
+                        self.assertRaises(nodes_shared.BytePlusException),
+                    ):
+                        await self.run_node(video=video, periodic_stutter=settings, duplicate_frames=duplicates)
+            for bad in ("false", 2, []):
+                with self.subTest(align_source_fps=bad), self.assertRaises(nodes_shared.BytePlusException):
+                    await self.run_node(video=video, periodic_stutter={**REPAIR, "align_source_fps": bad})
+            upload.assert_not_called()
+            submit.assert_not_called()
+
     def test_side_by_side(self):
         path = nodes_mediakit.build_side_by_side(self.source, self.enhanced)
         import av
@@ -1131,6 +1263,21 @@ class ImageEnhanceRequestTests(unittest.TestCase):
         both = self.build(size={"output_size": "target size", "target_width": 1200, "target_height": 900})
         self.assertEqual((both["target_width"], both["target_height"]), (1200, 900))
         self.assertNotIn("multiple", both)
+
+    def test_image_request_defaults_and_enabled_controls_only(self):
+        self.assertEqual(nodes_mediakit.build_image_enhance_request(self.URL, {}, {}), self.build())
+        for version in ("standard", "professional", "max"):
+            for mode in ("generative_first", "fidelity_first"):
+                with self.subTest(version=version, mode=mode):
+                    tool = {"tool_version": version, "generative_enhance_mode": mode}
+                    size = {"output_size": "target size", "target_width": "1024", "target_height": 0, "multiple": -1}
+                    expected = {"image_url": self.URL, "tool_version": version, "target_width": 1024}
+                    if version != "standard":
+                        expected["generative_enhance_mode"] = mode
+                    if version == "max":
+                        expected["enable_correct_color"] = True
+                    self.assertEqual(self.build(tool, size), expected)
+        self.assertEqual(self.build(size={"multiple": "2.456", "target_width": -1})["multiple"], 2.46)
 
     def test_version_limits(self):
         self.assertEqual(self.plan("standard", (1000, 800)), (2000, 1600))
@@ -1299,6 +1446,31 @@ class ImageEnhanceNodeTests(unittest.IsolatedAsyncioTestCase):
                 _, ext = self.downloads[-2]
                 self.assertNotEqual(ext, "mp4")
                 self.assertTrue(ext.isalnum())
+
+    async def test_invalid_image_controls_stop_before_upload_or_billing(self):
+        image = solid(256, 256, 0)
+        for bad in ("unknown", False, [], 2):
+            for fields in (
+                {"tool_version": bad},
+                {"tool_version": {"tool_version": bad}},
+                {"output_size": bad},
+                {"output_size": {"output_size": bad}},
+            ):
+                with self.subTest(fields=fields), self.assertRaises(nodes_shared.BytePlusException):
+                    await self.run_node(image=image, **fields)
+        for field in ("target_width", "target_height"):
+            for bad in (-1, 630.5, True, float("inf"), [], "invalid"):
+                size = {"output_size": "target size", "target_width": 1024, "target_height": 1024, field: bad}
+                with self.subTest(size=size), self.assertRaises(nodes_shared.BytePlusException):
+                    await self.run_node(image=image, output_size=size)
+        for bad in (True, [], "invalid", float("nan"), 0.999, 31):
+            with self.subTest(multiple=bad), self.assertRaises(nodes_shared.BytePlusException):
+                await self.run_node(image=image, output_size={"multiple": bad})
+        for bad in ("false", 2, []):
+            for field in ("enable_correct_color", "generative_enhance_mode"):
+                with self.subTest(field=field, bad=bad), self.assertRaises(nodes_shared.BytePlusException):
+                    await self.run_node(image=image, tool_version={"tool_version": "max", field: bad})
+        self.assertEqual((self.fake.calls, self.uploads), ([], []))
 
     async def test_checks_before_any_upload(self):
         with self.assertRaisesRegex(Exception, "not both"):
