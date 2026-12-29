@@ -297,12 +297,12 @@ SEEDANCE_1_MIN_DURATION = 2
 SEEDANCE_1_MAX_DURATION = 12
 SEEDANCE_1_DEFAULT_DURATION = 5
 
-# Seedance 2.x (nodes_seedance2.py). The first option remains the workflow default.
+# Seedance 2.x DynamicCombo selects the first option for new nodes. Saved workflows use the label.
 SEEDANCE2_CORE_MODEL_OPTIONS = {
+    "Seedance 2.6": SEEDANCE_2_6_UI_MODEL,
     "Seedance 2.5": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Draft": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Flash": SEEDANCE_2_5_FLASH_UI_MODEL,
-    "Seedance 2.6": SEEDANCE_2_6_UI_MODEL,
     "Seedance 2.6 Flash": SEEDANCE_2_6_FLASH_UI_MODEL,
     "Seedance 2.0": "dreamina-seedance-2-0",
     "Seedance 2.0 Fast": "dreamina-seedance-2-0-fast",

@@ -6,7 +6,7 @@ Core ComfyUI ships its own ByteDance nodes in `comfy_api_nodes/nodes_bytedance.p
 
 Read on 2026-12-23 against [v0.49.3](https://github.com/Comfy-Org/ComfyUI/tree/a75193d3fb7218b5bc53d8be6f2542a6cbcc5def/comfy_api_nodes) and [master](https://github.com/Comfy-Org/ComfyUI/tree/908b255d84823bcd8449ce149bdd1ef3706a6490/comfy_api_nodes). Both include standard 2.6. Master also lists 2.6 Flash at 720p and 1080p. The [direct API](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) additionally offers 480p on Flash. Both variants support MP4 and MOV. Only standard 2.5 supports Draft.
 
-Keep the released 2.5 node titles and default, plus search aliases for both core versions. Use adaptive ratio and automatic duration for auto reference tasks. Flash supports 10 images, 5 videos and 5 audio clips across 20 asset slots. The [BytePlus 3D catalog](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-list#3d-generation) has no counterpart for core's two Seed3D 3.0 nodes. The alias test excludes those IDs explicitly.
+Keep the released 2.5 node titles and search aliases for both core versions. New generation nodes default to standard Seedance 2.6. Use adaptive ratio and automatic duration for auto reference tasks. Flash supports 10 images, 5 videos and 5 audio clips across 20 asset slots. The [BytePlus 3D catalog](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/model-list#3d-generation) has no counterpart for core's two Seed3D 3.0 nodes. The alias test excludes those IDs explicitly.
 
 ## Partner-node comparison, December 12, 2026
 

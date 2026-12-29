@@ -105,9 +105,9 @@ from .nodes_video import (
 )
 
 SEEDANCE_MODEL_TOOLTIP = (
-    "Seedance 2.6 supports 720p, 1080p and 4K. "
+    "Seedance 2.6 (default) supports 720p, 1080p and 4K. "
     "Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. "
-    "Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
+    "Seedance 2.5 offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
     "All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview "
     "for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds."
 )

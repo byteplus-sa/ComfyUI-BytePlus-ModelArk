@@ -67,10 +67,11 @@ SEEDANCE26_IDS = {
     "Seedance 2.6 Flash": "dreamina-seedance-2-6-flash-261215",
 }
 MODEL_LABELS = [
+    "Seedance 2.6",
     "Seedance 2.5",
     "Seedance 2.5 Draft",
     "Seedance 2.5 Flash",
-    *SEEDANCE26_IDS,
+    "Seedance 2.6 Flash",
     "Seedance 2.0",
     "Seedance 2.0 Fast",
     "Seedance 2.0 Mini",
@@ -377,14 +378,19 @@ class SchemaTests(unittest.TestCase):
         self.assertTrue(seed["control_after_generate"])
         self.assertNotIn("enable_random_seed", req)
 
-    def test_model_options_and_child_order(self):
+    def test_new_nodes_default_to_standard_seedance26(self):
         for node_cls in (
             nodes_seedance2.BytePlusSeedance2TextToVideo,
             nodes_seedance2.BytePlusSeedance2FirstLastFrame,
             nodes_seedance2.BytePlusSeedance2Reference,
         ):
-            _info, req, _opt = v1_inputs(node_cls)
-            self.assertEqual([o["key"] for o in req["model"][1]["options"]], MODEL_LABELS)
+            with self.subTest(node=node_cls.NODE_ID):
+                _info, req, _opt = v1_inputs(node_cls)
+                model = req["model"][1]
+                self.assertEqual(model.get("default", model["options"][0]["key"]), "Seedance 2.6")
+                self.assertEqual([o["key"] for o in model["options"]], MODEL_LABELS)
+
+    def test_model_options_and_child_order(self):
         for label in MODEL_LABELS:
             omni = label.startswith(("Seedance 2.5", "Seedance 2.6"))
             with self.subTest(label=label):

@@ -6,7 +6,7 @@ Calls go straight to BytePlus and are billed to your BytePlus account (contract 
 
 > **Status: v0.18.2.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**Source changes since v0.18.2.** The current source adds project selection for Seedance asset lookups, supports the extended draft window and adapts Image to UGC Video for ComfyUI 0.31. The v0.18.2 tag still applies a seven-day limit to drafts.
+**Source changes since v0.18.2.** New Seedance 2.x generation nodes default to **Seedance 2.6**. Saved workflows keep their model choices. The current source adds project selection for Seedance asset lookups, supports the extended draft window and adapts Image to UGC Video for ComfyUI 0.31. The v0.18.2 tag still applies a seven-day limit to drafts.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
@@ -14,7 +14,7 @@ Calls go straight to BytePlus and are billed to your BytePlus account (contract 
 
 **Previously in v0.18.1.** Video templates open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Saved workflows keep their model choices.
 
-**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Newly added nodes default to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
+**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. In v0.18.0, newly added nodes defaulted to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
 
 **Previously in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
 
@@ -46,7 +46,7 @@ OmniHuman cancellation now recognizes the service's HTTP 400 "already started" r
 
 Registry publication and security review are separate. Check the version status before updating through Manager; a pending or flagged version may not be offered yet.
 
-**Seedance 2.6.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. Templates select 2.6 for regular generation. A node added from search starts on 2.5.
+**Seedance 2.6.** Search for `Seedance 2.6` in ComfyUI. The text, frame and reference nodes retain their Seedance 2.5 titles. In the current source, new nodes and regular video templates start on standard 2.6. Use the `model` menu to select another variant. Both 2.6 and 2.6 Flash use their own model IDs in `ap-southeast-1` and appear in **Video Query Tasks**.
 
 - [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
 - [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) (`dreamina-seedance-2-6-flash-261215`) generates 4 to 30 seconds at 480p, 720p or 1080p. It defaults to 720p and MP4. Set `output_format` to `mov` to request MOV.
