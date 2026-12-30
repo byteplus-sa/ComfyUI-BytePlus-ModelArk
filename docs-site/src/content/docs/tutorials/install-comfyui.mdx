@@ -1,6 +1,6 @@
 ---
 title: "Install ComfyUI"
-description: "Install ComfyUI and the BytePlus ModelArk node pack, then confirm that the nodes, templates and Settings page are available."
+description: "Install ComfyUI, add the BytePlus for ComfyUI node pack, and check that the nodes, templates and Settings page are available."
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -33,31 +33,31 @@ For a computer or environment that needs another installation method, follow the
 
 ## Install the BytePlus pack
 
-Use **Nodes Manager** as your first choice: **top-left dropdown > Extensions > Nodes Manager > search `byteplus` > Install**. Click the ComfyUI logo beside the small down arrow to open the dropdown, then choose **Extensions**.
+Start with **top-left dropdown > Extensions > Nodes Manager > search `byteplus`**.
 
-<Shot src="guides/nodes-manager-menu.webp" alt="ComfyUI top-left dropdown with Extensions visible" caption="Open the dropdown beside the ComfyUI logo, then choose Extensions." />
-
-In older layouts with a **Manager** button, open **ComfyUI-Manager > Custom Nodes Manager** instead.
-
-<Shot src="guides/nodes-manager-byteplus.webp" alt="Nodes Manager with byteplus search results and byteplus-sa publisher labels" caption="Search byteplus and choose the ModelArk package from byteplus-sa." />
-
+<div class="manager-steps">
 <Steps>
 
-1. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**. Choose **BytePlus for ComfyUI** from **byteplus-sa** (package ID: `ComfyUI-BytePlus-ModelArk`).
-2. Press **Install** and wait for the package and its requirements to finish installing. If it is already installed, open the card and use **Update** when a newer release is available.
-3. Click **Apply Changes** if prompted, or restart ComfyUI. In Desktop, close and reopen the application. For a manual server, stop and restart the server process, then reload the browser tab. Reloading a tab alone does not load a newly installed Python node pack.
+1. Click the **ComfyUI logo** at the top left of the editor and choose **Extensions**. In older layouts, use **Manager > Custom Nodes Manager**.
+2. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**.
+3. Choose **BytePlus for ComfyUI** from **byteplus-sa** (`ComfyUI-BytePlus-ModelArk`). Click **Install**, or **Update** if a newer version is available for an installed pack.
+4. Wait for installation to finish. Click **Apply Changes** if prompted. Otherwise reopen Desktop or restart the ComfyUI server, then reload the editor. Reloading the tab alone won’t load new nodes.
 
 </Steps>
+<Shot src="guides/nodes-manager-menu.webp" alt="ComfyUI menu with Extensions highlighted below Settings" caption="Choose Extensions to open Nodes Manager." />
+</div>
 
-The OmniHuman nodes use this same installation. For the separate **BytePlus Avatar Studio** app, install its package from **byteplus-sa** in the same results as well; Studio is not needed for this course.
+<Shot src="guides/nodes-manager-byteplus.webp" alt="Search results showing BytePlus for ComfyUI and BytePlus Avatar Studio with the same blue logo" caption="Choose BytePlus for ComfyUI for this course. BytePlus Avatar Studio is a separate app." />
+
+The pack includes the OmniHuman nodes. To use [BytePlus Avatar Studio](../../custom-apps/avatar-studio/), install that app as well.
 
 Use the **Comfy CLI** as your second option and a **release ZIP** only as a last resort. The [pack installation guide](../../get-started/install/) covers both alternatives and the **Install path already exists** error. If an update reports that no release is available for the selected option, follow the [update guide](../../get-started/update/) instead of assuming the pack is current.
 
 ## Update before later lessons
 
-When a lesson asks you to update the pack, return to **top-left dropdown > Extensions > Nodes Manager > search `byteplus`**. Open the **ComfyUI-BytePlus-ModelArk** card from **byteplus-sa** and choose **Update** when a newer release is available. Wait for completion, then **Apply Changes** if prompted or restart ComfyUI and reload the editor. Do not install another copy.
+Return to **top-left dropdown > Extensions > Nodes Manager > search `byteplus`**. Open **BytePlus for ComfyUI** from **byteplus-sa** and choose **Update** when available. After the update, click **Apply Changes** if prompted or restart ComfyUI and reload the editor. Keep just one copy of the pack.
 
-<Shot src="guides/nodes-manager-update.webp" alt="BytePlus ModelArk selected in Nodes Manager with the Update button and update-options dropdown visible" caption="An installed pack has Update in its details panel; the adjacent dropdown shows update options." />
+<Shot src="guides/nodes-manager-update.webp" alt="BytePlus for ComfyUI selected in Nodes Manager with Update under Actions" caption="The card shows your installed version. Use the arrow beside Update to see your options." />
 
 If no release is available for the selected option, check the [update guide](../../get-started/update/). If Manager shows **Install** but reports that the folder already exists, use the [installation recovery steps](../../get-started/install/#if-the-install-path-already-exists). Keep your workflows and `user/.env` credentials.
 

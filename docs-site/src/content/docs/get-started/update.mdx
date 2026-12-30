@@ -6,7 +6,7 @@ description: "Update BytePlus through Nodes Manager first, use the Comfy CLI sec
 import { Steps, Aside } from '@astrojs/starlight/components';
 import Shot from '../../../components/Shot.astro';
 
-Start with **top-left dropdown > Extensions > Nodes Manager > search `byteplus` > Update**. Use [Nodes Manager first](#update-with-nodes-manager-recommended), the [Comfy CLI second](#update-with-the-comfy-cli), and a [release ZIP only as a last resort](#update-a-manual-zip-last-resort). The [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk) lists package versions. Your saved keys stay in `user/.env`, outside the pack folder.
+Open **BytePlus for ComfyUI** by **byteplus-sa** in [Nodes Manager](#update-with-nodes-manager-recommended) and choose **Update**. If Manager is unavailable, try the [Comfy CLI](#update-with-the-comfy-cli). Use a [release ZIP](#update-a-manual-zip-last-resort) only as a last resort. The [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk) lists package versions. Your saved keys stay in `user/.env`, outside the pack folder.
 
 Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-separation options](../../nodes/seedream-layer-separation/). After updating, select `seedream 5.5` on either node; existing workflows keep their previous model. Your account needs early-access entitlement. Media URLs must resolve to public addresses; local and private-network download URLs are rejected.
 
@@ -130,16 +130,16 @@ After updating to v0.9.0:
 
 <Steps>
 
-1. Open the ComfyUI editor's **top-left dropdown**, then choose **Extensions** to open **Nodes Manager**.
-2. Search for **byteplus** and select **BytePlus for ComfyUI** from **byteplus-sa**. You can also check **Updates Available** in the sidebar.
-3. Open the installed package's card and choose **Update**. Use the adjacent dropdown to review the available update options if needed.
-4. Wait for the update to finish, then click **Apply Changes** if prompted, or restart ComfyUI. Reload the editor after the restart.
+1. Click the **ComfyUI logo** to open the top-left dropdown. Choose **Extensions** to open **Nodes Manager**.
+2. Search for **BytePlus for ComfyUI** and open the card from **byteplus-sa**. You can also find pending updates under **Updates Available**.
+3. In **Node Pack Info**, choose **Update** under **Actions**.
+4. Wait for the update to finish, then click **Apply Changes** if prompted or restart ComfyUI. Reload the editor after the restart.
 
 </Steps>
 
-<Shot src="guides/nodes-manager-update.webp" alt="Installed BytePlus ModelArk package in Nodes Manager with Update in its details panel" caption="Open the installed package's card to find Update and its option dropdown." />
+<Shot src="guides/nodes-manager-update.webp" alt="BytePlus for ComfyUI selected in Nodes Manager with Update under Actions" caption="The card shows your installed version. Use the arrow beside Update to see your options." />
 
-The **OmniHuman nodes** update with ModelArk. If you use the separate **BytePlus Avatar Studio** app, update both `ComfyUI-BytePlus-ModelArk` and `ComfyUI-BytePlus-Avatar-Studio` through the same search results.
+Updating **BytePlus for ComfyUI** (`ComfyUI-BytePlus-ModelArk`) also updates the **OmniHuman nodes**. If you use **BytePlus Avatar Studio**, search for `byteplus` and update its separate package (`ComfyUI-BytePlus-Avatar-Studio`) too.
 
 <Aside type="note" title="No release is available for the selected update option">
 This message is not proof that you have the newest version. Check the update dropdown and compare your installed version with the Registry's versions. You may already have the selected release, or no eligible release may be available for that option. A listing marked Active does not guarantee that each version is approved; pending or flagged versions may be unavailable. The CLI uses the same Registry.

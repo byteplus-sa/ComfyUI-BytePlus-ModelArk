@@ -22,16 +22,17 @@ jobs.
 
 ## Install
 
-**Requires:** ComfyUI **0.31.0 or later** and
-**ComfyUI-BytePlus-ModelArk 0.10.0 or later**. Install the companion separately;
-see [Install ModelArk](../../get-started/install/).
+Avatar Studio requires ComfyUI **0.31.0 or later** and the
+[BytePlus for ComfyUI node pack](../../get-started/install/)
+(**ComfyUI-BytePlus-ModelArk 0.10.0 or later**).
 
 ### Nodes Manager (recommended)
 
-Use **top-left dropdown > Extensions > Nodes Manager > search `byteplus` >
-Install**. No separate ZIP download is needed.
+Use **top-left dropdown > Extensions > Nodes Manager > search `byteplus`**.
 
-1. Open the dropdown beside the **ComfyUI logo** at the top left of the editor.
+<div class="manager-steps">
+
+1. Click the **ComfyUI logo** at the top left of the editor.
    Choose **Extensions** to open **Nodes Manager**.
 2. Keep **Node Pack** selected and search for **byteplus**.
 3. Install **BytePlus for ComfyUI**
@@ -39,12 +40,13 @@ Install**. No separate ZIP download is needed.
    (`ComfyUI-BytePlus-Avatar-Studio`), both from **byteplus-sa**.
 4. If either package is already installed, open its card and choose **Update**
    when a newer release is available. Do not install a duplicate copy.
-5. Wait for completion, then click **Apply Changes** if prompted, or restart
+5. Wait for completion, then click **Apply Changes** if prompted or restart
    ComfyUI. Reload the editor after the restart.
 
-<Shot src="guides/nodes-manager-menu.webp" alt="ComfyUI top-left dropdown with Extensions visible" caption="Choose Extensions from the editor's dropdown to open Nodes Manager." />
+<Shot src="guides/nodes-manager-menu.webp" alt="ComfyUI menu with Extensions highlighted below Settings" caption="Choose Extensions to open Nodes Manager." />
+</div>
 
-<Shot src="guides/nodes-manager-byteplus.webp" alt="Nodes Manager results for byteplus showing the ModelArk and Avatar Studio packages" caption="Install both packages from byteplus-sa, or open an installed card to update it." />
+<Shot src="guides/nodes-manager-byteplus.webp" alt="Nodes Manager results for byteplus showing BytePlus Avatar Studio and BytePlus for ComfyUI by byteplus-sa" caption="Avatar Studio needs both packages from byteplus-sa." />
 
 Use the same route to update both packages later. Older ComfyUI layouts use
 **Manager > Custom Nodes Manager**.
@@ -79,7 +81,7 @@ Registry; the CLI does not bypass release availability.
 ### Release ZIP (last resort)
 
 1. Use a ZIP only when Manager and the CLI cannot install the required release.
-   Install the [ModelArk companion](../../get-started/install/) first, then
+   Install the [BytePlus for ComfyUI node pack](../../get-started/install/) first, then
    download the Studio ZIP from
    [Avatar Studio Releases](https://github.com/byteplus-sa/ComfyUI-BytePlus-Avatar-Studio/releases).
 2. Close ComfyUI. Move any old Studio folder to a backup **outside

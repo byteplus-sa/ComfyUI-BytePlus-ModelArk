@@ -133,6 +133,12 @@ h1#_top { font-size: 2.25rem; font-weight: 650; letter-spacing: -0.035em; line-h
 }
 figure.shot { margin: 1.5rem 0; }
 figure.shot figcaption { color: var(--sl-color-gray-3); font-size: 0.8125rem; margin-top: 0.6rem; }
+
+/* Keep the narrow ComfyUI menu beside its instructions when space allows. */
+.manager-steps { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: start; }
+.manager-steps > :first-child { flex: 1 1 21rem; }
+.manager-steps > figure.shot { flex: 0 1 15rem; margin: 0; }
+
 video { border: 1px solid var(--sl-color-hairline); border-radius: 10px; background: #000; }
 audio { width: 100%; max-width: 28rem; color-scheme: dark; }
 :root[data-theme='light'] audio { color-scheme: light; }
