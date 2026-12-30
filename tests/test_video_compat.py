@@ -45,6 +45,22 @@ def encoded_frames(video):
         return [bytes(packet) for packet in source.demux(video=0) if packet.size]
 
 
+def matroska_clip(rate=24, gap=0):
+    # Matroska omits the first decode timestamps when frames are reordered.
+    data = io.BytesIO()
+    with av.open(data, "w", format="matroska") as output:
+        video = output.add_stream("h264", rate=rate)
+        encoder = video.codec_context
+        encoder.width, encoder.height, encoder.pix_fmt = 96, 64, "yuv420p"
+        encoder.options = {"x264-params": "bframes=2:b-adapt=0"}
+        for i in range(48):
+            frame = av.VideoFrame.from_ndarray(np.full((64, 96, 3), 4 * i, np.uint8), format="rgb24")
+            frame.pts, frame.time_base = i + (gap if i >= 24 else 0), 1 / Fraction(rate)
+            output.mux(video.encode(frame))
+        output.mux(video.encode(None))
+    return InputImpl.VideoFromFile(data)
+
+
 def short_tone_clip(delay):
     """A 15 ms tone exposes lost AAC priming, especially without B-frames."""
     data = io.BytesIO()
@@ -87,24 +103,32 @@ class VideoCompatibilityTests(unittest.TestCase):
         self.assertEqual(video.get_dimensions(), (48, 64))
 
     def test_matroska_b_frames_keep_presentation_order_across_join(self):
-        # Matroska omits the first decode timestamps when frames are reordered.
-        data = io.BytesIO()
-        with av.open(data, "w", format="matroska") as output:
-            video = output.add_stream("h264", rate=24)
-            encoder = video.codec_context
-            encoder.width, encoder.height, encoder.pix_fmt = 96, 64, "yuv420p"
-            encoder.options = {"x264-params": "bframes=2:b-adapt=0"}
-            for i in range(48):
-                frame = av.VideoFrame.from_ndarray(np.full((64, 96, 3), 4 * i, np.uint8), format="rgb24")
-                frame.pts, frame.time_base = i, Fraction(1, 24)
-                output.mux(video.encode(frame))
-            output.mux(video.encode(None))
-        source = InputImpl.VideoFromFile(data)
+        source = matroska_clip()
         (joined,) = self.join.execute({"video0": [source, source]}).args
         self.assertEqual(encoded_frames(joined), encoded_frames(source) * 2)
         with av.open(joined.get_stream_source()) as container:
             times = [frame.time for frame in container.decode(video=0)]
         np.testing.assert_allclose(times, np.arange(96) / 24, atol=0.002)
+
+    def test_matroska_joins_do_not_accumulate_timebase_rounding(self):
+        for rate in (Fraction(24), Fraction(30000, 1001)):
+            with self.subTest(rate=rate):
+                source = matroska_clip(rate)
+                (joined,) = self.join.execute({"video0": [source] * 10}).args
+                with av.open(joined.get_stream_source()) as container:
+                    times = sorted(p.pts * p.time_base for p in container.demux(video=0) if p.size)
+                self.assertEqual(len(times), 480)
+                for i, start in enumerate(times[::48]):
+                    self.assertLessEqual(abs(start - i * 48 / rate), Fraction(1, 2000))
+
+    def test_matroska_variable_frame_spacing_preserves_the_video_gap(self):
+        source = matroska_clip(gap=2)
+        with av.open(source.get_stream_source()) as container:
+            end = max((p.pts + p.duration) * p.time_base for p in container.demux(video=0) if p.size)
+        (joined,) = self.join.execute({"video0": [source, source]}).args
+        with av.open(joined.get_stream_source()) as container:
+            times = sorted(p.pts * p.time_base for p in container.demux(video=0) if p.size)
+        self.assertEqual(times[48], end)
 
     def test_rejects_ambiguous_or_invalid_packet_timing(self):
         for timing in (

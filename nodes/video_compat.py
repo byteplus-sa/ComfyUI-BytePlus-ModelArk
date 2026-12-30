@@ -71,18 +71,40 @@ def _video_packets(packets):
 def _append_video(source, output, track, offset):
     # Move both presentation and decode timestamps, preserving B-frame reordering.
     stream = source.streams.video[0]
-    shift = round(offset / stream.time_base) - (stream.start_time or 0)
-    end = offset
+    origin = stream.start_time or 0
+    shift = round(offset / stream.time_base) - origin
+    rate = stream.average_rate
+    step = 1 / (rate * stream.time_base) if rate else Fraction()
+    ticks, scale = step.as_integer_ratio()
+    quantized = scale > 1
+    end = last_index = count = 0
     for packet in _video_packets(source.demux(stream)):
+        pts = packet.pts - origin
+        if not packet.duration and not step:
+            raise BytePlusException(get_text("err_concat_video_inputs"))
+        duration = packet.duration or round(step)
+        end = max(end, pts + duration)
+        if quantized:
+            # B-frames arrive out of order. Check each PTS against the nearest
+            # frame within half a tick, using integers (24 fps = 125/3 ms).
+            position = pts * scale
+            index = (position + ticks // 2) // ticks
+            quantized = (
+                pts >= 0 and 2 * abs(position - index * ticks) <= scale and abs(duration * scale - ticks) < scale
+            )
+            last_index = max(last_index, index)
+            count += 1
         packet.dts += shift
         packet.pts += shift
-        duration = packet.duration or round(1 / (stream.average_rate * stream.time_base))
-        end = max(end, (packet.pts + duration) * stream.time_base)
         packet.stream = track
         output.mux(packet)
-    if end == offset:
+    if not end:
         raise BytePlusException(get_text("err_concat_video_empty"))
-    return end
+    # Keep the exact accumulated offset. A 24 fps Matroska packet can carry
+    # only 41 ms, so adding its rounded end at every join would lose time.
+    if quantized and last_index + 1 == count:
+        return offset + count / rate
+    return offset + end * stream.time_base
 
 
 def _join(clips, audio):
