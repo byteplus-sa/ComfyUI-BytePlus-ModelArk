@@ -946,16 +946,18 @@ class NodeTests(NodeFixture):
                 composed.append(rgb.copy())
                 return rgb
 
-            # Compare every RGB sample before and after compression. Pin x264 to one
-            # thread here so parallel slice decisions cannot affect pixel equality.
+            # Identical RGB frames can produce slightly different lossy YUV on
+            # different x264 paths. Keep CRF 18 and fix the CPU path for this test.
+            encoder_options = {"threads": "1", "x264-params": "asm=0:cpu-independent=1"}
             with (
-                mock.patch.dict(nodes_mediakit.COMPARISON_ENCODER_OPTIONS, threads="1"),
+                mock.patch.dict(nodes_mediakit.COMPARISON_ENCODER_OPTIONS, encoder_options),
                 mock.patch.object(nodes_mediakit, "_draw_labels", record_frame),
             ):
                 path, before, after = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
             with av.open(path) as clip:
                 frames = list(clip.decode(video=0))
             self.assertEqual((len(composed), len(frames)), (24, 24))
+            self.assertEqual([f.pts * f.time_base * 24 for f in frames], list(range(24)))
             return {
                 "composed RGB": numpy.stack(composed),
                 "decoded YUV": numpy.stack([f.to_ndarray(format="yuv420p") for f in frames]),
