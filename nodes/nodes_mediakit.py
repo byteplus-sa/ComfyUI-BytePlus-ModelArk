@@ -214,11 +214,12 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
             max_errors=MEDIAKIT_MAX_POLL_ERRORS,
             poll_seconds=poll_seconds,
         )
+        # Malformed replies are non-retryable lookup errors. Keep the accepted ID for recovery.
         if task.get("task_id") not in (None, task_id):
-            raise BytePlusException(get_text("err_mediakit_unexpected", status="mismatched task_id"))
+            raise RetryableRequestError(get_text("err_mediakit_unexpected", status="mismatched task_id"))
         status = task.get("status")
         if status == "completed":
-            return task
+            return {**task, "task_id": task_id}
         if status == "failed":
             raise BytePlusException(
                 get_text(
@@ -228,7 +229,7 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
                 )
             )
         if status not in ("queued", "pending", "running", "processing"):
-            raise BytePlusException(get_text("err_mediakit_unexpected", status="invalid task status"))
+            raise RetryableRequestError(get_text("err_mediakit_unexpected", status="invalid task status"))
         elapsed = int(time.monotonic() - started)
         send_node_text(node_id, plain_text("mediakit_task_progress", status=status, elapsed=elapsed))
         await sleep_interruptible(poll_seconds)
@@ -425,11 +426,11 @@ async def _download(url, prefix, ext="mp4"):
     """
     from .utils_download import MAX_IMAGE_DOWNLOAD_BYTES, download_host, download_to_file, public_download_session
 
-    path = _temp_path(prefix, ext)
     timeout = aiohttp.ClientTimeout(
         total=None, sock_connect=MEDIAKIT_REQUEST_TIMEOUT_SECONDS, sock_read=MEDIAKIT_DOWNLOAD_STALL_SECONDS
     )
     try:
+        path = _temp_path(prefix, ext)
         async with public_download_session(timeout=timeout) as session:
             options = {"max_bytes": MAX_IMAGE_DOWNLOAD_BYTES} if ext != "mp4" else {}
             await download_to_file(session, url, path, timeout, **options)
@@ -527,6 +528,18 @@ async def submit_and_wait(client, path, body, node_id, submitted_key):
 
 def task_response(task):
     return json.dumps({k: v for k, v in task.items() if k != "request_id"}, ensure_ascii=False)
+
+
+async def _download_task_video(task, url, prefix):
+    """A failed local download must leave the user able to retrieve the paid result."""
+    try:
+        if not isinstance(url, str) or not url:
+            raise BytePlusException(get_text("err_mediakit_unexpected", status="completed without video_url"))
+        return await _download(url, prefix)
+    except BytePlusException as error:
+        raise BytePlusException(
+            get_text("err_mediakit_collect", task_id=task["task_id"], detail=_reason(error))
+        ) from None
 
 
 async def make_comparison(build, video, link, prefix, *args):
@@ -988,9 +1001,7 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
             mediakit_client, "/tools/enhance-video", body, cls.hidden.unique_id, "vcube_task_submitted"
         )
         result_url = task_result(task).get("video_url")
-        if not result_url:
-            raise BytePlusException(get_text("err_mediakit_unexpected", status="completed without video_url"))
-        enhanced_path = await _download(result_url, "vcube_enhanced")
+        enhanced_path = await _download_task_video(task, result_url, "vcube_enhanced")
 
         # Without a comparison, nodes using those outputs are skipped rather than failing on None.
         comparison_video = source_frame = enhanced_frame = ExecutionBlocker(None)
@@ -1223,7 +1234,7 @@ class BytePlusVideoSmoothness(comfy_io.ComfyNode):
             source = video if video is not None else await _pass_through_source(link)
             return comfy_io.NodeOutput(source, ExecutionBlocker(None), inserted, duplicates, task_response(task))
 
-        repaired_path = await _download(repaired_url, "smooth_repaired")
+        repaired_path = await _download_task_video(task, repaired_url, "smooth_repaired")
         comparison_video = ExecutionBlocker(None)
         if comparison:
             comparison_path = await _removing_on_interrupt(

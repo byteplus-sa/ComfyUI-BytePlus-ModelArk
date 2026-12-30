@@ -286,6 +286,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
                     )
                 self.assertNotIn(status, str(error.exception))
+                self.assertIn(fake.submit[1]["task_id"], str(error.exception))
                 self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
                 progress.assert_not_called()
                 delay.assert_not_awaited()
@@ -359,7 +360,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_poll_cannot_reassign_the_submitted_task(self):
         for status in ("running", "failed", "completed"):
-            for other in ("other", "", 42):
+            for other in ("unrelated-task", "", 42):
                 reply = {"success": True, "task_id": other, "status": status}
                 fake = FakeMediaKit(task_statuses=[(200, reply), "completed"])
                 with (
@@ -367,11 +368,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     mock.patch.object(nodes_mediakit, "_send", fake),
                     mock.patch.object(nodes_mediakit, "sleep_interruptible"),
                 ):
-                    with self.assertRaisesRegex(nodes_shared.BytePlusException, "task_id"):
+                    with self.assertRaisesRegex(nodes_shared.BytePlusException, "task_id") as failure:
                         await nodes_mediakit.submit_and_wait(
                             self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
                         )
+                    self.assertIn(fake.submit[1]["task_id"], str(failure.exception))
+                    self.assertNotIn("unrelated-task", str(failure.exception))
                     self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
+
+    async def test_completed_poll_without_id_preserves_the_accepted_task_in_metadata(self):
+        for fields in ({}, {"task_id": None}):
+            reply = {"status": "completed", "result": FakeMediaKit.VCUBE_RESULT, **fields}
+            fake = FakeMediaKit([(200, reply)])
+            with self.subTest(fields=fields), mock.patch.object(nodes_mediakit, "_send", fake):
+                task = await nodes_mediakit.submit_and_wait(
+                    self.client, "/tools/enhance-video", {}, None, "vcube_task_submitted"
+                )
+                response = json.loads(nodes_mediakit.task_response(task))
+                self.assertEqual(response.get("task_id"), fake.submit[1]["task_id"])
+                self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
 
     async def test_image_retry_never_replays_an_ambiguous_failure_after_throttling(self):
         for throttles in range(nodes_mediakit.IMAGE_RATE_LIMIT_RETRIES + 1):
@@ -544,6 +559,26 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
 @requires_comfyui
 class DownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_smoothness_keeps_task_id_when_local_storage_is_unavailable(self):
+        fake = FakeMediaKit(["completed"])
+        node = nodes_mediakit.BytePlusVideoSmoothness
+        with (
+            mock.patch.object(nodes_mediakit, "_send", fake),
+            mock.patch.object(nodes_mediakit, "_temp_path", side_effect=PermissionError("private path")),
+            mock.patch.object(node, "hidden", SimpleNamespace(unique_id="8", prompt={})),
+            self.assertRaises(nodes_shared.BytePlusException) as error,
+        ):
+            await node.execute(
+                nodes_mediakit.MediaKitClient("test-key"),
+                periodic_stutter=REPAIR,
+                duplicate_frames="remove",
+                video_url="https://cdn.example/source.mp4",
+            )
+        self.assertIn(fake.submit[1]["task_id"], str(error.exception))
+        self.assertNotIn("private path", str(error.exception))
+        self.assertNotIn("auth_key", str(error.exception))
+        self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
+
     async def test_errors_hide_the_signed_query(self):
         import aiohttp
 
@@ -672,6 +707,20 @@ class NodeTests(NodeFixture):
         args = dict(tool_version=STANDARD, resolution={"resolution": "1080p"}, fps="source", bitrate_level="medium")
         args.update(kwargs)
         return await self.node.execute(self.client, **args)
+
+    async def test_missing_result_and_download_errors_preserve_the_paid_task(self):
+        for result in ({}, FakeMediaKit.VCUBE_RESULT):
+            fake = FakeMediaKit(["completed"], result=result)
+            with (
+                self.subTest(has_url=bool(result)),
+                mock.patch.object(nodes_mediakit, "_send", fake),
+                mock.patch.object(nodes_mediakit, "_download", side_effect=nodes_shared.BytePlusException("HTTP 502")),
+            ):
+                with self.assertRaises(nodes_shared.BytePlusException) as failure:
+                    await self.run_node(video_url="https://cdn.example/source.mp4")
+                self.assertIn(fake.submit[1]["task_id"], str(failure.exception))
+                self.assertNotIn("auth_key", str(failure.exception))
+                self.assertEqual([method for method, *_ in fake.calls], ["POST", "GET"])
 
     async def test_video_url_with_comparison(self):
         fake = FakeMediaKit()
