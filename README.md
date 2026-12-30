@@ -4,13 +4,13 @@ Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream ima
 
 Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
 
-> **Status: v0.18.2.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.19.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**Source changes since v0.18.2.** New Seedance 2.x generation nodes default to **Seedance 2.6**. Saved workflows keep their model choices. The current source adds project selection for Seedance asset lookups, supports the extended draft window and adapts Image to UGC Video for ComfyUI 0.31. The v0.18.2 tag still applies a seven-day limit to drafts.
+**New in v0.19.0.** New Seedance text, frame and reference nodes start with **Seedance 2.6 at 720p**. Saved workflows keep their model choices, and Draft stays on 2.5. This release removes fixed waits after video downloads, improves recovery of paid tasks and supports joining compatible clips on older ComfyUI versions. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#whats-new-in-v0190) for asset projects and the 14-day window for new drafts.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
-**New in v0.18.2.** Choose **480p** and select **MP4 or MOV** with **Seedance 2.6 Flash** in the text, frame and reference video nodes. A 480p Flash video is a regular generation and cannot be promoted through Draft to Final. Reference to Video rejects invalid `task_type` values before uploading media. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-flash-in-v0182).
+**Previously in v0.18.2.** Choose **480p** and select **MP4 or MOV** with **Seedance 2.6 Flash** in the text, frame and reference video nodes. A 480p Flash video is a regular generation and cannot be promoted through Draft to Final. Reference to Video rejects invalid `task_type` values before uploading media. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-flash-in-v0182).
 
 **Previously in v0.18.1.** Video templates open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Saved workflows keep their model choices.
 
@@ -46,7 +46,7 @@ OmniHuman cancellation now recognizes the service's HTTP 400 "already started" r
 
 Registry publication and security review are separate. Check the version status before updating through Manager; a pending or flagged version may not be offered yet.
 
-**Seedance 2.6.** Search for `Seedance 2.6` in ComfyUI. The text, frame and reference nodes retain their Seedance 2.5 titles. In the current source, new nodes and regular video templates start on standard 2.6. Use the `model` menu to select another variant. Both 2.6 and 2.6 Flash use their own model IDs in `ap-southeast-1` and appear in **Video Query Tasks**.
+**Seedance 2.6.** Search for `Seedance 2.6` in ComfyUI. The text, frame and reference nodes retain their Seedance 2.5 titles. New nodes and regular video templates start on standard 2.6. Use the `model` menu to select another variant. Both 2.6 and 2.6 Flash use their own model IDs in `ap-southeast-1` and appear in **Video Query Tasks**.
 
 - [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
 - [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) (`dreamina-seedance-2-6-flash-261215`) generates 4 to 30 seconds at 480p, 720p or 1080p. It defaults to 720p and MP4. Set `output_format` to `mov` to request MOV.
@@ -335,7 +335,7 @@ Needs Dreamina Seedance Advanced Creation Rights and IAM AK/SK. See [Private Ass
 - Punctuation, number formatting, filler-word removal, speaker labels and hotwords. Advanced (ASR 2.0): dialogue context and an image for visual context, language detection, stereo channel split, silence-based segmentation, Traditional Chinese output, sensitive-word filtering.
 
 **Seed Voice Clone** (Voice Replication 2.0)
-- Trains into a voice slot (`S_…`, bought in the Seed Speech console) or a postpaid custom voice ID, waits until it's ready, and outputs `speaker_id`, a demo clip and `status_json`. The current source omits demo links and audio data from the status. In v0.18.2, nested demo links can remain in the JSON. If the service returns no demo, the node supplies half a second of silence.
+- Trains into a voice slot (`S_…`, bought in the Seed Speech console) or a postpaid custom voice ID, waits until it's ready, and outputs `speaker_id`, a demo clip and `status_json`. Version 0.19.0 omits demo links and audio data from the status. In v0.18.2, nested demo links can remain in the JSON. If the service returns no demo, the node supplies half a second of silence.
 - Use the `speaker_id` with TTS model `seed-icl-2.0` (`custom_speaker_id`) or in a Seed Audio reference slot.
 - **The first regular TTS call activates a postpaid slot, incurs the slot fee and permanently fixes the voice.** To review the demo first, disconnect the TTS branch and preview only `demo_audio`. Save the speaker ID for [later synthesis](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication).
 
@@ -451,7 +451,7 @@ Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** in ComfyUI or br
 
 **ComfyUI 0.31.** The editor adapts **Image to UGC Video** automatically. If you submit the workflow directly to the API, set `CreateVideo` input `bit_depth` to the number `8`.
 
-**Joining clips on older hosts.** The current source supplies **Concatenate Video** for **Consistent Character Shots** and **Seedance Video Extension** when an older host lacks the node. Use matching dimensions and compatible encodings across clips. The pack keeps the built-in node on newer hosts. If you use the v0.18.2 package, choose a ComfyUI version with the built-in node, such as 0.36 or 0.50.
+**Joining clips on older hosts.** Version 0.19.0 supplies **Concatenate Video** for **Consistent Character Shots** and **Seedance Video Extension** when an older host lacks the node. Use matching dimensions and compatible encodings across clips. The pack keeps the built-in node on newer hosts. If you use the v0.18.2 package, choose a ComfyUI version with the built-in node, such as 0.36 or 0.50.
 
 | Template | What it does |
 |---|---|
