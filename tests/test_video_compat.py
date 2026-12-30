@@ -86,6 +86,38 @@ class VideoCompatibilityTests(unittest.TestCase):
         (video,) = self.join.execute({"video0": [cropped]}).args
         self.assertEqual(video.get_dimensions(), (48, 64))
 
+    def test_matroska_b_frames_keep_presentation_order_across_join(self):
+        # Matroska omits the first decode timestamps when frames are reordered.
+        data = io.BytesIO()
+        with av.open(data, "w", format="matroska") as output:
+            video = output.add_stream("h264", rate=24)
+            encoder = video.codec_context
+            encoder.width, encoder.height, encoder.pix_fmt = 96, 64, "yuv420p"
+            encoder.options = {"x264-params": "bframes=2:b-adapt=0"}
+            for i in range(48):
+                frame = av.VideoFrame.from_ndarray(np.full((64, 96, 3), 4 * i, np.uint8), format="rgb24")
+                frame.pts, frame.time_base = i, Fraction(1, 24)
+                output.mux(video.encode(frame))
+            output.mux(video.encode(None))
+        source = InputImpl.VideoFromFile(data)
+        (joined,) = self.join.execute({"video0": [source, source]}).args
+        self.assertEqual(encoded_frames(joined), encoded_frames(source) * 2)
+        with av.open(joined.get_stream_source()) as container:
+            times = [frame.time for frame in container.decode(video=0)]
+        np.testing.assert_allclose(times, np.arange(96) / 24, atol=0.002)
+
+    def test_rejects_ambiguous_or_invalid_packet_timing(self):
+        for timing in (
+            [(0, None)],  # No decode timestamp to anchor the leading packet.
+            [(0, 0), (1, None), (2, 2)],  # Midstream gap.
+            [(None, 0)],  # Missing presentation timestamp.
+            [(0, None), (2, 2)],  # Backfill would decode after presentation.
+            [(0, 0), (1, 0)],  # Duplicate decode timestamp.
+        ):
+            packets = [SimpleNamespace(size=1, pts=pts, dts=dts, duration=1) for pts, dts in timing]
+            with self.subTest(timing=timing), self.assertRaises(BytePlusException):
+                list(video_compat._video_packets(packets))
+
     def test_audio_offset_is_relative_to_each_clip(self):
         # Shift the encoded tone forward by a quarter-second without adding silence to the data.
         data = io.BytesIO()

@@ -35,17 +35,45 @@ def _open_clip(video, codec):
     return av.open(source, options={"protocol_whitelist": "file"})
 
 
+def _video_packets(packets):
+    # Matroska can omit the leading decode timestamps of a B-frame sequence.
+    # Buffer at most one H.264 reorder window and require a real DTS anchor.
+    leading = []
+    last_dts = None
+    for packet in packets:
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        if not packet.size:
+            continue
+        if packet.pts is None:
+            raise BytePlusException(get_text("err_concat_video_inputs"))
+        if packet.dts is None:
+            if last_dts is not None or len(leading) >= 16 or (packet.duration or 0) <= 0:
+                raise BytePlusException(get_text("err_concat_video_inputs"))
+            leading.append(packet)
+            continue
+        if packet.dts > packet.pts or (last_dts is not None and packet.dts <= last_dts):
+            raise BytePlusException(get_text("err_concat_video_inputs"))
+        if leading:
+            dts = packet.dts
+            for prior in reversed(leading):
+                dts -= prior.duration
+                if dts > prior.pts:
+                    raise BytePlusException(get_text("err_concat_video_inputs"))
+                prior.dts = dts
+            yield from leading
+            leading.clear()
+        last_dts = packet.dts
+        yield packet
+    if leading:
+        raise BytePlusException(get_text("err_concat_video_inputs"))
+
+
 def _append_video(source, output, track, offset):
     # Move both presentation and decode timestamps, preserving B-frame reordering.
     stream = source.streams.video[0]
     shift = round(offset / stream.time_base) - (stream.start_time or 0)
     end = offset
-    for packet in source.demux(stream):
-        comfy.model_management.throw_exception_if_processing_interrupted()
-        if not packet.size:
-            continue
-        if packet.dts is None or packet.pts is None:
-            raise BytePlusException(get_text("err_concat_video_inputs"))
+    for packet in _video_packets(source.demux(stream)):
         packet.dts += shift
         packet.pts += shift
         duration = packet.duration or round(1 / (stream.average_rate * stream.time_base))
