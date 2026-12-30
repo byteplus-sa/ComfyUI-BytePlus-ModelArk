@@ -12,14 +12,18 @@ Version **0.8.0** adds [Seedream 5.5](../../nodes/seedream/) and its [layer-sepa
 
 Registry publication and security review are separate steps. A pending or flagged version may not be offered by Manager yet; check its version status rather than enabling unsafe installation overrides.
 
-## Source changes since v0.18.2
+<span id="source-changes-since-v0182"></span>
+
+## What’s new in v0.19.0
 
 - New Seedance text, frame and reference nodes default to **Seedance 2.6**. Their titles still say Seedance 2.5. Saved workflows keep the model you selected. For a draft, choose **Seedance 2.5 Draft**.
-- The current source adds `project_name` for Seedance [asset lookups](../../concepts/reference-media/) and honors the [14-day window for new drafts](../../concepts/draft-mode/#task-id-validity). The v0.18.2 tag still checks drafts against a seven-day limit.
+- Collect pending results or save their task IDs before restarting ComfyUI. After a download failure, follow the [recovery steps](../../concepts/interrupts/#collecting-a-result-after-a-download-fails) before starting another paid generation.
+- Video nodes return results without the previous fixed waits after download. MediaKit reports the accepted task ID if a status check or a result download fails.
+- Version 0.19.0 adds `project_name` for Seedance [asset lookups](../../concepts/reference-media/) and honors the [14-day window for new drafts](../../concepts/draft-mode/#task-id-validity). The v0.18.2 tag still checks drafts against a seven-day limit.
 - On ComfyUI 0.31 the updated editor sets the bit depth for [Image to UGC Video](../../templates/image-to-ugc-video/) automatically. With v0.18.2 or a direct API prompt on that core, set `CreateVideo.bit_depth` to the number `8`.
-- The current source gives each new Comfy.org upload a unique file name. This keeps earlier links pointing to the right clips, pictures and audio when you connect several files of the same type.
-- The current source supplies **Concatenate Video** on older hosts for [Seedance Video Extension](../../templates/seedance-video-extension/) and [Consistent Character Shots](../../templates/consistent-character-shots/). Match the dimensions and encoding across clips.
-- For [Seed Audio 1.5](../../nodes/seed-audio-1-5/) translation, the current source lets ModelArk detect the language and skips subtitle requests when you supply a custom SRT. With v0.18.2, leave `source_language` on `auto`.
+- Each new Comfy.org upload gets a unique file name. This keeps earlier links pointing to the right clips, pictures and audio when you connect several files of the same type.
+- The pack supplies **Concatenate Video** on older hosts for [Seedance Video Extension](../../templates/seedance-video-extension/) and [Consistent Character Shots](../../templates/consistent-character-shots/). Match the dimensions and encoding across clips.
+- For [Seed Audio 1.5](../../nodes/seed-audio-1-5/) translation, the node lets ModelArk detect the language and skips subtitle requests when you supply a custom SRT. With v0.18.2, leave `source_language` on `auto`.
 
 ## Seedance 2.6 Flash in v0.18.2
 

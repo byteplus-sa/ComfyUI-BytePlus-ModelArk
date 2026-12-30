@@ -42,7 +42,7 @@ On a single-user ComfyUI server bound to loopback, turn on `non_blocking` to sub
 
 ### Collecting a result after a download fails
 
-In source builds after v0.18.2, requeue the same node with the same inputs, server process, browser session, key and region. A stopped or incomplete download keeps the pending IDs. The node checks connected video content before uploading it again. If it cannot verify the clip, use [Video Query Tasks](../../nodes/video-query-tasks/) to inspect the saved IDs.
+In v0.19.0 and later, requeue the same node with the same inputs, server process, browser session, key and region. A stopped or incomplete download keeps the pending IDs. The node checks connected video content before uploading it again. If it cannot verify the clip, use [Video Query Tasks](../../nodes/video-query-tasks/) to inspect the saved IDs.
 
 Changing the video, its trim, the prompt or a URL can start a new paid task. Changing the seed alone still collects the pending task. Once all results have been delivered, another run starts a new generation. After a server restart or browser reconnect, check your task IDs before queuing more work.
 
