@@ -10,36 +10,23 @@ import asyncio
 import importlib
 import json
 import os
-import sys
-import types
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    assert_matches_sdk,
+    isolate_credentials,
+    partner_core,
+    requires_comfyui,
+)
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-
-    # ComfyUI owns the top-level ``utils`` package; preload it from ComfyUI.
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     import torch  # noqa: E402
 
     models_config = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
@@ -56,22 +43,8 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
-
-
-def assert_matches_sdk(method, kwargs):
-    """Bind request kwargs to the real SDK signature (fakes accept anything)."""
-    import inspect
-
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 def _image(width, height):
@@ -213,10 +186,7 @@ class Seedance1SchemaTests(unittest.TestCase):
                 self.assertEqual(info["output_is_list"], [True, False, False])
 
     def _core_pairs(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-        except Exception as e:  # e.g. an older ComfyUI or API nodes unavailable
-            self.skipTest(f"comfy_api_nodes.nodes_bytedance unavailable: {e}")
+        core = partner_core()
         return [
             (core.ByteDanceTextToVideoNode, T2V),
             (core.ByteDanceImageToVideoNode, I2V),
@@ -257,11 +227,20 @@ class Seedance1SchemaTests(unittest.TestCase):
             core_inputs = {**core_info["input"]["required"], **core_info["input"]["optional"]}
             inputs = {**info["input"]["required"], **info["input"]["optional"]}
             with self.subTest(node=info["name"]):
-                # model: core's options in core's order, minus Seedance 1.5 Pro.
+                # ComfyUI 0.31 still listed the two explicitly deprecated Lite models.
                 core_model, model = core_inputs["model"][1], inputs["model"][1]
-                self.assertIn(DEPRECATED_MODEL, core_model["options"])
-                self.assertEqual(model["options"], [o for o in core_model["options"] if o != DEPRECATED_MODEL])
+                options = list(core_model["options"])
                 expected_default = core_model["default"]
+                core = partner_core()
+                if hasattr(core, "ByteDanceImageReferenceNode"):
+                    lite = "seedance-1-0-lite-t2v-250428" if node is T2V else "seedance-1-0-lite-i2v-250428"
+                    self.assertIn(lite, core.DEPRECATED_MODELS)
+                    self.assertEqual(options.pop(2), lite)
+                    if node is FLF:
+                        self.assertEqual(expected_default, lite)
+                        expected_default = "seedance-1-0-pro-250528"
+                self.assertIn(DEPRECATED_MODEL, options)
+                self.assertEqual(model["options"], [o for o in options if o != DEPRECATED_MODEL])
                 if expected_default == DEPRECATED_MODEL:  # core's First-Last-Frame default
                     expected_default = "seedance-1-0-pro-250528"
                 self.assertEqual(model["default"], expected_default)
@@ -473,6 +452,20 @@ class Seedance1ValidationTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
     async def test_prompt_must_not_be_empty(self):
         for prompt in ("", "   \n"):
             await self._assert_rejected(T2V, "prompt is empty", model="seedance-1-0-pro-250528", prompt=prompt)
+
+    async def test_linked_output_controls_are_validated_before_submission(self):
+        frame = _image(640, 360)
+        for node, frames in ((T2V, {}), (I2V, {"image": frame}), (FLF, {"first_frame": frame, "last_frame": frame})):
+            model = next(i for i in node.define_schema().inputs if i.id == "model").default
+            for name, values in (
+                ("resolution", ("360p", "4k")),
+                ("aspect_ratio", ("unsupported", [])),
+                ("duration", (1, 13, 4.5, False, float("inf"))),
+            ):
+                for value in values:
+                    with self.subTest(node=node.__name__, name=name, value=value):
+                        self.submitted.clear()
+                        await self._assert_rejected(node, name, model=model, **frames, **{name: value})
 
     async def test_prompt_flags_are_rejected(self):
         for flag in ("--resolution 1080p", "--duration 5", "--watermark true", "--camerafixed true"):
@@ -836,23 +829,47 @@ class Seedance1BatchOutputTests(_NodeRunner, unittest.IsolatedAsyncioTestCase):
             self.assertIn("24 hours", blocked.message)
         self.assertEqual(len(json.loads(response)), 3)  # the links are still in response
 
-    async def _run_batch(self, prompt_graph):
-        return await self._run(
-            T2V,
-            client=self._client(tasks={task.id: task for task in self._tasks()}),
-            prompt_graph=prompt_graph,
-            node_id="7",
-            model="seedance-1-0-pro-fast-251015",
-            generation_count=3,
-            non_blocking=False,
-        )
+    async def _run_batch(self, prompt_graph, generation_count=3):
+        # Stage real files because the former automatic copy skipped nonexistent sources.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            output.mkdir()
 
-    # Like core's nodes, these nodes save nothing: every video reaches the VIDEO
-    # output and Save Video keeps it. (One run per test: runs of the same node
-    # share task state.)
+            async def stage_video(session, url, prefix, seed, folder):
+                source = await self._fake_download(session, url, prefix, seed, folder)
+                path = Path(directory) / os.path.basename(source)
+                path.write_bytes(b"staged video")
+                self.frames[str(path)] = self.frames[source]
+                return str(path)
+
+            with (
+                mock.patch.object(nodes_video, "download_video_to_temp", stage_video),
+                mock.patch("folder_paths.get_output_directory", return_value=str(output)),
+            ):
+                result = await self._run(
+                    T2V,
+                    client=self._client(tasks={task.id: task for task in self._tasks()}),
+                    prompt_graph=prompt_graph,
+                    node_id="7",
+                    model="seedance-1-0-pro-fast-251015",
+                    generation_count=generation_count,
+                    non_blocking=False,
+                )
+            self.assertEqual(list(output.iterdir()), [])
+            return result
+
     async def test_every_video_of_a_batch_reaches_the_output(self):
         result = await self._run_batch({"8": {"class_type": "SaveVideo", "inputs": {"video": ["7", 0]}}})
         self.assertEqual(len(result.args[0]), 3)
+
+    async def test_frame_only_preview_does_not_save_the_batch(self):
+        result = await self._run_batch({"9": {"class_type": "PreviewImage", "inputs": {"images": ["7", 1]}}})
+        self.assertEqual(len(result.args[0]), 3)
+        self.assertEqual(result.args[1].shape[0], 3)
+
+    async def test_single_video_is_not_saved_here(self):
+        result = await self._run_batch({"8": {"class_type": "SaveVideo", "inputs": {"video": ["7", 0]}}}, 1)
+        self.assertEqual(len(result.args[0]), 1)
 
 
 if __name__ == "__main__":

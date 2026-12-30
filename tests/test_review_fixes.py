@@ -10,33 +10,19 @@ hints (running tasks cannot be cancelled, long waits, intermittent content filte
 import asyncio
 import importlib
 import importlib.util
+import io
+import itertools
 import json
 import os
 import sys
 import traceback
-import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, PLUGIN_ROOT, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     constants = importlib.import_module(f"{PACKAGE_NAME}.nodes.constants")
     core_style = importlib.import_module(f"{PACKAGE_NAME}.nodes.core_style")
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
@@ -46,8 +32,6 @@ if COMFY_ROOT:
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -97,6 +81,7 @@ class TracebackSuppressionTests(unittest.TestCase):
         sys.modules[spec.name] = module
         try:
             spec.loader.exec_module(module)
+            cls.patched_print_exception = staticmethod(traceback.print_exception)
             cls.patched_format_exception = staticmethod(traceback.format_exception)
         finally:
             traceback.print_exception, traceback.format_exception = saved
@@ -120,6 +105,31 @@ class TracebackSuppressionTests(unittest.TestCase):
         exc = self.make_exception(True)
         lines = self.patched_format_exception(type(exc), exc, exc.__traceback__)
         self.assertEqual(lines, ["[BytePlus] text is empty.\n"])
+
+    def test_marked_exceptions_match_across_traceback_apis(self):
+        class FalseValuedError(Exception):
+            def __bool__(self):
+                return False
+
+        for error, marked, limit, chain in itertools.product(
+            (ValueError, FalseValuedError), (True, False, None), (0, None), (True, False)
+        ):
+            try:
+                raise error("example")
+            except Exception as exc:
+                if marked is not None:
+                    exc.byteplus_suppress_traceback = marked
+                expected = ["example\n"] if marked else traceback.format_exception(exc, limit=limit, chain=chain)
+                for args, kw in (
+                    ((exc,), {}),
+                    ((error, exc, exc.__traceback__), {}),
+                    ((error,), {"value": exc, "tb": exc.__traceback__}),
+                ):
+                    with self.subTest(error=error, marked=marked, limit=limit, chain=chain, arity=len(args)):
+                        self.assertEqual(self.patched_format_exception(*args, limit=limit, chain=chain, **kw), expected)
+                        stream = io.StringIO()
+                        self.patched_print_exception(*args, limit=limit, chain=chain, file=stream, **kw)
+                        self.assertEqual(stream.getvalue(), "".join(expected))
 
     def test_unmarked_exceptions_keep_their_traceback(self):
         exc = self.make_exception(False)
@@ -181,6 +191,21 @@ class QueryTasksTests(unittest.TestCase):
     def test_partly_unknown_ids_return_the_known_ones(self):
         result = self.query({"cgt-1": None}, "cgt-1\ncgt-unknown")
         self.assertEqual([t["id"] for t in json.loads(result.args[0])], ["cgt-1"])
+
+    def test_invalid_filter_never_becomes_an_unfiltered_query(self):
+        with mock.patch.object(FakeTasks, "list") as lookup:
+            for value in (",", ["invalid"], False, "one,../two", "https://example.org/?signature=private"):
+                with self.subTest(value=value), self.assertRaises(nodes_shared.BytePlusException) as caught:
+                    self.query({}, value)
+                self.assertNotIn("signature=private", str(caught.exception))
+            lookup.assert_not_called()
+
+    def test_filtered_query_rejects_unrequested_results(self):
+        for returned in (["other"], ["requested", "other"]):
+            result = SimpleNamespace(items=[FakeTask(key) for key in returned], total=len(returned))
+            with mock.patch.object(FakeTasks, "list", return_value=result):
+                with self.assertRaises(nodes_shared.BytePlusException):
+                    self.query({}, "requested")
 
     def test_listing_without_ids_is_unchanged(self):
         result = self.query({"cgt-1": None, "cgt-2": None}, "")

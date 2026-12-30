@@ -18,7 +18,7 @@
     var figure = link.closest('figure');
     var caption = figure && figure.querySelector('figcaption');
     var alt = (link.querySelector('img') || {}).alt || '';
-    lastFocus = document.activeElement;
+    lastFocus = link;
 
     overlay = el('div', 'lb');
     overlay.setAttribute('role', 'dialog');
@@ -114,6 +114,10 @@
     });
     close.addEventListener('click', shut);
     overlay.addEventListener('keydown', function (event) {
+      if (event.key === 'Tab' && event.target === (event.shiftKey ? out : close)) {
+        event.preventDefault();
+        (event.shiftKey ? close : out).focus();
+      }
       if (event.key === 'Escape') shut();
       else if (event.key === '+' || event.key === '=') step(1);
       else if (event.key === '-') step(-1);

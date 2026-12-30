@@ -15,16 +15,13 @@ import ast
 import asyncio
 import contextlib
 import hashlib
-import io
 import json
 import os
 import time
-import uuid
 from urllib.parse import urlparse
 
 import comfy.model_management
 import numpy
-import PIL.Image
 import urllib3
 from comfy_api.latest import io as comfy_io
 
@@ -41,6 +38,10 @@ from . import credentials
 from .http_requests import RetryableRequestError
 from .nodes_shared import (
     get_client,
+    query_fingerprint,
+    check_query_owner,
+    checked_choice,
+    checked_number,
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
@@ -65,11 +66,11 @@ THROTTLE_ERROR_CODES = {"RequestLimitExceeded", "FlowLimitExceeded", "TooManyReq
 
 # (image sha256, group id) -> asset id, so re-running a workflow does not
 # register the same portrait again. Mutated in place.
-ASSET_UPLOAD_CACHE = {}
+ASSET_UPLOAD_CACHE: dict[tuple, str] = {}
 # Locks per group name and per ASSET_UPLOAD_CACHE key, so asset nodes running at
 # the same time do not create the same group or asset twice (see keyed_lock).
-GROUP_LOCKS = {}
-ASSET_UPLOAD_LOCKS = {}
+GROUP_LOCKS: dict = {}
+ASSET_UPLOAD_LOCKS: dict = {}
 
 
 class AssetApiError(RetryableRequestError):
@@ -144,7 +145,9 @@ class AssetLibrary:
             with private_sdk_logging(*sdk_loggers):
                 result = api.do_call(info, {k: v for k, v in body.items() if v is not None})
         except ApiException as e:
-            raise AssetApiError(_format_asset_error(action, e), _retryable_asset_error(e)) from None
+            raise AssetApiError(
+                _format_asset_error(action, e), _retryable_asset_error(e), status=getattr(e, "status", None)
+            ) from None
         except (urllib3.exceptions.HTTPError, OSError) as e:
             raise AssetApiError(_format_asset_error(action, e), retryable=True) from None
         return result if isinstance(result, dict) else {}
@@ -172,8 +175,8 @@ def _parse_error_payload(error):
             payload = json.loads(body)
         except (TypeError, ValueError):
             payload = None
-        if isinstance(payload, dict):
-            err = (payload.get("ResponseMetadata") or {}).get("Error")
+        if isinstance(payload, dict) and isinstance(payload.get("ResponseMetadata"), dict):
+            err = payload["ResponseMetadata"].get("Error")
             if isinstance(err, dict):
                 return err
     reason = getattr(error, "reason", None)
@@ -203,11 +206,10 @@ def _format_asset_error(action, error):
     return get_text("err_asset_api", action=action, code=code, message=message, hint=hint)
 
 
-def _tensor_to_png_bytes(image):
-    rgb = numpy.clip(image[0].cpu().numpy() * 255.0, 0, 255).astype(numpy.uint8)
-    buffer = io.BytesIO()
-    PIL.Image.fromarray(rgb, "RGB").save(buffer, format="PNG")
-    return buffer.getvalue()
+def _image_digest(image):
+    """Hash the first frame's dimensions and channels without encoding a second PNG."""
+    pixels = (image[0].cpu().numpy() * 255).astype(numpy.uint8, order="C")
+    return f"image:{pixels.shape}:{hashlib.sha256(pixels).hexdigest()}"
 
 
 async def upload_image_to_comfy_storage(node_cls, image):
@@ -237,9 +239,18 @@ async def find_or_create_group(library, name, project_name):
         return await _find_or_create_group(library, name, project_name)
 
 
+def _result_id(result, action):
+    value = result.get("Id") if isinstance(result, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise BytePlusException(get_text("err_asset_no_id", action=action))
+    return value.strip()
+
+
 async def _find_or_create_group(library, name, project_name):
     matches, next_token = [], None
+    seen_tokens = set()
     while True:
+        comfy.model_management.throw_exception_if_processing_interrupted()
         result = await asyncio.to_thread(
             library.call,
             "ListAssetGroups",
@@ -250,14 +261,23 @@ async def _find_or_create_group(library, name, project_name):
                 "ProjectName": project_name,
             },
         )
-        matches += [g for g in result.get("Items") or [] if g.get("Name") == name]
+        items = result.get("Items") if isinstance(result, dict) else None
+        if not isinstance(items, list) or any(
+            not isinstance(g, dict) or not isinstance(g.get("Name"), str) for g in items
+        ):
+            raise BytePlusException(get_text("err_asset_lookup_invalid", action="ListAssetGroups"))
+        matches.extend(g for g in items if g["Name"] == name)
         next_token = result.get("NextToken")
-        if not next_token:
+        if next_token in (None, ""):
             break
+        if not isinstance(next_token, str) or next_token in seen_tokens:
+            raise BytePlusException(get_text("err_asset_lookup_invalid", action="ListAssetGroups"))
+        seen_tokens.add(next_token)
     if len(matches) > 1:
         raise BytePlusException(get_text("err_asset_group_ambiguous", count=len(matches), name=name))
     if matches:
-        return str(matches[0].get("Id"))
+        return _result_id(matches[0], "ListAssetGroups")
+    comfy.model_management.throw_exception_if_processing_interrupted()
     created = await asyncio.to_thread(
         library.call,
         "CreateAssetGroup",
@@ -268,11 +288,16 @@ async def _find_or_create_group(library, name, project_name):
             "ProjectName": project_name,
         },
     )
-    group_id = str(created.get("Id") or "")
-    if not group_id:
-        raise BytePlusException(get_text("err_asset_no_id", action="CreateAssetGroup"))
+    group_id = _result_id(created, "CreateAssetGroup")
     log_msg("asset_group_created", group_id=group_id, name=name)
     return group_id
+
+
+def _asset_status(asset, asset_id):
+    status = asset.get("Status") if isinstance(asset, dict) else None
+    if status not in ("Active", "Processing", "Failed") or asset.get("Id", asset_id) != asset_id:
+        raise BytePlusException(get_text("err_asset_lookup_invalid", action="GetAsset"))
+    return status
 
 
 async def wait_for_asset(library, asset_id, project_name, timeout=ASSET_ACTIVE_TIMEOUT_SECONDS):
@@ -292,7 +317,7 @@ async def wait_for_asset(library, asset_id, project_name, timeout=ASSET_ACTIVE_T
             await sleep_interruptible(ASSET_POLL_SECONDS)
             continue
         status_errors = 0
-        status = str(asset.get("Status") or "")
+        status = _asset_status(asset, asset_id)
         if status != last_status:
             log_msg("asset_status", asset_id=asset_id, status=status or "unknown")
             last_status = status
@@ -326,12 +351,17 @@ async def reuse_cached_asset(library, cache_key, project_name, wait_until_active
         return None
     try:
         asset = await asyncio.to_thread(library.call, "GetAsset", {"Id": cached_id, "ProjectName": project_name})
-    except BytePlusException:
-        # Deleted in the console, or not visible to these credentials: create it again.
-        asset = {}
-    if str(asset.get("Status")) in ("Active", "Processing"):
+    except AssetApiError as error:
+        # Only a missing asset warrants creating another. A transient failure
+        # or revoked credentials cannot establish that the asset is gone.
+        if error.status != 404:
+            raise
+        ASSET_UPLOAD_CACHE.pop(cache_key, None)
+        return None
+    status = _asset_status(asset, cached_id)
+    if status in ("Active", "Processing"):
         log_msg("asset_reused", asset_id=cached_id)
-        if wait_until_active:
+        if wait_until_active and status == "Processing":
             asset = await wait_for_asset(library, cached_id, project_name)
         return asset, cached_id
     ASSET_UPLOAD_CACHE.pop(cache_key, None)
@@ -353,9 +383,7 @@ async def create_asset(
             "ProjectName": project_name,
         },
     )
-    asset_id = str(created.get("Id") or "")
-    if not asset_id:
-        raise BytePlusException(get_text("err_asset_no_id", action="CreateAsset"))
+    asset_id = _result_id(created, "CreateAsset")
     if cache_key:
         ASSET_UPLOAD_CACHE[cache_key] = asset_id
     log_msg("asset_created", asset_id=asset_id)
@@ -384,6 +412,11 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
     """List assets in the private asset library."""
 
     @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        values = credentials.read_env_file()
+        return query_fingerprint(values, credentials.get_asset_credentials(values))
+
+    @classmethod
     def define_schema(cls) -> comfy_io.Schema:
         return comfy_io.Schema(
             node_id="BytePlusAssetLibrary",
@@ -396,6 +429,7 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
                 "Video, or copy an ID into first_frame_asset_id / last_frame_asset_id."
             ),
             is_output_node=True,
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             inputs=[
                 comfy_io.Combo.Input("group_type", options=GROUP_TYPES, default="AIGC"),
                 comfy_io.String.Input("group_id", default="", tooltip="Only assets in this group (optional)."),
@@ -422,6 +456,10 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
         max_results=20,
         project_name="default",
     ) -> comfy_io.NodeOutput:
+        check_query_owner(cls, client, getattr(client, "asset_credentials", None))
+        checked_choice("group_type", group_type, GROUP_TYPES)
+        checked_choice("status", status, ASSET_STATUSES)
+        max_results = checked_number("max_results", max_results, 1, 100)
         library = _asset_library(client)
         group_id = (group_id or "").strip()
         result = await asyncio.to_thread(
@@ -438,7 +476,7 @@ class BytePlusAssetLibrary(comfy_io.ComfyNode):
                     }.items()
                     if v is not None
                 },
-                "MaxResults": int(max_results),
+                "MaxResults": max_results,
                 "ProjectName": (project_name or "").strip() or "default",
             },
         )
@@ -554,6 +592,8 @@ def check_asset_source(media, url, media_name, url_input, expected_kind):
 
 
 def validate_asset_image(image):
+    if image.ndim not in (3, 4) or (image.ndim == 4 and not image.shape[0]) or image.shape[-1] not in (3, 4):
+        raise BytePlusException(get_text("err_asset_image_shape"))
     width, height = int(image.shape[-2]), int(image.shape[-3])
     if not (
         ASSET_IMAGE_MIN_EDGE <= width <= ASSET_IMAGE_MAX_EDGE and ASSET_IMAGE_MIN_EDGE <= height <= ASSET_IMAGE_MAX_EDGE
@@ -684,6 +724,7 @@ async def upload_asset_video(node_cls, video):
         [video],
         unavailable_key="err_comfy_video_upload_unavailable_asset",
         failed_key="err_comfy_video_upload_failed_asset",
+        max_bytes=ASSET_VIDEO_MAX_BYTES,
     )
     return urls[0]
 
@@ -693,7 +734,7 @@ async def upload_asset_audio(node_cls, wav_bytes):
     return await upload_bytes_to_comfy_storage(
         node_cls,
         wav_bytes,
-        f"{uuid.uuid4()}.wav",
+        "asset.wav",
         "audio/wav",
         cache_kind="asset-audio",
         unavailable_key="err_comfy_audio_upload_unavailable_asset",
@@ -779,6 +820,36 @@ _ASSET_NODE_NOTE = (
 )
 
 
+def _asset_schema(node_id, kind, socket, url_source, default_name):
+    media = kind.lower()
+    audio = media == "audio"
+    url_input = f"{media}_url"
+    limits = " (wav/mp3, 2-30 s, up to 15 MB)" if audio else ""
+    duration = " (2-30 s)" if audio else ""
+    return comfy_io.Schema(
+        node_id=node_id,
+        display_name=f"BytePlus Create {kind} Asset",
+        search_aliases=[] if audio else core_search_aliases(node_id),
+        category=GLOBAL_CATEGORY,
+        description=f"Create a Seedance 2.0 / 2.5 personal {media} asset{limits} in your private asset library "
+        "(Advanced Creation Rights) and output its asset_id and group_id."
+        + _ASSET_NODE_NOTE.format(media="audio clip (as WAV)" if audio else media, url_input=url_input),
+        inputs=_core_asset_inputs(
+            socket.Input(
+                media,
+                optional=True,
+                tooltip=f"{kind} to register as a personal asset{duration}. Leave unconnected to use {url_input} instead.",
+            ),
+            url_input,
+            f"Public HTTPS URL of {url_source}, used instead of the {media} input: sent straight to "
+            "CreateAsset without a Comfy.org upload.",
+            default_name,
+        ),
+        outputs=_core_asset_outputs(),
+        hidden=_core_asset_hidden(),
+    )
+
+
 class BytePlusCreateImageAsset(comfy_io.ComfyNode):
     """Core's ByteDanceCreateImageAsset on the BytePlus asset library OpenAPI."""
 
@@ -786,28 +857,7 @@ class BytePlusCreateImageAsset(comfy_io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
-        return comfy_io.Schema(
-            node_id=cls.NODE_ID,
-            display_name="BytePlus Create Image Asset",
-            search_aliases=core_search_aliases(cls.NODE_ID),
-            category=GLOBAL_CATEGORY,
-            description="Create a Seedance 2.0 / 2.5 personal image asset in your private asset library "
-            "(Advanced Creation Rights) and output its asset_id and group_id."
-            + _ASSET_NODE_NOTE.format(media="image", url_input="image_url"),
-            inputs=_core_asset_inputs(
-                comfy_io.Image.Input(
-                    "image",
-                    optional=True,
-                    tooltip="Image to register as a personal asset. Leave unconnected to use image_url instead.",
-                ),
-                "image_url",
-                "Public HTTPS URL of the image, used instead of the image input: sent straight to "
-                "CreateAsset without a Comfy.org upload.",
-                "ComfyUI portrait",
-            ),
-            outputs=_core_asset_outputs(),
-            hidden=_core_asset_hidden(),
-        )
+        return _asset_schema(cls.NODE_ID, "Image", comfy_io.Image, "the image", "ComfyUI portrait")
 
     @classmethod
     @with_client("client", get_client)
@@ -826,8 +876,9 @@ class BytePlusCreateImageAsset(comfy_io.ComfyNode):
         digest = upload = None
         if image is not None:
             validate_asset_image(image)
-            png = await asyncio.to_thread(_tensor_to_png_bytes, image)
-            digest = hashlib.sha256(png).hexdigest()
+            if image.ndim == 3:
+                image = image.unsqueeze(0)
+            digest = await asyncio.to_thread(_image_digest, image)
 
             async def upload():
                 return await upload_image_to_comfy_storage(cls, image)
@@ -854,28 +905,7 @@ class BytePlusCreateVideoAsset(comfy_io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
-        return comfy_io.Schema(
-            node_id=cls.NODE_ID,
-            display_name="BytePlus Create Video Asset",
-            search_aliases=core_search_aliases(cls.NODE_ID),
-            category=GLOBAL_CATEGORY,
-            description="Create a Seedance 2.0 / 2.5 personal video asset in your private asset library "
-            "(Advanced Creation Rights) and output its asset_id and group_id."
-            + _ASSET_NODE_NOTE.format(media="video", url_input="video_url"),
-            inputs=_core_asset_inputs(
-                comfy_io.Video.Input(
-                    "video",
-                    optional=True,
-                    tooltip="Video to register as a personal asset. Leave unconnected to use video_url instead.",
-                ),
-                "video_url",
-                "Public HTTPS URL of the video (mp4/mov), used instead of the video input: sent straight "
-                "to CreateAsset without a Comfy.org upload.",
-                "ComfyUI video",
-            ),
-            outputs=_core_asset_outputs(),
-            hidden=_core_asset_hidden(),
-        )
+        return _asset_schema(cls.NODE_ID, "Video", comfy_io.Video, "the video (mp4/mov)", "ComfyUI video")
 
     @classmethod
     @with_client("client", get_client)
@@ -921,28 +951,7 @@ class BytePlusCreateAudioAsset(comfy_io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
-        return comfy_io.Schema(
-            node_id=cls.NODE_ID,
-            display_name="BytePlus Create Audio Asset",
-            category=GLOBAL_CATEGORY,
-            description="Create a Seedance 2.0 / 2.5 personal audio asset (wav/mp3, 2-30 s, up to 15 MB) in "
-            "your private asset library (Advanced Creation Rights) and output its asset_id and group_id."
-            + _ASSET_NODE_NOTE.format(media="audio clip (as WAV)", url_input="audio_url"),
-            inputs=_core_asset_inputs(
-                comfy_io.Audio.Input(
-                    "audio",
-                    optional=True,
-                    tooltip="Audio to register as a personal asset (2-30 s). Leave unconnected to use "
-                    "audio_url instead.",
-                ),
-                "audio_url",
-                "Public HTTPS URL of a .wav or .mp3 file, used instead of the audio input: sent straight "
-                "to CreateAsset without a Comfy.org upload.",
-                "ComfyUI audio",
-            ),
-            outputs=_core_asset_outputs(),
-            hidden=_core_asset_hidden(),
-        )
+        return _asset_schema(cls.NODE_ID, "Audio", comfy_io.Audio, "a .wav or .mp3 file", "ComfyUI audio")
 
     @classmethod
     @with_client("client", get_client)

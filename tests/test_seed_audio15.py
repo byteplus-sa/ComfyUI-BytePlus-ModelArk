@@ -11,27 +11,11 @@ import types
 import unittest
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PACKAGE_NAME = "byteplus_plugin_test"
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to run Seed Audio 1.5 tests.")
-
-if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    importlib.import_module("utils")
-    import comfy.cli_args
-
-    comfy.cli_args.args.cpu = True
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -40,6 +24,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.api = importlib.import_module(f"{PACKAGE_NAME}.nodes.seed_audio15_api")
         self.media = importlib.import_module(f"{PACKAGE_NAME}.nodes.seed_audio15_media")
+        self.downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
         self.nodes = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_seed_audio15")
         self.models = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
         self.shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
@@ -117,7 +102,7 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("text_prompt", {item.id for item in translation.inputs})
 
     def test_shared_controls_and_output_types_match_official_audio_nodes(self):
-        core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
+        core = partner_core("ByteDanceSeedAudio15Node")
         ours = self.nodes.BytePlusSeedAudio15.define_schema()
         controls = {field.id: field for field in ours.inputs}
         translation = next(option for option in controls["mode"].options if option.key == "video translation")
@@ -212,12 +197,22 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             body["dubbing_config"],
             {
                 "target_language": "fr",
-                "source_language": "en",
                 "dialogue_enhancement": "medium",
                 "custom_subtitle": {"format": "srt", "url": "https://media.example.com/target.srt"},
             },
         )
-        self.assertEqual(len(body["include"]), 5)
+        self.assertEqual(body["include"], ["video_url"])
+        self.assertEqual(
+            self.api.build_request(
+                "video translation",
+                content,
+                target_language="fr",
+                include_video=True,
+                include_subtitles=True,
+                include_source_subtitles=True,
+            )["include"],
+            ["video_url", "subtitles.srt", "subtitles.jsonl", "subtitles_source.srt", "subtitles_source.jsonl"],
+        )
         for language in self.api.TARGET_LANGUAGES:
             with self.subTest(language=language):
                 self.assertEqual(
@@ -233,6 +228,34 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             )["dubbing_config"]["glossaries"][0]["target"],
             "BytePlus",
         )
+
+    async def test_saved_source_language_choices_never_override_provider_detection(self):
+        # Both translation paths reject dubbing_config.source_language, even for English.
+        for source in ("auto", "en", "zh", None):
+            for custom in ("", "https://media.example.com/target.srt"):
+                mode = {
+                    "mode": "video translation",
+                    "video_url": "https://media.example.com/source.mp4",
+                    "target_language": "fr",
+                    "source_language": source,
+                    "custom_subtitle_url": custom,
+                }
+                expected = {"target_language": "fr"}
+                if custom:
+                    expected["custom_subtitle"] = {"format": "srt", "url": custom}
+                with (
+                    self.subTest(source=source, custom=bool(custom)),
+                    mock.patch.object(self.api, "_send", new_callable=mock.AsyncMock, return_value=self.wire()) as send,
+                    mock.patch.object(
+                        self.media, "download_artifact", new_callable=mock.AsyncMock, return_value=self.audio()
+                    ),
+                ):
+                    result = await self.run_node(mode, include_subtitles=True, include_source_subtitles=True)
+                    send.assert_awaited_once()
+                    self.assertEqual(send.call_args.args[2]["dubbing_config"], expected)
+                    if custom:
+                        self.assertNotIn("include", send.call_args.args[2])
+                        self.assertEqual(tuple(result.result[2:6]), ("", "", "", ""))
 
     def test_separation_request_has_one_source_and_no_generation_controls(self):
         mode = {
@@ -720,19 +743,20 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_artifact_decoding_and_temp_cleanup(self):
         payload = self.media.audio_to_wav_bytes(self.audio(channels=2))
 
-        async def chunks(size):
-            yield payload
-
         @contextlib.asynccontextmanager
         async def get(*args, **kwargs):
+            self.assertFalse(kwargs["allow_redirects"])
+            data = io.BytesIO(payload)
             yield types.SimpleNamespace(
-                content=types.SimpleNamespace(iter_chunked=chunks), raise_for_status=lambda: None
+                status=200,
+                content=types.SimpleNamespace(read=mock.AsyncMock(side_effect=data.read)),
+                raise_for_status=lambda: None,
             )
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(self.media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(self.media, "public_download_response", side_effect=get),
+            mock.patch("folder_paths.get_temp_directory", return_value=directory),
+            mock.patch.object(self.downloads.aiohttp.ClientSession, "get", side_effect=get),
         ):
             audio = await self.media.download_artifact("https://media.example.com/a.wav", "audio")
             self.assertEqual(audio["waveform"].shape, (1, 2, 16000))
@@ -740,33 +764,36 @@ class SeedAudio15Tests(unittest.IsolatedAsyncioTestCase):
             payload = b"\xef\xbb\xbf1\n00:00:00,000 --> 00:00:01,000\nHello.\n"
             subtitle = await self.media.download_artifact("https://media.example.com/a.srt", "subtitle")
             self.assertTrue(subtitle.startswith("1\n"))
+            payload = b"a" * (8 * 1024**2)
+            url = "https://media.example.com/large.srt"
+            self.assertEqual(await self.media.download_artifact(url, "subtitle"), payload.decode())
+            payload += b"x"
+            with self.assertRaises(self.downloads.DownloadLimitError):
+                await self.media.download_artifact(url, "subtitle")
             payload = b"not audio"
             with self.assertRaises(self.shared.BytePlusException):
                 await self.media.download_artifact("https://media.example.com/broken.wav", "audio")
-            self.assertEqual(os.listdir(os.path.join(directory, "BytePlus", "SeedAudio15")), [])
+            self.assertEqual(os.listdir(directory), [])
 
     async def test_interrupt_during_artifact_download_cleans_up_without_retry(self):
         mm = importlib.import_module("comfy.model_management")
 
-        async def chunks(size):
-            yield b"partial"
-            raise mm.InterruptProcessingException()
-
         @contextlib.asynccontextmanager
         async def get(*args, **kwargs):
+            read = mock.AsyncMock(side_effect=[b"partial", mm.InterruptProcessingException()])
             yield types.SimpleNamespace(
-                content=types.SimpleNamespace(iter_chunked=chunks), raise_for_status=lambda: None
+                status=200, content=types.SimpleNamespace(read=read), raise_for_status=lambda: None
             )
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(self.media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(self.media, "public_download_response", side_effect=get) as download,
+            mock.patch("folder_paths.get_temp_directory", return_value=directory),
+            mock.patch.object(self.downloads.aiohttp.ClientSession, "get", side_effect=get) as download,
             mock.patch.object(self.api, "_send", new_callable=mock.AsyncMock, return_value=self.wire()) as send,
         ):
             with self.assertRaises(mm.InterruptProcessingException):
                 await self.run_node()
-            self.assertEqual(os.listdir(os.path.join(directory, "BytePlus", "SeedAudio15")), [])
+            self.assertEqual(os.listdir(directory), [])
         send.assert_awaited_once()
         download.assert_called_once()
 

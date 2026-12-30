@@ -2,43 +2,30 @@ import asyncio
 import importlib
 import json
 import os
-import sys
 import tempfile
-import types
 import unittest
 import wave
 from io import BytesIO
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to run OmniHuman tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, partner_core, requires_comfyui
 
 if COMFY_ROOT:
-    sys.path.insert(0, COMFY_ROOT)
-    importlib.import_module("utils")
-    import comfy.cli_args
+    import comfy.model_management
     import torch
 
-    comfy.cli_args.args.cpu = True
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
     api = importlib.import_module(f"{PACKAGE_NAME}.nodes.omnihuman_api")
     media = importlib.import_module(f"{PACKAGE_NAME}.nodes.omnihuman_media")
     nodes = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_omnihuman")
     credentials = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials")
     http_requests = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
+    downloads = importlib.import_module(f"{PACKAGE_NAME}.nodes.utils_download")
     from comfy_execution.graph_utils import ExecutionBlocker
 
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -176,11 +163,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         ]
         with (
             mock.patch.object(api, "_send", side_effect=responses) as send,
-            mock.patch.object(api, "sleep_interruptible"),
+            mock.patch.object(api, "sleep_interruptible") as poll_wait,
+            mock.patch.object(http_requests, "sleep_interruptible") as retry_wait,
         ):
             result = await api.wait_for_task(self.client, "test-task")
         self.assertEqual(result["data"]["status"], "done")
         self.assertEqual(send.await_count, 4)
+        retry_wait.assert_awaited_once_with(api.POLL_SECONDS)
+        self.assertEqual(poll_wait.await_args_list, [mock.call(api.POLL_SECONDS)] * 2)
         with mock.patch.object(api, "_send", return_value=(500, {"code": 50510, "data": {"status": "done"}})) as send:
             with self.assertRaises(api.BytePlusException):
                 await api.wait_for_task(self.client, "test-task")
@@ -206,11 +196,14 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_poll_exhaustion_and_interrupt_do_not_resubmit(self):
         with (
             mock.patch.object(api, "_send", return_value=(503, {"code": 50500})) as send,
-            mock.patch.object(api, "sleep_interruptible"),
+            mock.patch.object(api, "sleep_interruptible") as poll_wait,
+            mock.patch.object(http_requests, "sleep_interruptible") as retry_wait,
         ):
             with self.assertRaises(api.BytePlusException) as caught:
                 await api.wait_for_task(self.client, "test-task")
         self.assertEqual(send.await_count, api.MAX_POLL_ERRORS)
+        self.assertEqual(retry_wait.await_args_list, [mock.call(api.POLL_SECONDS)] * (api.MAX_POLL_ERRORS - 1))
+        poll_wait.assert_not_awaited()
         self.assertIn("test-task", str(caught.exception))
         interruption = comfy.model_management.InterruptProcessingException()
         with mock.patch.object(api, "_send", side_effect=interruption) as send:
@@ -230,12 +223,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         (200, {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v"}}),
                     ],
                 ) as send,
-                mock.patch.object(api, "sleep_interruptible"),
+                mock.patch.object(api, "sleep_interruptible") as poll_wait,
+                mock.patch.object(http_requests, "sleep_interruptible") as retry_wait,
                 mock.patch.object(api, "submit_task") as submit,
             ):
                 result = await api.wait_for_task(self.client, "test-task")
                 self.assertEqual(result["data"]["status"], "done")
                 self.assertEqual(send.await_count, 2)
+                retry_wait.assert_awaited_once_with(api.POLL_SECONDS)
+                poll_wait.assert_not_awaited()
                 submit.assert_not_called()
 
     async def test_invalid_poll_destination_is_permanent_and_not_retried(self):
@@ -261,9 +257,37 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response["code"], 50217)
                 self.assertNotIn("fake-vision-key", json.dumps(response))
                 self.assertEqual(send.await_count, 1)
-        with mock.patch.object(api, "_send", return_value=(200, {"code": 10000})):
-            canceled, _ = await api.cancel_task(self.client, "test-task")
-        self.assertTrue(canceled)
+        for fields in ({}, {"data": {"task_id": "separate-cancellation-id"}}):
+            with (
+                self.subTest(fields=fields),
+                mock.patch.object(api, "_send", return_value=(200, {"code": 10000, **fields})) as send,
+            ):
+                canceled, _ = await api.cancel_task(self.client, "test-task")
+                self.assertTrue(canceled)
+                send.assert_awaited_once_with(
+                    self.client, api.CANCEL_PATH, {"req_key": api.REQ_KEY, "task_id": "test-task"}
+                )
+
+    async def test_cancel_rejection_keeps_original_task_available_for_explicit_status_check(self):
+        task_id = "generation-id"
+        failure = {"code": 50200, "message": "Invalid Input Parameters: error task_id https://example.org/?private"}
+        for state in ("in_queue", "generating", "done"):
+            with (
+                self.subTest(state=state),
+                mock.patch.object(
+                    api, "_send", side_effect=[(400, failure), (200, {"code": 10000, "data": {"status": state}})]
+                ) as send,
+            ):
+                with self.assertRaises(api.RetryableRequestError) as caught:
+                    await api.cancel_task(self.client, task_id)
+                self.assertFalse(caught.exception.retryable)
+                self.assertIn("50200", str(caught.exception))
+                self.assertIn("OmniHuman Task Result", str(caught.exception))
+                self.assertNotIn("private", str(caught.exception))
+                send.assert_awaited_once()
+                self.assertEqual((await api.poll_task(self.client, task_id))["data"]["status"], state)
+                self.assertEqual([c.args[1] for c in send.await_args_list], [api.CANCEL_PATH, api.RESULT_PATH])
+                self.assertTrue(all(c.args[2]["task_id"] == task_id for c in send.await_args_list))
 
     async def test_cancel_does_not_accept_error_http_status_as_already_started(self):
         for status, code in ((401, 50217), (403, 50217), (429, 50217), (503, 50217), (400, 50510), (400, 10000)):
@@ -337,9 +361,9 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v"}}
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=directory),
-            mock.patch.object(media.aiohttp, "TCPConnector"),
-            mock.patch.object(media.aiohttp, "ClientSession", return_value=session_context),
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=directory),
+            mock.patch.object(downloads.aiohttp, "TCPConnector"),
+            mock.patch.object(downloads.aiohttp, "ClientSession", return_value=session_context),
         ):
             video, complete = await media.collect_video(task, "test-task")
             self.assertTrue(complete)
@@ -452,7 +476,7 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
             with (
                 self.subTest(url=url),
                 mock.patch.object(api, "_send", return_value=(200, response)),
-                mock.patch.object(media, "download_to_file") as download,
+                mock.patch.object(downloads, "download_to_file") as download,
             ):
                 result = await nodes.BytePlusOmniHumanTaskResult.execute(client, "test-task", wait_for_completion=False)
             blocked, task_id, metadata = result.result
@@ -466,8 +490,8 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v?Signature=private"}}
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
-            mock.patch.object(media, "download_to_file", side_effect=OSError("private")) as download,
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(downloads, "download_to_file", side_effect=OSError("private")) as download,
         ):
             video, complete = await media.collect_video(task, "test-task")
             download.assert_awaited_once()
@@ -481,9 +505,9 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(media.folder_paths, "get_temp_directory", return_value=folder),
-            mock.patch.object(media, "download_to_file", side_effect=TimeoutError),
-            mock.patch.object(media.os, "unlink", side_effect=PermissionError),
+            mock.patch.object(downloads.folder_paths, "get_temp_directory", return_value=folder),
+            mock.patch.object(downloads, "download_to_file", side_effect=TimeoutError),
+            mock.patch.object(downloads.os, "unlink", side_effect=PermissionError),
         ):
             video, complete = await media.collect_video(task, "saved-id")
         self.assertFalse(complete)
@@ -493,7 +517,7 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unwritable_temp_directory_keeps_paid_task_recoverable(self):
         task = {"data": {"status": "done", "video_url": "https://example.com/result.mp4"}}
-        with mock.patch.object(media.os, "makedirs", side_effect=PermissionError("private directory")):
+        with mock.patch.object(downloads.os, "makedirs", side_effect=PermissionError("private directory")):
             video, complete = await media.collect_video(task, "saved-id")
         self.assertFalse(complete)
         self.assertIsInstance(video, ExecutionBlocker)
@@ -525,7 +549,7 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             inputs = {**info["input"]["required"], **info["input"].get("optional", {})}
             self.assertFalse(set(inputs) & {"api_key", "client", "omnihuman_client"})
         info = nodes.BytePlusOmniHuman.GET_NODE_INFO_V1()
-        partner = importlib.import_module("comfy_api_nodes.nodes_bytedance").ByteDanceTalkingAvatarNode
+        partner = partner_core("ByteDanceTalkingAvatarNode").ByteDanceTalkingAvatarNode
         core = partner.define_schema()
         self.assertTrue({core.display_name, *core.search_aliases} <= set(info["search_aliases"]))
         option = core.inputs[0].options[0]
@@ -548,6 +572,20 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(api.BytePlusException):
                 await nodes.BytePlusOmniHuman.execute(self.client, **{**self.arguments, "image_url": ""})
         submit.assert_not_called()
+
+    async def test_preexisting_stop_never_creates_a_recovery_handle_or_submits(self):
+        self.addCleanup(comfy.model_management.interrupt_current_processing, False)
+        comfy.model_management.interrupt_current_processing()
+        with (
+            mock.patch.object(nodes, "submit_task", return_value="should-not-start") as submit,
+            mock.patch.object(
+                nodes, "wait_for_task", side_effect=comfy.model_management.InterruptProcessingException()
+            ),
+            self.assertRaises(comfy.model_management.InterruptProcessingException),
+        ):
+            await nodes.BytePlusOmniHuman.execute(self.client, **self.arguments)
+        submit.assert_not_called()
+        self.assertEqual(os.listdir(self.folder.name), [])
 
     async def test_generation_returns_video_and_clears_completed_handle(self):
         task = {"code": 10000, "data": {"status": "done", "video_url": "https://example.com/v"}}

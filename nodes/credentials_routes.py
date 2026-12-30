@@ -19,7 +19,9 @@ from comfy.cli_args import args
 
 from . import credentials
 from .constants import REGION_BASE_URLS
-from .nodes_shared import check_api_key, get_text, plain_text
+from .nodes_assets import BytePlusAssetLibrary
+from .nodes_shared import BytePlusException, check_api_key, get_text, plain_text
+from .nodes_video import BytePlusProgressTest, BytePlusVideoQueryTasks
 
 logger = logging.getLogger("BytePlus")
 
@@ -27,6 +29,7 @@ ROUTE = "/byteplus/credentials"
 MAX_BODY_BYTES = 16 * 1024
 BODY_TIMEOUT_SECONDS = 10
 ALLOWED_ORIGIN_ENV = "BYTEPLUS_CREDENTIALS_ALLOWED_ORIGIN"
+_PRIVATE_READS = {cls.__name__: cls for cls in (BytePlusVideoQueryTasks, BytePlusAssetLibrary, BytePlusProgressTest)}
 FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port")
 
 
@@ -165,10 +168,6 @@ async def handle_save(request):
             and value != credentials.get_setting(variable)
         ):
             return _error("cred_endpoint_env_conflict", 409, variable=variable)
-        if value and any(
-            credentials.get_setting(other) == value for other in credentials.ENDPOINT_VARS.values() if other != variable
-        ):
-            return _error("cred_endpoint_duplicate")
         updates[variable] = value
         message_key = "cred_endpoint_saved" if value else "cred_endpoint_cleared"
     elif credential in ("modelark", "speech", "mediakit", "omnihuman"):
@@ -234,6 +233,8 @@ async def handle_save(request):
 
     try:
         path = await asyncio.to_thread(credentials.update_env_file, updates)
+    except credentials.DuplicateEndpointError:
+        return _error("cred_endpoint_duplicate")
     except ValueError:  # e.g. a value with a line break
         return _error("cred_bad_request")
     except OSError as e:
@@ -244,6 +245,30 @@ async def handle_save(request):
     result = credentials.credential_status()
     result["message"] = plain_text(message_key, path=path)
     return _json(result)
+
+
+def _refresh_private_queries(request):
+    # Replace any replayed fingerprint at submission. The executor can start
+    # much later, and with --cache-none it never computes one of its own.
+    prompt = request.get("prompt") if isinstance(request, dict) else None
+    if not isinstance(prompt, dict):
+        return request
+    for node in prompt.values():
+        kind = node.get("class_type") if isinstance(node, dict) else None
+        if not isinstance(kind, str) or kind not in _PRIVATE_READS:
+            continue
+        node.pop("is_changed", None)
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict) or not inputs:
+            continue
+        try:
+            marker = _PRIVATE_READS[kind].fingerprint_inputs(model_version=inputs.get("model_version"))
+        except BytePlusException:
+            # Report invalid endpoint settings on the node. A later Settings
+            # change must not turn an invalid submission into a live lookup.
+            marker = None
+        node["is_changed"] = [marker]
+    return request
 
 
 def register():
@@ -260,4 +285,6 @@ def register():
         return False
     routes.get(ROUTE)(handle_status)
     routes.post(ROUTE)(handle_save)
+    if hasattr(PromptServer.instance, "add_on_prompt_handler"):
+        PromptServer.instance.add_on_prompt_handler(_refresh_private_queries)
     return True

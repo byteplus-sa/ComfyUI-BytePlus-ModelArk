@@ -38,7 +38,9 @@
     return response;
   };
   const save = (rel, blob) => request(`/save/${rel}`, { method: 'POST', body: blob });
-  const toBlob = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/png'));
+  const toBlob = (canvas) => new Promise((resolve, reject) => canvas.toBlob(
+    (blob) => blob ? resolve(blob) : reject(new Error('Failed to encode screenshot.')), 'image/png'
+  ));
 
   // Multi-line text boxes are DOM elements, not canvas drawing: paint them by hand.
   function paintTextAreas(ctx, s, offset) {
@@ -91,18 +93,24 @@
   // Draw the whole graph (nodes and groups) at its natural size, at most 2400 px on a side.
   async function drawGraph(scaleCap = 1, pad = 40) {
     const c = app.canvas, cv = c.canvas, bg = c.bgcanvas;
+    const { scale } = c.ds;
+    const offset = c.ds.offset.slice(); // LiteGraph mutates the same backing array when panning.
+    const { show_info, low_quality_zoom_threshold } = c;
+    const lastErrors = app.lastNodeErrors;
+    const errorNodes = app.graph._nodes.filter((node) => node.has_errors).map((node) => [node, node.has_errors]);
     const old = { w: cv.width, h: cv.height, bw: bg?.width, bh: bg?.height };
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const n of app.graph._nodes) { x0 = Math.min(x0, n.pos[0]); y0 = Math.min(y0, n.pos[1] - 30); x1 = Math.max(x1, n.pos[0] + n.size[0]); y1 = Math.max(y1, n.pos[1] + n.size[1]); }
     for (const g of app.graph._groups || []) { const b = g._bounding || g.bounding; if (b) { x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[0] + b[2]); y1 = Math.max(y1, b[1] + b[3]); } }
+    if (!(x1 > x0 && y1 > y0)) throw new Error('Nothing to capture.');
     const bw = x1 - x0, bh = y1 - y0;
     const s = Math.min(scaleCap, 2400 / (bw + 2 * pad), 2400 / (bh + 2 * pad));
     const W = Math.round((bw + 2 * pad) * s), H = Math.round((bh + 2 * pad) * s);
-    for (const n of app.graph._nodes) n.has_errors = false; // no red "missing file" outlines
-    app.lastNodeErrors = null;
     const dpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
     Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
     try {
+      for (const [node] of errorNodes) node.has_errors = false; // no red "missing file" outlines
+      app.lastNodeErrors = null;
       c.show_info = false; c.low_quality_zoom_threshold = 0.05;
       cv.width = W; cv.height = H; if (bg) { bg.width = W; bg.height = H; }
       c.ds.scale = s; c.ds.offset = [pad - x0, pad - y0];
@@ -113,6 +121,10 @@
       return out;
     } finally {
       if (dpr) Object.defineProperty(window, 'devicePixelRatio', dpr); else delete window.devicePixelRatio;
+      if (!app.lastNodeErrors) app.lastNodeErrors = lastErrors;
+      for (const [node, errors] of errorNodes) node.has_errors = errors;
+      Object.assign(c.ds, { scale, offset });
+      Object.assign(c, { show_info, low_quality_zoom_threshold });
       cv.width = old.w; cv.height = old.h; if (bg) { bg.width = old.bw; bg.height = old.bh; }
       c.setDirty(true, true); c.draw(true, true);
     }
@@ -120,8 +132,9 @@
 
   // One node with default values (and an example prompt), drawn at 2x.
   DOCS.shotNode = async (cls, rel, { prompt, setup } = {}) => {
-    app.graph.clear();
-    const n = LiteGraph.createNode(cls); app.graph.add(n); n.pos = [0, 0];
+    const n = LiteGraph.createNode(cls);
+    if (!n) throw new Error('Unknown node type.');
+    app.graph.clear(); app.graph.add(n); n.pos = [0, 0];
     if (setup) await setup(n);
     for (const w of n.widgets || []) {
       const area = w.element && (w.element.tagName === 'TEXTAREA' ? w.element : w.element.querySelector?.('textarea'));

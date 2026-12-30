@@ -13,29 +13,18 @@ from unittest import mock
 
 # Needs a ComfyUI checkout and a Python env with torch and the BytePlus SDK:
 #   COMFYUI_ROOT=/path/to/ComfyUI python -m unittest tests.test_model_updates
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    PLUGIN_ROOT,
+    assert_matches_sdk,
+    file_video_key,
+    isolate_credentials,
+    requires_comfyui,
+)
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-
-    # ComfyUI owns the top-level ``utils`` package. Preload it from ComfyUI so a
-    # ``utils`` module elsewhere on sys.path cannot shadow it.
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     models_config = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
     constants = importlib.import_module(f"{PACKAGE_NAME}.nodes.constants")
     executor = importlib.import_module(f"{PACKAGE_NAME}.nodes.executor")
@@ -45,26 +34,8 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
-
-
-def assert_matches_sdk(method, kwargs):
-    """
-    Bind request kwargs to the real BytePlus SDK method signature, so a wrong
-    parameter name (e.g. expire_at vs expires_at) fails here and not only
-    against the live API. Fakes alone accept anything.
-    """
-    import inspect
-
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 @requires_comfyui
@@ -549,7 +520,7 @@ class UploadCacheKeyTests(unittest.TestCase):
             full = helper._build_comfy_video_upload_cache_key(VideoFromFile(path))
             trimmed = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=2.0, duration=4.0))
             later = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=3.0, duration=4.0))
-            cropped = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, crop=(0, 0, 320, 240)))
+            cropped = file_video_key(helper, path, crop=(0, 0, 320, 240))
             same = helper._build_comfy_video_upload_cache_key(VideoFromFile(path, start_time=2.0, duration=4.0))
         self.assertEqual(len({full, trimmed, later, cropped}), 4)
         self.assertEqual(trimmed, same)
@@ -800,6 +771,9 @@ class AssetLibraryTests(unittest.IsolatedAsyncioTestCase):
             def call(self, action, body):
                 test.calls.append((action, body))
                 failure = test.failures.get(action)
+                if isinstance(failure, Exception):
+                    del test.failures[action]
+                    raise failure
                 if failure:
                     test.failures[action] -= 1
                     raise test.assets.AssetApiError(f"[BytePlus] {action} failed", retryable=True)
@@ -900,12 +874,24 @@ class AssetLibraryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cached_asset_deleted_in_console_is_recreated(self):
         await self._create(group_id="group-7")
-        self.failures["GetAsset"] = 1  # the cached asset is gone
+        self.failures["GetAsset"] = self.assets.AssetApiError("Asset missing", status=404)
         self.statuses = ["Active"]
         result = await self._create(group_id="group-7")
         creates = [a for a, _ in self.calls].count("CreateAsset")
         self.assertEqual(creates, 2)
         self.assertEqual(result[0], "asset://asset-2")
+
+    async def test_unconfirmed_lookup_failure_never_duplicates_an_asset(self):
+        original = await self._create(group_id="group-7")
+        for status in (None, 401, 403, 408, 429, 500, 503):
+            with self.subTest(status=status):
+                self.failures["GetAsset"] = self.assets.AssetApiError(
+                    "Lookup unavailable", retryable=status not in (401, 403), status=status
+                )
+                with self.assertRaises(self.assets.AssetApiError):
+                    await self._create(group_id="group-7")
+                self.assertEqual((await self._create(group_id="group-7"))[0], original[0])
+                self.assertEqual([action for action, _ in self.calls].count("CreateAsset"), 1)
 
     async def test_cache_key_includes_asset_name(self):
         await self._create(group_id="group-7", asset_name="first")
@@ -965,6 +951,25 @@ class AssetLibraryTests(unittest.IsolatedAsyncioTestCase):
         body = self.calls[0][1]
         self.assertEqual(body["Filter"], {"GroupType": "AIGC", "GroupIds": ["group-7"], "Statuses": ["Active"]})
         self.assertEqual(body["MaxResults"], 5)
+
+    async def test_linked_asset_filters_cannot_broaden_a_query(self):
+        execute = self.assets.BytePlusAssetLibrary.execute
+        for field, values in (
+            ("max_results", (0, 101, True, 1.5, float("inf"), "all")),
+            ("group_type", (None, "", "unknown")),
+            ("status", (None, "", "unknown")),
+        ):
+            for value in values:
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(nodes_shared.BytePlusException, field),
+                ):
+                    await execute(self.client, **{field: value})
+        self.assertEqual(self.calls, [])
+        for bound in (1, 100):
+            await execute(self.client, max_results=bound, status="all")
+            self.assertEqual(self.calls[-1][1]["MaxResults"], bound)
+            self.assertNotIn("Statuses", self.calls[-1][1]["Filter"])
 
     def test_real_library_uses_region_host_and_formats_errors(self):
         from byteplussdkcore.rest import ApiException
@@ -1034,9 +1039,8 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("File upload to ModelArk failed", str(ctx.exception))
         self.assertEqual(str(ctx.exception).count("[BytePlus]"), 1)
 
-    def test_dependency_check_accepts_sdk_without_metadata(self):
-        from importlib.metadata import PackageNotFoundError
-
+    @staticmethod
+    def _load_plugin():
         import importlib.util
 
         # The test package does not run the plugin's __init__.py; load it as a
@@ -1050,16 +1054,57 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
             plugin = importlib.util.module_from_spec(spec)
             sys.modules[name] = plugin
             spec.loader.exec_module(plugin)
+        return plugin
 
-        def missing(_name):
-            raise PackageNotFoundError(_name)
+    def test_dependency_check_accepts_sdk_without_metadata(self):
+        from importlib.metadata import PackageNotFoundError
 
-        old = plugin.package_version
-        plugin.package_version = missing
-        try:
+        plugin = self._load_plugin()
+        with mock.patch.object(plugin, "package_version", side_effect=PackageNotFoundError):
             self.assertTrue(plugin.check_dependencies())
-        finally:
-            plugin.package_version = old
+
+    def test_dependency_check_uses_release_order_including_prereleases(self):
+        plugin = self._load_plugin()
+        for patch in (60, 61, 62):
+            for suffix in ("", "a2", "b12", "rc1", ".dev2", ".post1", "+build7"):
+                version = f"3.0.{patch}{suffix}"
+                expected = patch > 61 or (patch == 61 and suffix in ("", ".post1", "+build7"))
+                with self.subTest(version=version), mock.patch.object(plugin, "package_version", return_value=version):
+                    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                        self.assertIs(plugin.check_dependencies(), expected)
+                    if not expected:
+                        self.assertIn("requirements.txt", output.getvalue())
+        with mock.patch.object(plugin, "package_version", return_value="bad3.0.99"):
+            self.assertFalse(plugin.check_dependencies())
+
+    async def test_failed_activation_reclaims_only_the_created_file_and_preserves_the_failure(self):
+        # Failure to clean up must not hide the reason the upload could not be used.
+        for result, message in (
+            (SimpleNamespace(status="failed", error=SimpleNamespace(message="bad codec")), "bad codec"),
+            (SimpleNamespace(status="active", id="other-file"), "different file"),
+            (SimpleNamespace(status="unknown"), "invalid file metadata"),
+            (asyncio.CancelledError(), None),
+        ):
+            for cleanup_error in (None, OSError("cleanup failed")):
+                files = SimpleNamespace(
+                    create=mock.Mock(return_value=SimpleNamespace(id="created-file", status="processing")),
+                    retrieve=mock.Mock(side_effect=[SimpleNamespace(status="processing"), result]),
+                    delete=mock.Mock(side_effect=cleanup_error),
+                )
+                with (
+                    self.subTest(result=result, cleanup_error=cleanup_error),
+                    mock.patch.object(nodes_shared, "UPLOAD_CACHE_STORE") as cache,
+                ):
+                    cache.get.return_value = None
+                    if message:
+                        with self.assertRaisesRegex(nodes_shared.BytePlusException, message) as caught:
+                            await self._upload(files)
+                        self.assertEqual(str(caught.exception).count("[BytePlus]"), 1)
+                    else:
+                        with self.assertRaises(asyncio.CancelledError):
+                            await self._upload(files)
+                    files.delete.assert_called_once_with(file_id="created-file")
+                    cache.set.assert_not_called()
 
 
 @requires_comfyui
@@ -1559,6 +1604,23 @@ class SeedTTSTests(SpeechTestBase):
         self.assertIn("00:00:00,100 --> 00:00:00,400\nHi", srt)
         self.assertEqual(json.loads(subtitles)["segments"][0]["start_ms"], 100)
 
+    async def test_cloned_speakers_keep_their_generation_and_timestamp_format(self):
+        stream = self._stream({"code": 0, "data": "AAAA"}, {"code": 20000000})
+        for model, speaker, timestamp in (
+            ("seed-icl-1.0", "S_fixture", "enable_timestamp"),
+            ("seed-icl-2.0", "Narrator01", "enable_subtitle"),
+        ):
+            with self.subTest(model=model):
+                service = self.serve((200, {}, stream))
+                await self._run(model=model, custom_speaker_id=speaker, enable_subtitle=True)
+                (call,) = service.calls
+                self.assertTrue(call.url.endswith("/tts/unidirectional"))
+                self.assertEqual(call.headers["X-Api-Resource-Id"], model)
+                params = call.body["req_params"]
+                self.assertEqual(params["speaker"], speaker)
+                options = params["audio_params"]
+                self.assertEqual({k for k in ("enable_timestamp", "enable_subtitle") if options.get(k)}, {timestamp})
+
     async def test_voice_rules(self):
         fake = self.serve((200, {}, self._stream({"code": 0, "data": "AAAA"}, {"code": 20000000})))
         await self._run(model="seed-icl-2.0", custom_speaker_id="S_abc123", sample_rate="48000")
@@ -1569,6 +1631,50 @@ class SeedTTSTests(SpeechTestBase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(nodes_shared.BytePlusException):
                     await self._run(**kwargs)
+
+    async def test_invalid_tts_controls_never_reach_speech(self):
+        invalid = {
+            "model": ("seed-tts-unknown", "seed-tts-2.0\r\n"),
+            "custom_speaker_id": ("Voice\nOther", 4),
+            "speech_rate": (-51, 101, 1.25, True),
+            "loudness_rate": (-51, 101),
+            "pitch": (-13, 13, "invalid"),
+            "silence_duration": (-1, 30001),
+            "unsupported_char_ratio": (-0.1, 1.1, float("nan"), float("inf")),
+            "emotion_scale": (0, 6),
+        }
+        fake = self.serve()
+        for name, values in invalid.items():
+            for value in values:
+                with self.subTest(name=name, value=value), self.assertRaises(nodes_shared.BytePlusException):
+                    await self._run(emotion="happy", **{name: value})
+        for speaker in self.nodes.TTS_2_VOICE_IDS:
+            with self.subTest(voice=speaker), self.assertRaisesRegex(nodes_shared.BytePlusException, "seed-tts-2.0"):
+                await self._run(model="seed-tts-1.0", custom_speaker_id=speaker)
+        with self.assertRaises(nodes_shared.BytePlusException):
+            await self._run(model="seed-tts-1.0", custom_speaker_id="Speaker01", sample_rate="100")
+        self.assertEqual(fake.calls, [])
+
+    def test_legacy_speaker_and_numeric_boundaries(self):
+        for speaker in ("en_female_candice_emo_v2_mars_bigtts", "MyPrivateVoice01"):
+            for lo, hi in ((-50, 100), (100, -50)):
+                headers, body = self.nodes.build_tts_request(
+                    "seed-tts-1.0",
+                    "Hello.",
+                    "",
+                    custom_speaker_id=speaker,
+                    sample_rate=8000,
+                    speech_rate=str(lo),
+                    loudness_rate=hi,
+                    pitch=12,
+                    silence_duration=30000,
+                )
+                self.assertEqual(headers["X-Api-Resource-Id"], "seed-tts-1.0")
+                params = body["req_params"]
+                self.assertEqual(params["speaker"], speaker)
+                self.assertEqual(params["audio_params"]["speech_rate"], lo)
+                self.assertEqual(params["audio_params"]["loudness_rate"], hi)
+                self.assertEqual(json.loads(params["additions"])["silence_duration"], 30000)
 
     async def test_error_inside_stream(self):
         self.serve(
@@ -2112,6 +2218,118 @@ class SeedVoiceCloneTests(SpeechTestBase):
         self.assertEqual(speaker, "S_abc123")
         self.assertEqual(demo_audio["sample_rate"], 24000)
         self.assertEqual(json.loads(status_json)["status"], 2)
+        self.assertEqual(json.loads(status_json)["speaker_status"], [{"model_type": 5}])
+
+    async def test_demo_links_and_response_echoes_stay_out_of_status_and_logs(self):
+        demo = self.audio.audio_to_wav_bytes(_sine_audio(0.25))
+        url = "https://cdn.example/demo.wav?signature=private-demo"
+        payload = "UklGRmZha2VhdWRpbw=="
+        echo = f"{self.client.api_key} {url} {payload}"
+        metadata = {"code": 0, "status": 4, "speaker_id": "S_abc123", "available_training_times": 14}
+        for links in ({"demo_audio": url}, {}):
+            with self.subTest(top_level=bool(links)), self.assertLogs(nodes_shared.logger, level="INFO") as logs:
+                result = {
+                    **metadata,
+                    **links,
+                    "message": echo,
+                    "speaker_status": [
+                        {"model_type": 5, "demo_audio": url, "audio": {"data": payload}},
+                        {"model_type": 6, "demo_audio": url, "extra": {"key": self.client.api_key}},
+                    ],
+                }
+                fake = self.serve((200, {}, result), (200, {}, demo), (200, {}, {"status": 3, "message": echo}))
+                speaker, audio, status_json = (await self._run()).result
+                self.assertEqual((speaker, audio["waveform"].shape[-1]), ("S_abc123", 6000))
+                self.assertEqual((fake.calls[1].url, fake.calls[1].headers), (url, {}))
+                with self.assertRaises(nodes_shared.BytePlusException) as error:
+                    await self._run()
+                for private in ("demo_audio", "private-demo", self.client.api_key, payload):
+                    self.assertNotIn(private, status_json + str(error.exception) + str(logs.output))
+                status = json.loads(status_json)
+                for name, value in metadata.items():
+                    self.assertEqual(status[name], value)
+                self.assertEqual(status["speaker_status"], [{"model_type": 5}, {"model_type": 6}])
+
+    async def test_invalid_clone_response_stops_before_another_request(self):
+        private = f"https://cdn.example/demo.wav?key={self.client.api_key}"
+        for result in (
+            {},
+            {"status": private},
+            {"status": 9},
+            {"status": 2, "speaker_status": [{"demo_audio": private}]},
+        ):
+            with self.subTest(result=result):
+                fake = self.serve((200, {}, {"code": 0}), (200, {}, result))
+                with self.assertRaises(nodes_shared.BytePlusException) as error:
+                    await self._run()
+                self.assertNotIn(self.client.api_key, str(error.exception))
+                self.assertEqual(len(fake.calls), 2)
+
+    async def test_conflicting_voice_or_error_stops_before_using_a_demo(self):
+        url = "https://cdn.example/demo.wav?signature=private-demo"
+        demo = self.audio.audio_to_wav_bytes(_sine_audio(0.25))
+        for speaker, fields in (
+            ("S_abc123", {"speaker_id": "S_other"}),
+            ("S_abc123", {"speaker_status": [{"speaker_id": "S_other", "demo_audio": url}]}),
+            ("MyBrandVoice01", {"speaker_id": "custom_speaker_id", "custom_speaker_id": "MyBrandVoice02"}),
+            ("S_abc123", {"code": "invalid"}),
+            ("S_abc123", {"code": False}),
+            ("S_abc123", {"error": {"code": 45001123, "message": self.client.api_key}}),
+        ):
+            result = {"status": 2, "demo_audio": url, **fields}
+            for initial in ([], [(200, {}, {})]):
+                with self.subTest(fields=fields, poll=bool(initial)):
+                    fake = self.serve(*initial, (200, {}, result), (200, {}, demo))
+                    with self.assertRaises(nodes_shared.BytePlusException) as error:
+                        await self._run(speaker_id=speaker)
+                    self.assertNotIn(self.client.api_key, str(error.exception))
+                    self.assertEqual([c.method for c in fake.calls], ["POST"] * (1 + len(initial)))
+
+    async def test_ready_custom_voice_returns_built_in_preview_without_synthesis(self):
+        speaker = "StudioNarrator01"
+        url = "https://cdn.example/preview.wav?signature=private"
+        wav = self.audio.audio_to_wav_bytes(_sine_audio(0.25))
+        # A successful training response can name the custom voice directly and omit the outer code.
+        for extra in ({}, {"demo_audio": url}):
+            with self.subTest(top_level=bool(extra)):
+                result = {
+                    "status": 2,
+                    "speaker_id": speaker,
+                    "speaker_status": [{"model_type": 5, "demo_audio": url, "icl_speaker_id": "internal"}],
+                    **extra,
+                }
+                fake = self.serve((200, {}, result), (200, {}, wav))
+                actual, audio, status = (await self._run(speaker_id=speaker)).result
+                self.assertEqual((actual, audio["waveform"].shape[-1]), (speaker, 6000))
+                self.assertEqual(json.loads(status)["status"], 2)
+                self.assertNotIn("private", status)
+                self.assertNotIn("internal", status)
+                self.assertEqual([c.method for c in fake.calls], ["POST", "GET"])
+                self.assertEqual((fake.calls[1].url, fake.calls[1].headers), (url, {}))
+
+    async def test_custom_voice_acknowledgements_and_aliases(self):
+        speaker = "MyBrandVoice01"
+        for ack, alias in ((b"", "custom_speaker_id"), ({}, speaker), ({"code": "0"}, "S_assigned")):
+            with self.subTest(alias=alias):
+                result = {
+                    "status": 4,
+                    "speaker_id": alias,
+                    "custom_speaker_id": speaker,
+                    "speaker_status": [{"speaker_id": alias, "model_type": 5}],
+                }
+                fake = self.serve((200, {}, ack), (200, {}, result))
+                actual, _, metadata = (await self._run(speaker_id=speaker)).result
+                self.assertEqual((actual, json.loads(metadata)["custom_speaker_id"]), (speaker, speaker))
+                self.assertEqual([c.url.rsplit("/", 1)[-1] for c in fake.calls], ["voice_clone", "get_voice"])
+
+    async def test_credential_in_voice_id_is_never_sent_or_echoed(self):
+        for private in (self.client.api_key, "S_https://cdn.example/demo.wav?signature=private-demo"):
+            with self.subTest(private=private):
+                fake = self.serve()
+                with self.assertRaises(nodes_shared.BytePlusException) as error:
+                    await self._run(speaker_id=private)
+                self.assertNotIn(private, str(error.exception))
+                self.assertFalse(fake.calls)
 
     async def test_postpaid_custom_voice_id(self):
         fake = self.serve((200, {}, {"code": 0, "status": 4}))
@@ -2136,6 +2354,37 @@ class SeedVoiceCloneTests(SpeechTestBase):
         with self.assertRaises(nodes_shared.BytePlusException):
             self.nodes.build_voice_clone_request("S_abc123", _sine_audio(), demo_text="Hi")
 
+    async def test_timeout_refers_to_the_console_without_starting_another_training(self):
+        fake = self.serve((200, {}, {"code": 0, "status": 1}), (200, {}, {"code": 0, "status": 1}))
+        with (
+            mock.patch.object(self.nodes, "SEED_VOICE_TRAINING_TIMEOUT_SECONDS", 1),
+            self.assertRaisesRegex(nodes_shared.BytePlusException, "Seed Speech console"),
+        ):
+            await self._run()
+        self.assertEqual([call.url.rsplit("/", 1)[1] for call in fake.calls], ["voice_clone", "get_voice"])
+
+    async def test_training_deadline_cancels_an_in_flight_status_lookup(self):
+        calls = []
+        stopped = asyncio.Event()
+
+        async def send(method, url, headers, body, timeout):
+            calls.append(url.rsplit("/", 1)[-1])
+            if calls == ["voice_clone"]:
+                return self.api.SpeechResponse(200, {}, b'{"status":1}')
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with (
+            mock.patch.object(self.nodes, "SEED_VOICE_TRAINING_TIMEOUT_SECONDS", 0.1),
+            mock.patch.object(self.api, "_send", send),
+            self.assertRaisesRegex(nodes_shared.BytePlusException, "get_voice"),
+        ):
+            await asyncio.wait_for(self._run(speaker_id="Narrator01"), timeout=3)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(calls, ["voice_clone", "get_voice"])
+
     async def test_training_failure_and_error_codes(self):
         self.serve(
             (200, {}, {"code": 0, "status": 1}),
@@ -2147,6 +2396,79 @@ class SeedVoiceCloneTests(SpeechTestBase):
         self.assertNotIn("private voice transcript", str(caught.exception))
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "no training attempts left"):
             await self._run()
+
+    async def test_postpaid_status_can_lag_training_without_resubmission(self):
+        # A newly registered custom ID returned HTTP 500 for nearly a minute.
+        http = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
+        speaker = "Narrator01"
+        ids = {"speaker_id": "custom_speaker_id", "custom_speaker_id": speaker}
+
+        async def check(ready_after):
+            elapsed = 0
+            requests = []
+
+            async def advance(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            async def send(method, url, headers, body, timeout):
+                requests.append(url.rsplit("/", 1)[-1])
+                if requests == ["voice_clone"]:
+                    return self.api.SpeechResponse(200, {}, b'{"status":1}')
+                self.assertEqual((method, requests[-1], body), ("POST", "get_voice", ids))
+                if ready_after is None or elapsed < ready_after:
+                    return self.api.SpeechResponse(500, {}, b'{"code":55000000}')
+                return self.api.SpeechResponse(200, {}, b'{"speaker_id":"Narrator01","status":2}')
+
+            with (
+                mock.patch.object(self.nodes, "SEED_VOICE_POLL_SECONDS", 2),
+                mock.patch.object(self.nodes, "sleep_interruptible", advance),
+                mock.patch.object(http, "sleep_interruptible", advance),
+                mock.patch.object(self.api, "_send", send),
+            ):
+                call = self._run(speaker_id=speaker)
+                if ready_after is None:
+                    with self.assertRaises(nodes_shared.BytePlusException):
+                        await call
+                    self.assertEqual(len(requests), 1 + self.api.SPEECH_POLL_MAX_ERRORS)
+                else:
+                    self.assertEqual((await call).result[0], speaker)
+                self.assertEqual(requests.count("voice_clone"), 1)
+                self.assertLess(elapsed, self.nodes.SEED_VOICE_TRAINING_TIMEOUT_SECONDS)
+
+        for ready_after in (0, 10, 53, 80, None):
+            with self.subTest(ready_after=ready_after):
+                await check(ready_after)
+
+    async def test_transient_voice_status_failures_retry_the_lookup_never_the_training(self):
+        # A paid upload can acknowledge training before it reports a status.
+        speaker = "S_fixture"
+        clip = _sine_audio(0.1)
+        for ack in ({}, {"status": 0}, {"status": 1}):
+            for refusal in (429, 503):
+                for terminal in (0, 2, 3, 4):
+                    with self.subTest(ack=ack, refusal=refusal, terminal=terminal):
+                        service = self.serve(
+                            (200, {}, ack),
+                            (refusal, {}, {}),
+                            (200, {}, {"status": 1}),
+                            (200, {}, {"status": terminal, "message": "private transcript"}),
+                        )
+                        task = self.nodes.BytePlusSeedVoiceClone.execute(self.client, speaker, clip)
+                        if terminal in (2, 4):
+                            actual, _, metadata = (await task).result
+                            self.assertEqual((actual, json.loads(metadata)["status"]), (speaker, terminal))
+                            self.assertNotIn("private transcript", metadata)
+                        else:
+                            reason = "not found" if terminal == 0 else "Voice cloning failed"
+                            with self.assertRaisesRegex(nodes_shared.BytePlusException, reason) as caught:
+                                await task
+                            self.assertNotIn("private transcript", str(caught.exception))
+                        self.assertEqual(
+                            [call.url.rsplit("/", 1)[-1] for call in service.calls],
+                            ["voice_clone", "get_voice", "get_voice", "get_voice"],
+                        )
+                        self.assertTrue(all(c.body == {"speaker_id": speaker} for c in service.calls[1:]))
 
 
 @requires_comfyui
@@ -2169,6 +2491,8 @@ class SpeechRobustnessTests(SpeechTestBase):
         marker = "private speech content"
         for model in ("seed-asr-fast", "seed-asr-2.0"):
             for payload in (
+                "",
+                f"<html>{marker}</html>",
                 marker,
                 [marker],
                 {"text": marker},
@@ -2176,8 +2500,9 @@ class SpeechRobustnessTests(SpeechTestBase):
                 {"message": marker},
                 {"header": {}},
             ):
-                with self.subTest(model=model, payload=type(payload).__name__):
-                    responses = [(200, {}, payload)]
+                with self.subTest(model=model, payload=payload):
+                    headers = {"X-Api-Status-Code": "20000000"} if payload == "" else {}
+                    responses = [(200, headers, payload)]
                     if model == "seed-asr-2.0":
                         responses.insert(0, (200, {"X-Api-Status-Code": "20000000"}, {}))
                     self.serve(*responses)

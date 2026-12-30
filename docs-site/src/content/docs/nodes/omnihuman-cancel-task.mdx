@@ -36,6 +36,7 @@ Explicitly requests cancellation of an [OmniHuman 2.0](../omnihuman/) task. You 
 ### Notes on outputs
 
 - `canceled` is true when the service accepts cancellation.
+- To confirm the final state, use [OmniHuman Task Result](../omnihuman-task-result/) with the **original generation ID**. The cancellation response can contain a different ID.
 - A false result means the task already started or finished. Inspect it with [OmniHuman Task Result](../omnihuman-task-result/).
 - In v0.11.0 and later, HTTP `400` with integer code `50217` also returns `canceled = false`. This is a cancellation refusal, not a stopped task. Other HTTP errors remain errors.
 - The response contains no keys or signed URLs.
@@ -52,6 +53,7 @@ Explicitly requests cancellation of an [OmniHuman 2.0](../omnihuman/) task. You 
 |---|---|
 | `No Vision AI API key is set` | Save the original task account's Vision AI key in **Settings > BytePlus**. |
 | `Invalid OmniHuman input` | Check the accepted OmniHuman 2.0 task ID. |
+| HTTP `400` with code `50200` | Check the original generation ID in OmniHuman Task Result with `wait_for_completion` off. Request cancellation again only if the status is `in_queue`. A rejected cancellation can leave the task running and billable. |
 | `OmniHuman request failed` | Check account permissions and inspect the task's current state. |
 
 ## Used in templates

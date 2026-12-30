@@ -149,6 +149,7 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     let canManage = false;
     let removable = false;
     let saving = false;
+    let revision = 0;
     let regionLocked = false;
     const syncButtons = () => {
         const disabled = !canManage || saving;
@@ -159,8 +160,6 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     };
 
     const render = (data) => {
-        // Another row's save can finish while this one is still being checked.
-        if (saving) return;
         canManage = true;
         if (showFile && data.env_file) {
             fileLine.textContent = `Saved in ${data.env_file_display || data.env_file}`;
@@ -212,13 +211,12 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
             clearInputs();
             regionTouched = false;
         }
-        const pending = loadStatus();
+        const current = ++revision;
         try {
-            const data = await pending;
-            // A successful save invalidates any older status request.
-            if (pending === statusRequest) render(data);
+            const data = await loadStatus();
+            if (current === revision) render(data);
         } catch (error) {
-            if (saving || pending !== statusRequest) return;
+            if (current !== revision) return;
             canManage = false;
             clearInputs();
             syncButtons();
@@ -227,6 +225,8 @@ function credentialEditor({ credential, endpoint, fields, select, label, showFil
     };
 
     const send = async (body) => {
+        // Supersede this row's pending read, even on rejection. Other rows still need it.
+        revision++;
         saving = true;
         syncButtons();
         show(body.clear ? "Removing…" : "Saving…");

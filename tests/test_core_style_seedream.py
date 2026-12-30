@@ -3,9 +3,7 @@ import importlib
 import io
 import json
 import os
-import sys
 import tempfile
-import types
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
@@ -14,30 +12,17 @@ from unittest import mock
 
 # Needs a ComfyUI checkout and a Python env with torch and the BytePlus SDK:
 #   COMFYUI_ROOT=/path/to/ComfyUI python -m unittest tests.test_core_style_seedream
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(
-    COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests."
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    assert_matches_sdk,
+    isolate_credentials,
+    requires_comfyui,
+    seedream_55_modules,
 )
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-
-    # ComfyUI owns the top-level ``utils`` package. Preload it from ComfyUI so a
-    # ``utils`` module elsewhere on sys.path cannot shadow it.
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
+    import comfy.model_management
 
     models_config = importlib.import_module(f"{PACKAGE_NAME}.nodes.models_config")
     executor = importlib.import_module(f"{PACKAGE_NAME}.nodes.executor")
@@ -46,10 +31,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -100,17 +82,6 @@ LAYER_OPTION_INPUTS = {
         "safety_identifier",
     ],
 }
-
-
-def assert_matches_sdk(method, kwargs):
-    """Bind request kwargs to the real SDK signature (fakes alone accept anything)."""
-    import inspect
-
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 def png_b64(size, color):
@@ -508,17 +479,11 @@ class SeedreamSchemaTests(unittest.TestCase):
             self.assertIn("0-999", inputs["prompt"].tooltip)
 
     def core_node_pairs(self):
-        try:
-            core = importlib.import_module("comfy_api_nodes.nodes_bytedance")
-            return [
-                (core.ByteDanceSeedreamNodeV3, nodes_seedream.BytePlusSeedream),
-                (
-                    core.ByteDanceSeedreamLayerSeparationNodeV2,
-                    nodes_seedream.BytePlusSeedreamLayerSeparation,
-                ),
-            ]
-        except Exception as exc:  # core API nodes unavailable in this checkout
-            self.skipTest(f"comfy_api_nodes.nodes_bytedance not importable: {exc}")
+        core, _ = seedream_55_modules()
+        return [
+            (core.ByteDanceSeedreamNodeV3, nodes_seedream.BytePlusSeedream),
+            (core.ByteDanceSeedreamLayerSeparationNodeV2, nodes_seedream.BytePlusSeedreamLayerSeparation),
+        ]
 
     def assert_shared_input_matches_core(self, core_item, our_item, node_id, model=None):
         expected = deepcopy(core_item.as_dict())
@@ -698,7 +663,7 @@ class SeedreamSchemaTests(unittest.TestCase):
                 self.assert_schema_matches_core(changed, our_node.define_schema())
 
     def test_55_fixed_presets_resolve_to_exact_pixels_across_core_versions(self):
-        core_api = importlib.import_module("comfy_api_nodes.apis.bytedance")
+        _, core_api = seedream_55_modules()
         core_presets = core_api.RECOMMENDED_PRESETS_SEEDREAM_5_5[:-1]
         core_uhd = [preset for preset in core_presets if preset[0].startswith("(4K) ")]
         self.assertIn(core_uhd, ([], V55_UHD_PRESETS))
@@ -840,6 +805,17 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         for key in ("model", "image", "size", "output_format", "extra_body"):
             self.assertEqual(current.calls[0].get(key), legacy.calls[0].get(key), key)
 
+    async def test_empty_image_batches_never_turn_an_edit_into_a_paid_text_request(self):
+        import torch
+
+        for model in (PRO, V55, V45):
+            for shape in ((0, 16, 16, 3), (1, 0, 16, 3), (1, 16, 0, 3), (1, 16, 16, 0)):
+                with self.subTest(model=model, shape=shape):
+                    fake = FakeImages()
+                    with self.assertRaises(nodes_seedream.BytePlusException):
+                        await self.run_node(model, fake=fake, images={"image_1": torch.empty(shape)})
+                    self.assertEqual(fake.calls, [])
+
     async def test_unsupported_reference_masks_stop_before_billing(self):
         import torch
 
@@ -858,14 +834,17 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_pro_flash_opaque_mask_behavior_is_unchanged(self):
         import torch
 
+        images = {"image_1": torch.ones((1, 600, 600, 3))}
         for model in (PRO, FLASH):
-            with self.subTest(model=model):
-                request, _, _ = await self.run_node(
-                    model, background="opaque",
-                    images={"image_1": torch.ones((1, 600, 600, 3))},
-                    reference_mask=torch.ones((1, 600, 600)),
-                )
-                self.assertEqual(len(request.calls), 1)
+            plain, _, _ = await self.run_node(model, background="opaque", images=images)
+            for opacity in (0.0, 0.5, 1.0):
+                with self.subTest(model=model, opacity=opacity):
+                    request, _, _ = await self.run_node(
+                        model, background="opaque", images=images,
+                        reference_mask=torch.full((1, 600, 600), opacity),
+                    )
+                    self.assertEqual(len(request.calls), 1)
+                    self.assertEqual(request.calls, plain.calls)
 
     async def test_omitted_size_presets_keep_effective_defaults(self):
         for model, size in (
@@ -908,10 +887,14 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["output_format"], "jpeg")
         self.assertEqual(request["optimize_prompt_options"].thinking, "enabled")
         self.assertIsNone(request["optimize_prompt_options"].mode)
-        for key in ("image", "sequential_image_generation", "sequential_image_generation_options", "extra_body", "stream"):
+        for key in (
+            "image", "tools", "sequential_image_generation", "sequential_image_generation_options",
+            "extra_body", "stream",
+        ):
             self.assertNotIn(key, request)
         image, response, mask = result
         self.assertEqual(tuple(image.shape), (1, 4, 4, 3))
+        self.assertEqual(mask.shape, image.shape[:3])
         self.assertEqual(float(mask.sum()), 0.0)
         self.assertEqual(json.loads(response)[0]["urls"], ["https://example.invalid/image0.png"])
 
@@ -1039,6 +1022,31 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Exception, "early-access entitlement required"):
             await self.run_node(V55, fake=fake)
         self.assertEqual(len(fake.calls), 1)
+
+    async def test_only_failed_siblings_are_blocked_in_multi_node_workflows(self):
+        from comfy_execution.graph_utils import ExecutionBlocker
+
+        for model in (PRO, V45):
+            for count in (1, 2, 4):
+                with self.subTest(model=model, siblings=count):
+                    nodes_seedream.BytePlusSeedream.hidden.prompt = {
+                        str(i): {"class_type": "BytePlusSeedream"} for i in range(count)
+                    }
+                    failed = FakeImages()
+                    failed.generate = mock.Mock(side_effect=RuntimeError("generation failed"))
+                    if count == 1:
+                        with self.assertRaises(nodes_seedream.BytePlusException):
+                            await self.run_node(model, fake=failed)
+                    else:
+                        _, _, result = await self.run_node(model, fake=failed)
+                        for output in (result[0], result[2]):
+                            self.assertIsInstance(output, ExecutionBlocker)
+                            self.assertTrue(output.message)
+                        self.assertEqual(json.loads(result[1]), [])
+                        _, _, success = await self.run_node(model)
+                        self.assertEqual(success[0].shape[0], 1)
+                        self.assertTrue(json.loads(success[1]))
+                    failed.generate.assert_called_once()
 
     async def test_55_documented_sizes_and_reference_editing(self):
         import torch
@@ -1190,9 +1198,21 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
             await self.run_node(PRO, thinking=False, **{"images": refs})
 
         # Flash has no thinking and no prompt_optimization.
-        fake, _c, _r = await self.run_node(FLASH)
-        self.assertNotIn("optimize_prompt_options", fake.calls[0])
-        self.assertEqual(fake.calls[0]["model"], "dola-seedream-5-0-flash-260915")
+        for options in ({}, {"size_preset": "2K (adaptive)", "seed": 7, "watermark": True}):
+            with self.subTest(options=options):
+                fake, _, _ = await self.run_node(FLASH, **options)
+                request = fake.calls[0]
+                self.assertEqual(request["model"], "dola-seedream-5-0-flash-260915")
+                self.assertEqual(request["response_format"], "url")
+                for key in ("tools", "optimize_prompt_options", "sequential_image_generation"):
+                    self.assertNotIn(key, request)
+                if options:
+                    self.assertEqual((request["size"], request["seed"], request["watermark"]), ("2K", 7, True))
+
+        fake = FakeImages()
+        with self.assertRaisesRegex(nodes_seedream.BytePlusException, "prompt optimization.*standard"):
+            await self.run_node(FLASH, fake=fake, prompt_optimization="fast")
+        self.assertEqual(fake.calls, [])
 
         # Lite / 4.x: thinking for text-to-image only.
         fake, _c, _r = await self.run_node(V40)
@@ -1314,8 +1334,17 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_reference_limits(self):
         import torch
 
-        with self.assertRaisesRegex(Exception, "Maximum of 10 reference images .* 11 received"):
-            await self.run_node(FLASH, **{"images": {"image_1": torch.zeros((11, 8, 8, 3))}})
+        for model in (PRO, FLASH):
+            with self.subTest(model=model):
+                images = torch.zeros((11, 8, 8, 3))
+                fake, _, _ = await self.run_node(model, images={"image_1": images[:10]})
+                self.assertEqual(len(fake.calls[0]["image"]), 10)
+                rejected = FakeImages()
+                with self.assertRaisesRegex(
+                    nodes_seedream.BytePlusException, "Maximum of 10 reference images .* 11 received"
+                ):
+                    await self.run_node(model, fake=rejected, images={"image_1": images})
+                self.assertEqual(rejected.calls, [])
         with self.assertRaisesRegex(Exception, "Maximum of 14 reference images .* 15 received"):
             await self.run_node(LITE, **{"images": {"image_1": torch.zeros((15, 8, 8, 3))}})
         fake, _c, _r = await self.run_node(LITE, **{"images": {"image_1": torch.zeros((14, 8, 8, 3))}})
@@ -1384,6 +1413,7 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((png.getpixel((0, 0))[3], png.getpixel((7, 0))[3]), (0, 255))
         image, _response, output_mask = result
         self.assertEqual(image.shape[-1], 3)
+        self.assertEqual(output_mask.shape, image.shape[:3])
         self.assertAlmostEqual(float(output_mask[0, 0, 0]), 0.75)
 
         with self.assertRaisesRegex(Exception, "exactly one reference image"):
@@ -1408,6 +1438,55 @@ class SeedreamRequestTests(unittest.IsolatedAsyncioTestCase):
         failed = json.loads(response)[0]["failed_images"]
         self.assertEqual(failed[0]["index"], 2)
         self.assertEqual(failed[0]["code"], "OutputImageSensitiveContentDetected")
+
+    async def test_stop_during_stream_collection_cleans_up_pending_decodes(self):
+        import asyncio
+        import threading
+
+        mm = comfy.model_management
+        self.addCleanup(mm.interrupt_current_processing, False)
+        started = threading.Event()
+        finished = asyncio.Event()
+
+        async def decode(_payload):
+            try:
+                mm.interrupt_current_processing()
+                started.set()
+                await asyncio.Future()
+            finally:
+                finished.set()
+
+        def stream():
+            yield image_event(0)
+            if not started.wait(5):
+                raise AssertionError("Decode never started")
+            yield completed_event(LITE)
+
+        with (
+            mock.patch.object(executor, "b64_image_to_tensor_async", decode),
+            self.assertRaises(mm.InterruptProcessingException),
+        ):
+            await asyncio.wait_for(self.run_node(LITE, fake=FakeImages(stream_events=stream())), 6)
+        self.assertTrue(finished.is_set())
+
+    async def test_missing_or_undecodable_stream_images_follow_partial_failure_policy(self):
+        for index, payload in ((0, None), (1, "AAAA")):
+            events = [image_event(0), image_event(1), completed_event(LITE, 2)]
+            events[index].b64_json = payload
+            for strict in (False, True):
+                with self.subTest(missing_index=index + 1, strict=strict):
+                    fake = FakeImages(stream_events=events)
+                    request = self.run_node(LITE, fake=fake, max_images=2, fail_on_partial=strict)
+                    if strict:
+                        with self.assertRaisesRegex(nodes_seedream.BytePlusException, "Only 1 of 2"):
+                            await request
+                    else:
+                        _, _, (image, response, mask) = await request
+                        self.assertEqual((len(image), len(mask)), (1, 1))
+                        (entry,) = json.loads(response)
+                        self.assertEqual([v["index"] for v in entry["images"]], [2 - index])
+                        self.assertEqual([v["index"] for v in entry["failed_images"]], [index + 1])
+                    self.assertEqual(len(fake.calls), 1)
 
     async def test_fail_on_partial_counts_failed_generations(self):
         class FlakyImages(FakeImages):
@@ -1685,8 +1764,10 @@ class LayerSeparationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_flash_has_no_prompt_optimization(self):
         leaf = self.layer_item((4, 4), (0, 255, 0, 255), 1, [0, 0, 4, 4])
-        calls, _client, _result = await self.run_node([self.base_item(), leaf], model=FLASH)
+        calls, _client, result = await self.run_node([self.base_item(), leaf], model=FLASH)
         self.assertEqual(calls[0]["model"], "dola-seedream-5-0-flash-260915")
+        self.assertTrue(calls[0]["layer_decomposition"])
+        self.assertEqual(json.loads(result[6])["model"], calls[0]["model"])
         self.assertNotIn("optimize_prompt_options", calls[0])
 
     async def test_layers_are_resized_to_bbox_and_sorted(self):
@@ -1734,6 +1815,17 @@ class LayerSeparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(float(masks[0].sum()), 0.0)  # missing box: full canvas, opaque
         self.assertEqual(float(masks[1].min()), 1.0)  # degenerate: left empty
         self.assertEqual(len(layer_stack["layers"]), 3)  # degenerate layer has no stack item
+
+    async def test_nonfinite_layer_positions_fall_back_to_missing_metadata(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            leaf = self.layer_item((8, 8), (0, 255, 0, 255), value, [0, value, 8, 8])
+            with self.subTest(value=value):
+                _calls, _client, result = await self.run_node([self.base_item(), leaf])
+                info = json.loads(result[6], parse_constant=self.fail)["layers"][1]
+                self.assertIsNone(info["z_index"])
+                self.assertIsNone(info["bounding_box"]["absolute"])
+                self.assertIn("bbox_missing", info["flags"])
+                self.assertEqual(result[2].shape, (1, 8, 8, 3))
 
     async def test_response_and_input_validation(self):
         import torch

@@ -24,6 +24,7 @@ import os
 import time
 import uuid
 from fractions import Fraction
+from functools import lru_cache
 
 import aiohttp
 import comfy.model_management
@@ -47,17 +48,27 @@ from .constants import (
 )
 from .core_style import core_search_aliases
 from . import credentials
+from .utils_download import describe_download_error
 from .http_requests import RetryableRequestError, await_request, is_retryable_status, retry_transient, send_http_request
 from .nodes_shared import (
     with_client,
     GLOBAL_CATEGORY,
     LOG_PREFIX,
     BytePlusException,
+    check_batch_stop,
     gather_cancelling,
+    checked_choice,
+    checked_number,
     get_text,
+    is_resource_id,
     keyed_lock,
     log_msg,
+    _pil_to_tensor,
+    _tensor_to_uint8,
     plain_text,
+    redact,
+    run_file_worker,
+    safe_diagnostic,
     send_node_text,
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
@@ -87,6 +98,7 @@ VCUBE_RESOLUTION_PRESETS = ["1080p", "720p", "2k", "4k", "8k"]
 VCUBE_FPS_PRESETS = ["source", "24", "25", "30", "48", "50", "60", "120"]
 VCUBE_SCENES = ["aigc", "common", "ugc", "short_series", "old_film"]
 VCUBE_STYLES = ["hd", "natural"]
+VCUBE_BITRATE_LEVELS = ["low", "medium", "high"]
 VCUBE_MIN_BITRATE_KBPS = 10
 VCUBE_MAX_BITRATE_KBPS = 150000
 
@@ -100,6 +112,8 @@ SMOOTH_DETECT_ONLY = "detect only"
 # side-by-side width at most 3840 px.
 COMPARISON_MAX_SHORT_SIDE = 1080
 COMPARISON_SWEEP_SECONDS = 4.0
+COMPARISON_TIME_EPSILON = 1e-6  # PyAV reports the container origin in whole microseconds.
+COMPARISON_ENCODER_OPTIONS = {"crf": "18", "preset": "veryfast"}
 SIDE_BY_SIDE_MAX_WIDTH = 3840
 
 
@@ -121,7 +135,7 @@ class MediaKitClient:
 def describe_mediakit_error(error, status=None, request_id=None):
     """A readable message from MediaKit's error object (code, message, param)."""
     error = error if isinstance(error, dict) else {}
-    code = str(error.get("code") or (f"HTTP {status}" if status else "Error"))
+    code = safe_diagnostic(error.get("code") or (f"HTTP {status}" if status else "Error"))
     message = str(error.get("message") or "")
     param = error.get("param")
     hint = ""
@@ -131,8 +145,8 @@ def describe_mediakit_error(error, status=None, request_id=None):
         "err_mediakit_api",
         code=code,
         message=message,
-        param=f" (param: {param})" if param else "",
-        request_id=f" Request ID: {request_id}." if request_id else "",
+        param=f" (param: {safe_diagnostic(param)})" if param else "",
+        request_id=f" Request ID: {safe_diagnostic(request_id)}." if request_id else "",
         hint=hint,
     )
 
@@ -158,6 +172,8 @@ async def mediakit_request(client, method, path, body=None, timeout_seconds=None
     success. accept_failed_task returns a task whose status is 'failed'
     (whatever its success flag), so the poller can report it as such.
     """
+    if method == "POST":
+        comfy.model_management.throw_exception_if_processing_interrupted()
     seconds = timeout_seconds or MEDIAKIT_REQUEST_TIMEOUT_SECONDS
     status, data = await await_request(
         _send(client, method, path, body, timeout_seconds=seconds),
@@ -168,8 +184,11 @@ async def mediakit_request(client, method, path, body=None, timeout_seconds=None
         raise RetryableRequestError(
             get_text("err_mediakit_unexpected", status=status), is_retryable_status(status), status=status
         )
-    if accept_failed_task and data.get("status") == "failed":
-        return data
+    data = redact(data, client.api_key)
+    if accept_failed_task and isinstance(data.get("status"), str):
+        data = {**data, "status": data["status"].strip().lower()}
+        if data["status"] == "failed":
+            return data
     if status >= 400 or data.get("success") is False:
         raise RetryableRequestError(
             describe_mediakit_error(data.get("error"), status, data.get("request_id")),
@@ -185,6 +204,8 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
     (raises). No client-side time limit: Professional runs can take hours;
     the wait is interruptible.
     """
+    if not is_resource_id(task_id, client):
+        raise BytePlusException(get_text("err_mediakit_unexpected", status="invalid task_id"))
     poll_seconds = MEDIAKIT_POLL_SECONDS if poll_seconds is None else poll_seconds
     started = time.monotonic()
     while True:
@@ -194,9 +215,12 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
             max_errors=MEDIAKIT_MAX_POLL_ERRORS,
             poll_seconds=poll_seconds,
         )
-        status = str(task.get("status") or "")
+        # Malformed replies are non-retryable lookup errors. Keep the accepted ID for recovery.
+        if task.get("task_id") not in (None, task_id):
+            raise RetryableRequestError(get_text("err_mediakit_unexpected", status="mismatched task_id"))
+        status = task.get("status")
         if status == "completed":
-            return task
+            return {**task, "task_id": task_id}
         if status == "failed":
             raise BytePlusException(
                 get_text(
@@ -205,9 +229,10 @@ async def wait_for_mediakit_task(client, task_id, node_id=None, poll_seconds=Non
                     detail=describe_mediakit_error(task.get("error")).replace(LOG_PREFIX, "", 1),
                 )
             )
+        if status not in ("queued", "pending", "running", "processing"):
+            raise RetryableRequestError(get_text("err_mediakit_unexpected", status="invalid task status"))
         elapsed = int(time.monotonic() - started)
-        progress = status if status in ("queued", "pending", "running", "processing") else "running"
-        send_node_text(node_id, plain_text("mediakit_task_progress", status=progress, elapsed=elapsed))
+        send_node_text(node_id, plain_text("mediakit_task_progress", status=status, elapsed=elapsed))
         await sleep_interruptible(poll_seconds)
 
 
@@ -284,6 +309,18 @@ def _resolution_input():
     )
 
 
+def _option_group(name, value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BytePlusException(get_text("err_control_choice", name=name))
+    return value
+
+
+def _option_flag(name, value):
+    return value if isinstance(value, bool) else bool(checked_number(name, value, 0, 1))
+
+
 def build_enhance_request(
     video_url, tool_version, resolution, fps, bitrate_level, bitrate=0, source_size=None, source_fps=None
 ):
@@ -292,30 +329,49 @@ def build_enhance_request(
     sends the source rate (when known and within 15-120), resolution 'source'
     sends the source short side as resolution_limit.
     """
-    version = tool_version.get("tool_version", "standard")
+    tool_version = _option_group("tool_version", tool_version)
+    resolution = _option_group("resolution", resolution)
+    version = checked_choice("tool_version", tool_version.get("tool_version", "standard"), ("standard", "professional"))
     body = {"video_url": video_url, "tool_version": version}
-    if version == "standard" and tool_version.get("scene"):
-        body["scene"] = tool_version["scene"]
-    if tool_version.get("enhance_style"):
-        body["enhance_style"] = tool_version["enhance_style"]
+    # Preserve direct API values beyond the core-compatible widget menus.
+    if version == "standard" and tool_version.get("scene") not in (None, ""):
+        body["scene"] = checked_choice("scene", tool_version["scene"], [*VCUBE_SCENES, "general"])
+    if tool_version.get("enhance_style") not in (None, ""):
+        styles = [*VCUBE_STYLES, "balanced", "clear"]
+        if version == "professional":
+            styles.append("soft")
+        body["enhance_style"] = checked_choice("enhance_style", tool_version["enhance_style"], styles)
 
-    target = resolution.get("resolution", VCUBE_RESOLUTION_PRESETS[0])
-    if target in VCUBE_RESOLUTION_PRESETS:
+    # The API accepts additional presets beyond the core widget's choices.
+    resolutions = [*VCUBE_RESOLUTION_PRESETS, "240p", "360p", "480p", "540p", "6k"]
+    target = checked_choice(
+        "resolution",
+        resolution.get("resolution", VCUBE_RESOLUTION_PRESETS[0]),
+        [*resolutions, "custom", "source"],
+    )
+    if target in resolutions:
         body["resolution"] = target
     elif target == "custom":
-        body["resolution_limit"] = int(resolution.get("short_side", 1080))
+        body["resolution_limit"] = checked_number(
+            "short_side", resolution.get("short_side", 1080), VCUBE_MIN_SHORT_SIDE, VCUBE_MAX_SHORT_SIDE
+        )
     elif target == "source" and source_size and min(source_size) >= VCUBE_MIN_SHORT_SIDE:
         body["resolution_limit"] = int(min(source_size))
 
-    if fps == "source":
-        if source_fps and source_fps >= VCUBE_MIN_FPS:
+    if isinstance(fps, str) and fps == "source":
+        if source_fps is not None and math.isfinite(source_fps) and source_fps >= VCUBE_MIN_FPS:
             body["fps"] = round(min(float(source_fps), VCUBE_MAX_FPS), 3)
     else:
-        body["fps"] = float(fps)
+        body["fps"] = checked_number("fps", fps, VCUBE_MIN_FPS, VCUBE_MAX_FPS, integer=False)
 
-    body["bitrate_level"] = bitrate_level
-    if bitrate and int(bitrate) > 0:
-        body["bitrate"] = int(bitrate)
+    body["bitrate_level"] = checked_choice("bitrate_level", bitrate_level, VCUBE_BITRATE_LEVELS)
+    bitrate = 0 if bitrate is None else checked_number("bitrate", bitrate, 0, VCUBE_MAX_BITRATE_KBPS)
+    if bitrate:
+        if bitrate < VCUBE_MIN_BITRATE_KBPS:
+            raise BytePlusException(
+                get_text("err_vcube_bitrate", min=VCUBE_MIN_BITRATE_KBPS, max=VCUBE_MAX_BITRATE_KBPS, value=bitrate)
+            )
+        body["bitrate"] = bitrate
     return body
 
 
@@ -359,12 +415,8 @@ def _remove_quietly(path):
 
 def _reason(error):
     """A short reason for a failure, without URLs (signed links carry tokens in the query)."""
-    if isinstance(error, aiohttp.ClientResponseError):
-        return f"HTTP {error.status}"
-    if isinstance(error, asyncio.TimeoutError):
-        return "timed out"
-    if isinstance(error, aiohttp.ClientError):
-        return type(error).__name__
+    if isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError, TimeoutError)):
+        return describe_download_error(error)
     return str(error).replace(LOG_PREFIX, "", 1).strip() or type(error).__name__
 
 
@@ -375,11 +427,11 @@ async def _download(url, prefix, ext="mp4"):
     """
     from .utils_download import MAX_IMAGE_DOWNLOAD_BYTES, download_host, download_to_file, public_download_session
 
-    path = _temp_path(prefix, ext)
     timeout = aiohttp.ClientTimeout(
         total=None, sock_connect=MEDIAKIT_REQUEST_TIMEOUT_SECONDS, sock_read=MEDIAKIT_DOWNLOAD_STALL_SECONDS
     )
     try:
+        path = _temp_path(prefix, ext)
         async with public_download_session(timeout=timeout) as session:
             options = {"max_bytes": MAX_IMAGE_DOWNLOAD_BYTES} if ext != "mp4" else {}
             await download_to_file(session, url, path, timeout, **options)
@@ -387,7 +439,7 @@ async def _download(url, prefix, ext="mp4"):
         raise
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
         raise BytePlusException(
-            get_text("err_mediakit_download_failed", url=download_host(url), reason=_reason(e))
+            get_text("err_mediakit_download_failed", url=download_host(url), reason=describe_download_error(e))
         ) from None
     return path
 
@@ -432,7 +484,7 @@ async def source_file(video, link, prefix):
     if video is not None:
         path = _temp_path(prefix)
         try:
-            await asyncio.to_thread(video.save_to, path)
+            await run_file_worker(video.save_to, path)
         except BaseException:
             _remove_quietly(path)
             raise
@@ -461,14 +513,34 @@ async def submit_and_wait(client, path, body, node_id, submitted_key):
                 raise
             await sleep_interruptible(2**attempt)
     task_id = created.get("task_id")
-    if not task_id:
-        raise BytePlusException(get_text("err_mediakit_unexpected", status="no task_id"))
+    if not is_resource_id(task_id, client):
+        raise BytePlusException(get_text("err_mediakit_unexpected", status="invalid task_id"))
     log_msg(submitted_key, task_id=task_id)
-    return await wait_for_mediakit_task(client, task_id, node_id)
+    try:
+        return await wait_for_mediakit_task(client, task_id, node_id)
+    except RetryableRequestError as error:
+        # The accepted job can outlive a failed status lookup. Keep its ID in the editor.
+        raise RetryableRequestError(
+            get_text("err_mediakit_poll", task_id=task_id, detail=str(error).removeprefix(LOG_PREFIX)),
+            retryable=error.retryable,
+            status=error.status,
+        ) from None
 
 
 def task_response(task):
     return json.dumps({k: v for k, v in task.items() if k != "request_id"}, ensure_ascii=False)
+
+
+async def _download_task_video(task, url, prefix):
+    """A failed local download must leave the user able to retrieve the paid result."""
+    try:
+        if not isinstance(url, str) or not url:
+            raise BytePlusException(get_text("err_mediakit_unexpected", status="completed without video_url"))
+        return await _download(url, prefix)
+    except BytePlusException as error:
+        raise BytePlusException(
+            get_text("err_mediakit_collect", task_id=task["task_id"], detail=_reason(error))
+        ) from None
 
 
 async def make_comparison(build, video, link, prefix, *args):
@@ -477,10 +549,15 @@ async def make_comparison(build, video, link, prefix, *args):
     A failure (decoding, memory, a missing source) only skips the comparison,
     so the paid result is still returned. The copy is deleted afterwards.
     """
+
+    def discard(result):
+        # vCube also returns two stills. Smoothness returns only the comparison path.
+        _remove_quietly(result[0] if isinstance(result, tuple) else result)
+
     source_path = None
     try:
         source_path = await source_file(video, link, prefix)
-        return await asyncio.to_thread(build, source_path, *args)
+        return await run_file_worker(build, source_path, *args, discard=discard)
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
@@ -544,14 +621,12 @@ def sweep_position(t, period=COMPARISON_SWEEP_SECONDS, low=0.1, high=0.9):
 
 def compose_comparison_frame(source_rgb, enhanced_rgb, position, line_px=2):
     """Left of the divider: source; right: enhanced; a light divider line between them."""
-    import numpy
-
-    height, width = enhanced_rgb.shape[:2]
+    width = enhanced_rgb.shape[1]
     x = int(round(position * width))
     frame = enhanced_rgb.copy()
     frame[:, :x] = source_rgb[:, :x]
     lo, hi = max(0, x - line_px // 2), min(width, x + (line_px + 1) // 2)
-    frame[:, lo:hi] = numpy.array([240, 240, 240], dtype=frame.dtype)
+    frame[:, lo:hi] = 240
     return frame
 
 
@@ -561,39 +636,50 @@ def compose_side_by_side_frame(source_rgb, result_rgb, line_px=2):
 
     frame = numpy.hstack([source_rgb, result_rgb])
     x = source_rgb.shape[1]
-    frame[:, max(0, x - line_px // 2) : x + (line_px + 1) // 2] = numpy.array([240, 240, 240], dtype=frame.dtype)
+    frame[:, max(0, x - line_px // 2) : x + (line_px + 1) // 2] = 240
     return frame
 
 
-def _draw_labels(frame, labels=("Original", "Enhanced")):
-    """Small corner labels; skipped quietly if PIL text drawing is unavailable."""
+@lru_cache(maxsize=16)
+def _label_patches(height, width, labels):
+    """Rasterize the opaque corner labels once per layout. Never cache source pixels."""
     try:
         import numpy
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFont
 
-        image = Image.fromarray(frame)
-        draw = ImageDraw.Draw(image)
-        margin = max(8, frame.shape[0] // 60)
+        margin = max(8, height // 60)
         try:
-            from PIL import ImageFont
+            font = ImageFont.load_default(size=max(14, height // 36))
+        except TypeError:  # Pillow < 10.1: fixed-size bitmap font
+            font = ImageFont.load_default()
+        patches = []
+        for index, text in enumerate(labels):
+            left, top, right, bottom = font.getbbox(text)
+            pad = max(4, (bottom - top) // 3)
+            w = right - left
+            x = (width - margin - w if index else margin) - pad
+            y = margin - pad
+            # Clip before drawing, including a right label wider than the frame.
+            x0, y0 = max(x, 0), max(y, 0)
+            x1, y1 = min(x + w + 2 * pad + 1, width), min(y + bottom + 2 * pad + 1, height)
+            if x0 < x1 and y0 < y1:
+                patch = Image.new("RGB", (x1 - x0, y1 - y0))
+                ImageDraw.Draw(patch).text((x + pad - x0, y + pad - y0), text, fill="white", font=font)
+                patches.append((slice(y0, y1), slice(x0, x1), numpy.asarray(patch)))
+        return patches
+    except (ImportError, OSError, ValueError, AttributeError):
+        return ()  # Text drawing unavailable. The comparison itself is still useful.
 
-            font = ImageFont.load_default(size=max(14, frame.shape[0] // 36))
-        except Exception:  # Pillow < 10.1: fixed-size bitmap font
-            font = None
-        for text, anchor_x in ((labels[0], margin), (labels[1], None)):
-            box = draw.textbbox((0, 0), text, font=font)
-            w, h = box[2] - box[0], box[3] - box[1]
-            x = anchor_x if anchor_x is not None else frame.shape[1] - w - margin
-            pad = max(4, h // 3)
-            draw.rectangle([x - pad, margin - pad, x + w + pad, margin + h + pad + box[1]], fill=(0, 0, 0))
-            draw.text((x, margin), text, fill=(255, 255, 255), font=font)
-        return numpy.asarray(image)
-    except Exception:
-        return frame
+
+def _draw_labels(frame, labels=("Original", "Enhanced")):
+    """Stamp only the two corners of the newly composed RGB frame in place."""
+    for rows, columns, patch in _label_patches(*frame.shape[:2], tuple(labels)):
+        frame[rows, columns] = patch
+    return frame
 
 
 def _comparison_frames(container, stream):
-    container.seek(0)
+    # The containers were just opened. Seeking to absolute zero could skip a negative start.
     for index, frame in enumerate(container.decode(stream)):
         if index >= COMPARISON_MAX_DURATION_SECONDS * 240:
             raise BytePlusException(get_text("err_mediakit_comparison_limit"))
@@ -601,16 +687,6 @@ def _comparison_frames(container, stream):
         if frame.time is None or not math.isfinite(frame.time):
             raise BytePlusException(get_text("err_mediakit_comparison_timestamp"))
         yield frame
-
-
-def _frame_at(container, stream, t):
-    """RGB frame of `stream` at (or just after) time t, decoding from the start."""
-    last = None
-    for frame in _comparison_frames(container, stream):
-        last = frame
-        if frame.time >= t:
-            break
-    return last
 
 
 def _stream_info(container):
@@ -621,6 +697,11 @@ def _stream_info(container):
     duration = float(stream.duration * stream.time_base) if stream.duration else None
     if duration is None and container.duration:
         duration = container.duration / av.time_base
+    elif duration and stream.start_time is not None and container.start_time is not None:
+        # Include a genuine delay between the start of the clip (e.g. audio) and its video.
+        delay = float(stream.start_time * stream.time_base) - container.start_time / av.time_base
+        if delay > COMPARISON_TIME_EPSILON:
+            duration += delay
     rate = stream.average_rate or stream.guessed_rate
     if not rate or not 1 <= float(rate) <= 240:
         rate = Fraction(30)
@@ -630,30 +711,58 @@ def _stream_info(container):
 class _FrameCursor:
     """Walks a decoded stream in time order; rgb_at(t) is the frame on screen at time t."""
 
-    def __init__(self, container, stream):
-        self._frames = _comparison_frames(container, stream)
-        self.current = next(self._frames, None)
-        self.upcoming = next(self._frames, None)
-        self._converted_frame = self._converted = None
+    def __init__(self, container, stream, still_time):
+        import av
+        from av.video.reformatter import VideoReformatter
 
-    def frame_at(self, t):
-        while self.upcoming is not None and self.upcoming.time <= t + 1e-6:
-            self.current, self.upcoming = self.upcoming, next(self._frames, None)
-        return self.current
+        self._reformatter = VideoReformatter()
+        self._frames = _comparison_frames(container, stream)
+        self.upcoming = next(self._frames, None)
+        # Each file has its own timestamp origin. Keep offsets between its tracks.
+        self._start = self.upcoming.time if self.upcoming is not None else 0.0
+        if container.start_time is not None:
+            self._start = container.start_time / av.time_base
+        self._still_time = None if still_time is None else self._start + still_time
+        self._still = None
+        self._advance()
+
+    def _advance(self):
+        self.current, self.upcoming = self.upcoming, next(self._frames, None)
+        self._converted = None
+        # A still uses the first frame at or after the target, even if the
+        # comparison timeline skips it. Keep it at full source resolution.
+        if (
+            self._still_time is not None
+            and self._still is None
+            and self.current is not None
+            and self.current.time + COMPARISON_TIME_EPSILON >= self._still_time
+        ):
+            self._still = self.current
+
+    def still_tensor(self, width=None, height=None):
+        import numpy
+
+        # The source can be longer than the output. Clamp beyond EOF to its last frame.
+        while self._still is None and self.upcoming is not None:
+            self._advance()
+        frame = self._still if self._still is not None else self.current
+        array = frame.reformat(width=width, height=height, format="rgb24").to_ndarray()
+        return torch.from_numpy(numpy.ascontiguousarray(array)).float().div_(255.0).unsqueeze(0)
 
     def ended_before(self, t, step):
         last = self.current
-        return self.upcoming is None and (last is None or float(last.time or 0.0) + step <= t + 1e-6)
+        return self.upcoming is None and (last is None or last.time + step <= self._start + t + COMPARISON_TIME_EPSILON)
 
     def rgb_at(self, t, width, height):
-        frame = self.frame_at(t)
-        if frame is not None and frame is not self._converted_frame:
-            self._converted = frame.reformat(width=width, height=height, format="rgb24").to_ndarray()
-            self._converted_frame = frame
-        return self._converted if frame is not None else None
+        while self.upcoming is not None and self.upcoming.time <= self._start + t + COMPARISON_TIME_EPSILON:
+            self._advance()
+        frame = self.current
+        if frame is not None and self._converted is None:
+            self._converted = self._reformatter.reformat(frame, width=width, height=height, format="rgb24").to_ndarray()
+        return self._converted
 
 
-def _render_synced(source, result, out_path, frame_size, compose):
+def _render_synced(source, result, out_path, size_for, compose, still_time=None):
     """
     Encode the result clip's timeline (its frame rate and duration), pairing
     each output frame with the source and result frames on screen at that
@@ -662,21 +771,23 @@ def _render_synced(source, result, out_path, frame_size, compose):
     """
     import av
 
-    r_stream, _width, _height, duration, rate = _stream_info(result)
-    s_cursor = _FrameCursor(source, source.streams.video[0])
-    r_cursor = _FrameCursor(result, r_stream)
-    step = 1.0 / float(rate)
-    frame_budget = int(COMPARISON_MAX_DURATION_SECONDS * float(rate))
+    r_stream, full_width, full_height, duration, rate = _stream_info(result)
     if duration and not 0 < duration <= COMPARISON_MAX_DURATION_SECONDS:
         raise BytePlusException(get_text("err_mediakit_comparison_limit"))
+    if still_time is not None and still_time < 0:
+        still_time = (duration or 0.0) / 2.0
+    s_cursor = _FrameCursor(source, source.streams.video[0], still_time)
+    r_cursor = _FrameCursor(result, r_stream, still_time)
+    step = 1.0 / float(rate)
+    frame_budget = int(COMPARISON_MAX_DURATION_SECONDS * float(rate))
     count = max(1, int(round(duration * float(rate)))) if duration else None
-    width, height = frame_size
+    width, height = size_for(full_width, full_height)
     try:
         with av.open(out_path, mode="w") as output:
             out_stream = None
             index = 0
             while count is None or index < count:
-                comfy.model_management.throw_exception_if_processing_interrupted()
+                check_batch_stop()
                 t = index * step
                 after = r_cursor.rgb_at(t, width, height)
                 if after is None or (count is None and r_cursor.ended_before(t, step)):
@@ -691,7 +802,9 @@ def _render_synced(source, result, out_path, frame_size, compose):
                     out_stream = output.add_stream("libx264", rate=rate)
                     out_stream.height, out_stream.width = composed.shape[:2]
                     out_stream.pix_fmt = "yuv420p"
-                    out_stream.options = {"crf": "18", "preset": "veryfast"}
+                    out_stream.options = COMPARISON_ENCODER_OPTIONS.copy()
+                # Use FFmpeg-owned planes for the RGB to YUV conversion. A tightly
+                # packed NumPy array has no guaranteed padding for swscale.
                 for packet in out_stream.encode(av.VideoFrame.from_ndarray(composed, format="rgb24")):
                     output.mux(packet)
                 index += 1
@@ -699,6 +812,8 @@ def _render_synced(source, result, out_path, frame_size, compose):
                 raise BytePlusException(get_text("err_mediakit_comparison_no_frames"))
             for packet in out_stream.encode():
                 output.mux(packet)
+        if still_time is not None:
+            return s_cursor.still_tensor(full_width, full_height), r_cursor.still_tensor()
     except BaseException:
         # A partial comparison is useless; nothing else would delete it.
         _remove_quietly(out_path)
@@ -713,33 +828,18 @@ def build_comparison(source_path, enhanced_path, compare_time=-1.0):
     resolution, the source scaled to match.
     """
     import av
-    import numpy
 
     with av.open(enhanced_path) as enhanced, av.open(source_path) as source:
-        e_stream, width, height, duration, _rate = _stream_info(enhanced)
-
-        # Still pair for Compare Images.
-        t = (duration or 0.0) / 2.0 if compare_time is None or compare_time < 0 else float(compare_time)
-        e_frame = _frame_at(enhanced, e_stream, t)
-        s_frame = _frame_at(source, source.streams.video[0], t)
-        if e_frame is None or s_frame is None:
-            raise BytePlusException(get_text("err_mediakit_comparison_no_frames"))
-        enhanced_still = e_frame.to_ndarray(format="rgb24")
-        source_still = s_frame.reformat(width=width, height=height, format="rgb24").to_ndarray()
-
         out_path = _temp_path("vcube_comparison")
-        _render_synced(
+        source_still, enhanced_still = _render_synced(
             source,
             enhanced,
             out_path,
-            comparison_size(width, height),
+            comparison_size,
             lambda before, after, ft: _draw_labels(compose_comparison_frame(before, after, sweep_position(ft))),
+            still_time=-1.0 if compare_time is None else float(compare_time),
         )
-
-    def to_tensor(array):
-        return torch.from_numpy(numpy.ascontiguousarray(array)).float().div(255.0).unsqueeze(0)
-
-    return out_path, to_tensor(source_still), to_tensor(enhanced_still)
+    return out_path, source_still, enhanced_still
 
 
 def build_side_by_side(source_path, result_path, labels=("Original", "Smoothed")):
@@ -751,13 +851,12 @@ def build_side_by_side(source_path, result_path, labels=("Original", "Smoothed")
     import av
 
     with av.open(result_path) as result, av.open(source_path) as source:
-        _stream, width, height, _duration, _rate = _stream_info(result)
         out_path = _temp_path("smooth_comparison")
         _render_synced(
             source,
             result,
             out_path,
-            side_by_side_size(width, height),
+            side_by_side_size,
             lambda before, after, _t: _draw_labels(compose_side_by_side_frame(before, after), labels),
         )
     return out_path
@@ -803,7 +902,7 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
                 ),
                 comfy_io.Combo.Input(
                     "bitrate_level",
-                    options=["low", "medium", "high"],
+                    options=VCUBE_BITRATE_LEVELS,
                     default="medium",
                     advanced=True,
                     tooltip="Target bitrate of the delivered file, scaled to the output resolution and frame rate.",
@@ -883,10 +982,10 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
         compare_time=-1.0,
     ) -> comfy_io.NodeOutput:
         link = check_source(video, video_url)
-        if bitrate and not VCUBE_MIN_BITRATE_KBPS <= int(bitrate) <= VCUBE_MAX_BITRATE_KBPS:
-            raise BytePlusException(
-                get_text("err_vcube_bitrate", min=VCUBE_MIN_BITRATE_KBPS, max=VCUBE_MAX_BITRATE_KBPS, value=bitrate)
-            )
+        if comparison is not None:
+            comparison = _option_flag("comparison", comparison)
+        if comparison and compare_time is not None:
+            compare_time = checked_number("compare_time", compare_time, -1, VCUBE_MAX_DURATION_SECONDS, integer=False)
         source_size = source_fps = None
         if video is not None:
             source_size = validate_source_video(video)
@@ -894,18 +993,17 @@ class BytePlusVideoEnhance(comfy_io.ComfyNode):
                 source_fps = float(video.get_frame_rate())
             except Exception:
                 source_fps = None
-            link = await upload_source(cls, video)
 
         body = build_enhance_request(
-            link, tool_version or {}, resolution or {}, fps, bitrate_level, bitrate, source_size, source_fps
+            link, tool_version, resolution, fps, bitrate_level, bitrate, source_size, source_fps
         )
+        if video is not None:
+            link = body["video_url"] = await upload_source(cls, video)
         task = await submit_and_wait(
             mediakit_client, "/tools/enhance-video", body, cls.hidden.unique_id, "vcube_task_submitted"
         )
         result_url = task_result(task).get("video_url")
-        if not result_url:
-            raise BytePlusException(get_text("err_mediakit_unexpected", status="completed without video_url"))
-        enhanced_path = await _download(result_url, "vcube_enhanced")
+        enhanced_path = await _download_task_video(task, result_url, "vcube_enhanced")
 
         # Without a comparison, nodes using those outputs are skipped rather than failing on None.
         comparison_video = source_frame = enhanced_frame = ExecutionBlocker(None)
@@ -977,17 +1075,22 @@ def build_smoothness_request(video_url, periodic_stutter, duplicate_frames):
     always sent, so the request states what is repaired; align_source_fps and
     insert_frame_indices only apply while the stutter repair is on.
     """
-    repair_stutter = periodic_stutter.get("periodic_stutter", "repair") != SMOOTH_DETECT_ONLY
+    periodic_stutter = _option_group("periodic_stutter", periodic_stutter)
+    mode = checked_choice(
+        "periodic_stutter", periodic_stutter.get("periodic_stutter", "repair"), ("repair", SMOOTH_DETECT_ONLY)
+    )
+    duplicate_frames = checked_choice("duplicate_frames", duplicate_frames, ("remove", SMOOTH_DETECT_ONLY))
+    repair_stutter = mode == "repair"
     stutter = {"periodic_stutter_repair": repair_stutter}
     if repair_stutter:
-        stutter["align_source_fps"] = bool(periodic_stutter.get("align_source_fps", False))
+        stutter["align_source_fps"] = _option_flag("align_source_fps", periodic_stutter.get("align_source_fps", False))
         indices = parse_frame_indices(periodic_stutter.get("insert_frame_indices", ""))
         if indices:
             stutter["insert_frame_indices"] = indices
     return {
         "video_url": video_url,
         "periodic_stutter_detect": stutter,
-        "duplicate_frame_detect": {"duplicate_frame_repair": duplicate_frames != SMOOTH_DETECT_ONLY},
+        "duplicate_frame_detect": {"duplicate_frame_repair": duplicate_frames == "remove"},
     }
 
 
@@ -1112,7 +1215,7 @@ class BytePlusVideoSmoothness(comfy_io.ComfyNode):
         comparison=True,
     ) -> comfy_io.NodeOutput:
         link = check_source(video, video_url)
-        body = build_smoothness_request(link, periodic_stutter or {}, duplicate_frames)
+        body = build_smoothness_request(link, periodic_stutter, duplicate_frames)
         if video is not None:
             validate_smoothness_source(video, smoothness_repairs(body))
             link = body["video_url"] = await upload_source(cls, video)
@@ -1133,7 +1236,7 @@ class BytePlusVideoSmoothness(comfy_io.ComfyNode):
             source = video if video is not None else await _pass_through_source(link)
             return comfy_io.NodeOutput(source, ExecutionBlocker(None), inserted, duplicates, task_response(task))
 
-        repaired_path = await _download(repaired_url, "smooth_repaired")
+        repaired_path = await _download_task_video(task, repaired_url, "smooth_repaired")
         comparison_video = ExecutionBlocker(None)
         if comparison:
             comparison_path = await _removing_on_interrupt(
@@ -1159,7 +1262,7 @@ IMAGE_MAX_PARALLEL = 3
 # RequestLimitExceeded at once (checked live 2026-10-18). A 429 is a refusal
 # that bills nothing, so it is retried; other failures are not (the image may
 # have been processed and billed).
-IMAGE_SYNC_LOCKS = {}
+IMAGE_SYNC_LOCKS: dict[str, list] = {}
 IMAGE_RATE_LIMIT_RETRIES = 5
 IMAGE_MAX_RECOMMENDED_SIDE = 8000  # max version: larger outputs can time out
 
@@ -1284,18 +1387,30 @@ def _image_output_size_input():
 
 def build_image_enhance_request(image_url, tool_version, output_size):
     """The POST /tools-sync/enhance-image body; version options only for the versions that take them."""
-    version = tool_version.get("tool_version", "standard")
+    tool_version = _option_group("tool_version", tool_version)
+    output_size = _option_group("output_size", output_size)
+    version = checked_choice("tool_version", tool_version.get("tool_version", "standard"), IMAGE_VERSION_LIMITS)
     body = {"image_url": image_url, "tool_version": version}
-    if version in ("professional", "max") and tool_version.get("generative_enhance_mode"):
-        body["generative_enhance_mode"] = tool_version["generative_enhance_mode"]
+    mode = tool_version.get("generative_enhance_mode")
+    if version in ("professional", "max") and mode not in (None, ""):
+        body["generative_enhance_mode"] = checked_choice("generative_enhance_mode", mode, IMAGE_GENERATIVE_MODES)
     if version == "max":
-        body["enable_correct_color"] = bool(tool_version.get("enable_correct_color", True))
-    if output_size.get("output_size", IMAGE_SIZE_MULTIPLE) == IMAGE_SIZE_TARGET:
+        body["enable_correct_color"] = _option_flag(
+            "enable_correct_color", tool_version.get("enable_correct_color", True)
+        )
+    size = checked_choice(
+        "output_size", output_size.get("output_size", IMAGE_SIZE_MULTIPLE), (IMAGE_SIZE_MULTIPLE, IMAGE_SIZE_TARGET)
+    )
+    if size == IMAGE_SIZE_TARGET:
         for name in ("target_width", "target_height"):
-            if int(output_size.get(name) or 0) > 0:
-                body[name] = int(output_size[name])
+            value = output_size.get(name)
+            if value not in (None, ""):
+                target = checked_number(name, value, 0, 10240)
+                if target:
+                    body[name] = target
     else:
-        body["multiple"] = round(float(output_size.get("multiple", 2.0)), 2)
+        multiple = checked_number("multiple", output_size.get("multiple", 2.0), 1, 30, integer=False)
+        body["multiple"] = round(multiple, 2)
     return body
 
 
@@ -1319,44 +1434,33 @@ def plan_image_enhance(body, size=None):
     targets = {name: body[name] for name in ("target_width", "target_height") if name in body}
     if "multiple" not in body and not targets:
         raise BytePlusException(get_text("err_image_enhance_target_missing"))
-    if size is None:
-        for name, value in targets.items():
-            low, high = limits["target"]
-            if not _in_range(value, (low, high)):
-                raise BytePlusException(
-                    get_text(
-                        "err_image_enhance_target_range",
-                        name=name,
-                        min=low or 1,
-                        max=high,
-                        version=version,
-                        value=value,
-                    )
+    if size is not None:
+        short, long_ = sorted(size)
+        ratio_ok = limits["max_ratio"] is None or long_ <= short * limits["max_ratio"]
+        if not (_in_range(short, limits["in_short"]) and _in_range(long_, limits["in_long"]) and ratio_ok):
+            raise BytePlusException(
+                get_text(
+                    "err_image_enhance_input_size",
+                    version=version,
+                    rule=limits["in_rule"],
+                    width=size[0],
+                    height=size[1],
                 )
-        return None
-
-    width, height = size
-    short, long_ = min(width, height), max(width, height)
-    ratio_ok = limits["max_ratio"] is None or long_ / float(short) <= limits["max_ratio"]
-    if not (_in_range(short, limits["in_short"]) and _in_range(long_, limits["in_long"]) and ratio_ok):
-        raise BytePlusException(
-            get_text(
-                "err_image_enhance_input_size", version=version, rule=limits["in_rule"], width=width, height=height
             )
-        )
+    for name, value in targets.items():
+        low, high = limits["target"]
+        if low is None:
+            low = 1 if size is None else size[0 if name == "target_width" else 1]
+        if not _in_range(value, (low, high)):
+            raise BytePlusException(
+                get_text("err_image_enhance_target_range", name=name, min=low, max=high, version=version, value=value)
+            )
+    if size is None:
+        return None
+    width, height = size
     if "multiple" in body:
         scale = body["multiple"]
     else:
-        for name, value in targets.items():
-            original = width if name == "target_width" else height
-            low, high = limits["target"]
-            low = original if low is None else low
-            if not _in_range(value, (low, high)):
-                raise BytePlusException(
-                    get_text(
-                        "err_image_enhance_target_range", name=name, min=low, max=high, version=version, value=value
-                    )
-                )
         scale = min(
             targets.get("target_width", float("inf")) / float(width),
             targets.get("target_height", float("inf")) / float(height),
@@ -1388,11 +1492,9 @@ def encode_image_for_upload(image, max_bytes=IMAGE_MAX_UPLOAD_BYTES):
     the PNG is over MediaKit's 10 MB limit. Professional and max keep the
     input format in their output.
     """
-    import numpy
     from PIL import Image
 
-    array = numpy.clip(image[..., :3].cpu().numpy() * 255.0, 0, 255).astype(numpy.uint8)
-    picture = Image.fromarray(array, "RGB")
+    picture = Image.fromarray(_tensor_to_uint8(image[..., :3]), "RGB")
     with io.BytesIO() as buffer:
         picture.save(buffer, format="PNG", compress_level=6)
         data = buffer.getvalue()
@@ -1422,17 +1524,14 @@ async def upload_image_source(node_cls, data, filename, mime_type):
 
 def _load_image(path, remove=False):
     """[1, H, W, 3] float tensor from an image file (deleted afterwards when remove)."""
-    import numpy
     from PIL import Image, ImageOps
 
     try:
         with Image.open(path) as picture:
-            rgb = ImageOps.exif_transpose(picture).convert("RGB")
-            array = numpy.asarray(rgb, dtype=numpy.float32) / 255.0
+            return _pil_to_tensor(ImageOps.exif_transpose(picture), "RGB").unsqueeze(0)
     finally:
         if remove:
             _remove_quietly(path)
-    return torch.from_numpy(array).unsqueeze(0)
 
 
 def resize_like(image, height, width):
@@ -1502,47 +1601,68 @@ class BytePlusImageEnhance(comfy_io.ComfyNode):
             both_key="err_mediakit_image_source_both",
             missing_key="err_mediakit_image_source_missing",
         )
-        template = build_image_enhance_request(link, tool_version or {}, output_size or {})
+        template = build_image_enhance_request(link, tool_version, output_size)
         version = template["tool_version"]
-        if image is not None:
-            sources = [image[i : i + 1] for i in range(image.shape[0])]
-            plans = [plan_image_enhance(template, (int(s.shape[2]), int(s.shape[1]))) for s in sources]
-        else:
-            sources, plans = [None], [plan_image_enhance(template)]
-        for plan in plans:
-            if version == "max" and plan and max(plan) > IMAGE_MAX_RECOMMENDED_SIDE:
-                log_msg("image_enhance_max_slow", width=plan[0], height=plan[1])
+        if image is not None and (image.ndim != 4 or not image.numel()):
+            raise BytePlusException(get_text("err_mediakit_image_source_missing"))
+        # A ComfyUI image batch is one tensor with a common width and height.
+        plan = plan_image_enhance(template, (int(image.shape[2]), int(image.shape[1])) if image is not None else None)
+        if version == "max" and plan and max(plan) > IMAGE_MAX_RECOMMENDED_SIDE:
+            log_msg("image_enhance_max_slow", width=plan[0], height=plan[1])
+        sources = [image[i : i + 1] for i in range(image.shape[0])] if image is not None else [None]
 
         semaphore = asyncio.Semaphore(IMAGE_MAX_PARALLEL)
 
+        # ComfyUI consumes Stop on the first raise. Keep the signal with
+        # this batch so a queued image cannot start billing at lock handoff.
+        stopped = None
+
+        def check_batch():
+            if stopped is not None:
+                raise stopped()
+
         async def enhance(index, source):
-            async with semaphore:
-                body = dict(template)
-                if source is not None:
-                    encoded = await asyncio.to_thread(encode_image_for_upload, source[0])
-                    body["image_url"] = await upload_image_source(cls, *encoded)
-                send_node_text(
-                    cls.hidden.unique_id,
-                    plain_text("image_enhance_submitted", version=version, index=index + 1, count=len(sources)),
-                )
-                response = await enhance_image_request(mediakit_client, body)
-                result = task_result(response)
-                if not result.get("image_url"):
-                    raise BytePlusException(get_text("err_mediakit_unexpected", status="no result image_url"))
-                log_msg(
-                    "image_enhance_done",
-                    width=result.get("image_width", "?"),
-                    height=result.get("image_height", "?"),
-                    format=result.get("image_format", "?"),
-                    task_id=response.get("task_id", ""),
-                )
-                extension = str(result.get("image_format") or "png").lower().replace("jpeg", "jpg")
-                enhanced = await asyncio.to_thread(
-                    _load_image, await _download(result["image_url"], "image_enhanced", extension), True
-                )
-                if source is None:
-                    source = await _load_linked_source(link)
-                return enhanced, source, {k: v for k, v in response.items() if k != "request_id"}
+            nonlocal stopped
+            try:
+                async with semaphore:
+                    check_batch()
+                    return await enhance_one(index, source)
+            except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError) as error:
+                stopped = type(error)
+                raise
+
+        async def enhance_one(index, source):
+            body = dict(template)
+            if source is not None:
+                encoded = await asyncio.to_thread(encode_image_for_upload, source[0])
+                body["image_url"] = await upload_image_source(cls, *encoded)
+            send_node_text(
+                cls.hidden.unique_id,
+                plain_text("image_enhance_submitted", version=version, index=index + 1, count=len(sources)),
+            )
+            response = await enhance_image_request(mediakit_client, body, check_batch=check_batch)
+            result = task_result(response)
+            if not result.get("image_url"):
+                raise BytePlusException(get_text("err_mediakit_unexpected", status="no result image_url"))
+            # A synchronous result needs no polling. Discard unsafe metadata, keep the paid image.
+            metadata = {k: v for k, v in response.items() if k != "request_id"}
+            if not is_resource_id(metadata.get("task_id"), mediakit_client):
+                metadata.pop("task_id", None)
+            log_msg(
+                "image_enhance_done",
+                width=result.get("image_width", "?"),
+                height=result.get("image_height", "?"),
+                format=result.get("image_format", "?"),
+                task_id=metadata.get("task_id", ""),
+            )
+            # Pillow detects the format from bytes. A provider-supplied extension
+            # must never change a temp path or select the larger MP4 download limit.
+            enhanced = await run_file_worker(
+                _load_image, await _download(result["image_url"], "image_enhanced", "img"), True
+            )
+            if source is None:
+                source = await _load_linked_source(link)
+            return enhanced, source, metadata
 
         # Each image is billed on its own: a failed one leaves the others' results; an interrupt cancels the rest.
         results = await gather_cancelling([enhance(i, s) for i, s in enumerate(sources)], return_exceptions=True)
@@ -1571,11 +1691,13 @@ class BytePlusImageEnhance(comfy_io.ComfyNode):
         )
 
 
-async def enhance_image_request(client, body):
+async def enhance_image_request(client, body, *, check_batch=None):
     """POST /tools-sync/enhance-image, one call at a time, retrying only 429 (nothing billed)."""
     for attempt in range(IMAGE_RATE_LIMIT_RETRIES + 1):
         try:
             async with keyed_lock(IMAGE_SYNC_LOCKS, "enhance-image"):
+                if check_batch is not None:
+                    check_batch()
                 return await mediakit_request(
                     client, "POST", "/tools-sync/enhance-image", body, timeout_seconds=MEDIAKIT_SYNC_TIMEOUT_SECONDS
                 )
@@ -1588,7 +1710,7 @@ async def enhance_image_request(client, body):
 async def _load_linked_source(link):
     """The image behind image_url, for the original output; None when it cannot be fetched (the result is kept)."""
     try:
-        return await asyncio.to_thread(_load_image, await _download(link, "image_source", "img"), True)
+        return await run_file_worker(_load_image, await _download(link, "image_source", "img"), True)
     except Exception as error:
         log_msg("image_enhance_source_unavailable", e=_reason(error))
         return None

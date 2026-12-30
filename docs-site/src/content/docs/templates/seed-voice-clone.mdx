@@ -29,11 +29,12 @@ Two audio clips. Seed Voice Clone trains a voice from your reference clip and re
 3. In **Load Audio**, choose a clip of 10 to 15 seconds of clear speech, up to 10 MB.
 4. In Seed Voice Clone, replace the placeholder in `speaker_id` with your voice slot ID (starts with `S_`, bought in the Seed Speech console) or your own postpaid custom voice ID.
 5. Set `language` to the language spoken in the clip. Cross-language cloning is not supported, so write the TTS text in the same language.
-6. Press **Run**. The demo clip and the new sentence appear in the two **Preview Audio** nodes.
+6. **Decide whether to activate the voice.** The full template runs regular TTS. For a postpaid ID this triggers the slot fee and permanently fixes the voice. To review the demo alone, remove Seed Speech TTS and its **Preview Audio** node from a copy. Keep the preview connected to `demo_audio`.
+7. Press **Run**. Save the speaker ID. For later synthesis, enter that ID in `custom_speaker_id` on a separate TTS node with `seed-icl-2.0`.
 
 ## Settings worth changing
 
-- **`speaker_id`:** the voice slot to train into. Each slot can be trained 15 times.
+- Enter a purchased slot or a new postpaid voice ID in **`speaker_id`**. Use only recordings you have permission to clone.
 - **`reference_text`:** optional, the words spoken in the clip. Training fails if the audio differs too much from it.
 - **`demo_text`:** optional text for the demo clip, 4 to 80 characters in the same language.
 - **`text` (TTS):** the sentence to say in the cloned voice.
@@ -45,7 +46,7 @@ Replace `S_your_voice_slot` with a valid voice slot from Seed Speech, then run t
 
 ## Time and cost
 
-Seed Voice Clone trains into a voice slot from the Seed Speech console. Every run with changed inputs trains the slot again, and a slot can be trained 15 times. According to the pack's README, the first TTS call with the voice starts the slot's billing. The TTS `seed` control is set to `randomize`, so every run speaks the sentence again; set it to `fixed` and ComfyUI reuses the cached result of an unchanged node.
+Changing the training inputs can use another of the slot’s 15 attempts. A postpaid voice [expires after seven days without activation and cannot be retrained after activation](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication). The template randomizes the TTS seed. Each new synthesis can incur [speech charges](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplicationbilling).
 
 ## Related
 

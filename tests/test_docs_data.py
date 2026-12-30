@@ -11,7 +11,11 @@ import json
 import os
 import re
 import struct
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "docs-site", "src", "data")
@@ -24,11 +28,12 @@ def load(name):
         return json.load(file)
 
 
-def generate_data_module():
-    path = os.path.join(ROOT, "docs-site", "scripts", "generate_data.py")
-    spec = importlib.util.spec_from_file_location("generate_data", path)
+def docs_script(name):
+    path = Path(ROOT, "docs-site", "scripts", f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with mock.patch.object(sys, "path", [str(path.parent), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -68,7 +73,7 @@ class DocsDataTests(unittest.TestCase):
 
     def test_the_model_table_matches_models_config(self):
         self.assertEqual(
-            generate_data_module().build_models(), load("models.json"), "run docs-site/scripts/generate_data.py"
+            docs_script("generate_data").build_models(), load("models.json"), "run docs-site/scripts/generate_data.py"
         )
 
     def test_every_node_and_template_has_a_page(self):
@@ -236,6 +241,139 @@ class DocsDataTests(unittest.TestCase):
                 f"orphan sample media: {name}",
             )
         self.assertEqual(set(load("evidence.json")), slugs)
+
+    def test_partial_evidence_import_follows_case_ids_and_preserves_every_other_result(self):
+        importer = docs_script("import_evidence")
+        original = load("evidence.json")
+        cases = [row["case"] for entry in original.values() for row in [entry, *entry["extra_runs"]] if "case" in row]
+        self.assertEqual(len(cases), len(set(cases)))
+        for group in ("single", "primary", "extra"):
+            with self.subTest(group=group), tempfile.TemporaryDirectory() as root:
+                importer.SITE = Path(root)
+                catalog = Path(root, "src/data/evidence.json")
+                catalog.parent.mkdir(parents=True)
+                catalog.write_text(json.dumps(original), encoding="utf-8")
+                report = Path(root, "2026-10-17")
+                expected = load("evidence.json")
+                for entry in expected.values():
+                    if group == "single" and entry.get("case") != cases[0]:
+                        continue
+                    rows = entry["extra_runs"] if group == "extra" else [entry]
+                    for row in rows:
+                        if "case" not in row:
+                            continue
+                        folder = report / row["case"]
+                        folder.mkdir(parents=True)
+                        result = {"status": "error", "seconds": 42}
+                        (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
+                        row.update(result)
+                        if group != "extra":
+                            row.update(tested=report.name, media=[])
+                importer.main(report)
+                self.assertEqual(json.loads(catalog.read_text(encoding="utf-8")), expected)
+
+    def test_redaction_skips_only_the_exact_processed_images(self):
+        redactor = docs_script("redact_results")
+        assets = Path(ROOT, "docs-site/src/assets/templates")
+        expected = {slug: redactor.digest(assets / f"{slug}-result.webp") for slug in redactor.PANELS}
+        recorded = json.loads(Path(ROOT, "docs-site/scripts/redacted.json").read_text(encoding="utf-8"))
+        self.assertEqual(recorded, expected, "run scripts/redact_results.py and inspect the results")
+        with tempfile.TemporaryDirectory() as root:
+            redactor.SITE = Path(root)
+            assets = redactor.SITE / "src/assets/templates"
+
+            def render(source, dest, slug, clip):
+                dest.write_bytes(source.read_bytes() + b" processed")
+
+            with mock.patch.object(redactor, "render_panel", render):
+                for slug in sorted(redactor.PANELS):
+                    panel = assets / f"{slug}-result.webp"
+                    panel.parent.mkdir(parents=True, exist_ok=True)
+                    for fresh in (b"original", b"replacement"):
+                        panel.write_bytes(fresh)
+                        redactor.main()
+                        redactor.main()
+                        self.assertEqual(panel.read_bytes(), fresh + b" processed")
+
+    def test_late_report_failure_keeps_previous_panels_and_metadata(self):
+        importer = docs_script("import_evidence")
+        with tempfile.TemporaryDirectory() as root:
+            importer.SITE = Path(root)
+            catalog = Path(root, "src/data/evidence.json")
+            catalog.parent.mkdir(parents=True)
+            cases = {"vcube-video-enhance": "first", "video-smoothness-enhance": "second"}
+            catalog.write_text(json.dumps({k: {"case": v, "extra_runs": []} for k, v in cases.items()}))
+            report = Path(root, "2026-10-17")
+            for name in cases.values():
+                (report / name).mkdir(parents=True)
+                (report / name / "result.json").write_text('{"status":"success"}')
+                (report / name / "panel.png").write_bytes(b"sample")
+            panel = Path(root, "src/assets/templates/vcube-video-enhance-result.webp")
+            panel.parent.mkdir(parents=True)
+            panel.write_bytes(b"previous")
+
+            def render(src, dst, slug, clip, max_width):
+                if slug == "video-smoothness-enhance":
+                    raise ValueError("invalid image")
+                dst.write_bytes(b"replacement")
+
+            previous = catalog.read_bytes()
+            with (
+                mock.patch.object(importer, "render_panel", render),
+                self.assertRaisesRegex(ValueError, "invalid image"),
+            ):
+                importer.main(report)
+            self.assertEqual(panel.read_bytes(), b"previous")
+            self.assertEqual(catalog.read_bytes(), previous)
+            self.assertFalse(Path(root, "scripts/redacted.json").exists())
+
+    def test_invalid_case_ids_or_report_symlinks_leave_the_catalog_untouched(self):
+        importer = docs_script("import_evidence")
+        with tempfile.TemporaryDirectory() as root:
+            importer.SITE = Path(root)
+            report = Path(root, "2026-10-17")
+            report.mkdir()
+            good = report / "good"
+            good.mkdir()
+            (good / "result.json").write_text('{"status":"error"}')
+            (report / "alias").symlink_to(good, target_is_directory=True)
+            catalog = Path(root, "src/data/evidence.json")
+            catalog.parent.mkdir(parents=True)
+            for bad in ("", ".", "..", "../good", "x/good", "x\\good", "/good", "alias", None, 1):
+                for extra in (True, False):
+                    with self.subTest(bad=bad, extra=extra):
+                        invalid = {"case": bad}
+                        entry = {"case": "good", "extra_runs": [invalid]} if extra else {**invalid, "extra_runs": []}
+                        original = json.dumps({"known": {"case": "good", "extra_runs": []}, "other": entry})
+                        catalog.write_text(original)
+                        with self.assertRaises(ValueError):
+                            importer.main(report)
+                        self.assertEqual(catalog.read_text(), original)
+
+    def test_failed_replacement_rolls_back_prior_files(self):
+        redactor = docs_script("redact_results")
+        with tempfile.TemporaryDirectory() as root:
+            site = Path(root)
+            old = site / "src/assets/templates/demo-result.webp"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"previous")
+            catalog = site / "src/data/evidence.json"
+            catalog.parent.mkdir()
+            catalog.write_bytes(b"{}")
+            replace = Path.replace
+
+            def fail_once(path, target):
+                if target == catalog and path.name == "evidence.json":
+                    raise OSError("replacement failed")
+                return replace(path, target)
+
+            with mock.patch.object(Path, "replace", fail_once), self.assertRaisesRegex(OSError, "replacement failed"):
+                with redactor.staged(site) as (pending, _):
+                    (pending / old.relative_to(site)).write_bytes(b"new")
+                    (pending / catalog.relative_to(site)).parent.mkdir()
+                    (pending / catalog.relative_to(site)).write_bytes(b"new catalog")
+            self.assertEqual(old.read_bytes(), b"previous")
+            self.assertEqual(catalog.read_bytes(), b"{}")
 
     def test_the_site_is_left_out_of_the_registry_package(self):
         with open(os.path.join(ROOT, ".comfyignore"), encoding="utf-8") as file:

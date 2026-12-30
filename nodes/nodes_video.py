@@ -5,33 +5,48 @@ import datetime
 import asyncio
 import json
 import logging
-import base64
 import hashlib
+import uuid
+from functools import partial
 
 import comfy.model_management
 from server import PromptServer
 import torch
 
-from comfy_api.latest import io as comfy_io
+from comfy_api.latest import InputImpl, io as comfy_io
 from comfy_api.input_impl import VideoFromFile
 
-from .audio_utils import audio_to_wav_bytes, audio_waveform
 from comfy_execution.graph_utils import ExecutionBlocker
 
+from . import credentials
+from .audio_utils import audio_to_wav_bytes as audio_to_wav_bytes, audio_waveform as audio_waveform
+from .model_endpoints import request_model_id
 from .nodes_shared import (
     GLOBAL_CATEGORY,
     LOG_PREFIX,
     _image_to_base64,
+    _cache_upload,
+    _reserve_upload,
     log_msg,
     get_text,
+    is_resource_id,
+    gather_cancelling,
     format_api_error,
     get_client,
+    query_fingerprint,
+    check_query_owner,
+    checked_choice,
+    checked_number,
     comfy_storage_principal,
+    encode_video_mp4,
+    video_variant,
+    upload_bytes_to_comfy_storage,
     with_client,
     BytePlusException,
     get_node_count_in_workflow,
     extract_last_frame_tensor,
     safe_cat_tensors,
+    sleep_interruptible,
     wait_interruptible,
 )
 from .constants import (
@@ -43,9 +58,6 @@ from .constants import (
     IMAGE_MAX_RATIO,
     REF_IMAGE_MAX_SIZE_MB,
     REF_IMAGE_MAX_TOTAL_REQUEST_MB,
-    REF_AUDIO_MIN_DURATION,
-    REF_AUDIO_MAX_DURATION,
-    REF_AUDIO_MAX_SIZE_MB,
 )
 from .utils_download import (
     describe_download_error,
@@ -56,10 +68,10 @@ from .utils_download import (
 
 from .executor import (
     BytePlusGenerationExecutor,
+    LocalVideoReference,
     _get_api_estimated_time_async,
     _update_node_progress,
     _finish_node_progress,
-    HISTORY_PAGE_SIZE,
 )
 from .models_config import (
     QUERY_TASKS_MODEL_LIST,
@@ -87,25 +99,68 @@ def resolve_model_id(model_version: str) -> str:
     raise BytePlusException(get_text("err_model_not_supported", model=model_version))
 
 
-def resolve_query_models(model_version: str) -> list:
-    """
-    Model IDs to query in the task list node; [None] means all models.
-    """
-    target_models = []
+def resolve_query_models(model_version: str, *, file_values=None) -> list:
+    """Match the submission route for current names. Leave explicit IDs unchanged."""
     if model_version == "all":
-        target_models = [None]
-    elif model_version in VIDEO_MODEL_MAP:
-        target_models.append(VIDEO_MODEL_MAP[model_version])
-    elif model_version in RETIRED_MODELS:
-        target_models.append(RETIRED_MODELS[model_version][0])
-    else:
-        target_models.append(model_version)
-
-    return target_models
+        return [None]
+    if model_version in RETIRED_MODELS:
+        return [RETIRED_MODELS[model_version][0]]
+    if model_version in VIDEO_MODEL_MAP:
+        return [request_model_id(VIDEO_MODEL_MAP[model_version], file_values=file_values)]
+    return [model_version]
 
 
-NON_BLOCKING_TASK_CACHE = {}
-COMFY_VIDEO_UPLOAD_CACHE = {}
+def _video_routes(values):
+    return tuple(
+        credentials.get_setting(variable, file_values=values)
+        for name, variable in credentials.ENDPOINT_VARS.items()
+        if name.startswith("seedance_")
+    )
+
+
+def _fresh_video_query(values):
+    # A linked selector is unknown until its dependency finishes. Bind both
+    # possible overrides now and refresh on each run without writing NaN to JSON.
+    return query_fingerprint(values, _video_routes(values)), uuid.uuid4().hex
+
+
+def _query_target(node, client, model):
+    if not is_resource_id(model, client):
+        raise BytePlusException(get_text("err_query_model"))
+    values = credentials.read_env_file()
+    (target,) = resolve_query_models(model, file_values=values)
+    check_query_owner(node, client, target, refresh_scope=_video_routes(values))
+    return target
+
+
+def _task_metadata(task):
+    """A single malformed SDK record must not hide the other tasks or their paid media."""
+    try:
+        result = task.model_dump()
+        for key in ("created_at", "updated_at"):
+            if isinstance(result.get(key), datetime.datetime):
+                result[key] = result[key].timestamp()
+        json.dumps(result, allow_nan=False)
+        return result
+    except Exception as error:
+        log_msg("err_check_status_batch", e=type(error).__name__)
+        return {"id": getattr(task, "id", None)}
+
+
+def _format_task_timestamps(result):
+    for key in ("created_at", "updated_at"):
+        stamp = result.get(key)
+        if isinstance(stamp, (int, float)):
+            try:
+                result[key] = datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S")
+            except (ValueError, OverflowError, OSError):
+                # Keep an unrepresentable provider timestamp without losing the task or its video.
+                continue
+    return result
+
+
+NON_BLOCKING_TASK_CACHE: dict[tuple, dict] = {}
+COMFY_VIDEO_UPLOAD_CACHE: dict[tuple, dict] = {}
 # Comfy.org deletes uploads after about 24h; reuse links for half of that so a
 # cached link never expires while ModelArk is still fetching it.
 COMFY_VIDEO_UPLOAD_CACHE_TTL_SECONDS = 43200
@@ -118,6 +173,7 @@ async def upload_video_to_comfy_storage(
     *,
     unavailable_key,
     failed_key,
+    max_bytes=None,
 ) -> str:
     """
     Upload a reference video to Comfy.org storage and return its public URL.
@@ -127,6 +183,31 @@ async def upload_video_to_comfy_storage(
     a Comfy.org login or API key, and is missing when API nodes are disabled.
     The message keys name the bypass input of the calling node.
     """
+    if max_bytes is not None and callable(getattr(video, "save_to", None)):
+        # Measure what we actually send, after trimming, cropping or transcoding.
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        try:
+            data = await wait_interruptible(asyncio.to_thread(encode_video_mp4, video))
+        except Exception as error:
+            raise BytePlusException(get_text(failed_key, e=type(error).__name__)) from None
+        if len(data) > max_bytes:
+            raise BytePlusException(
+                get_text(
+                    "popup_ref_video_size_exceeded", max_mb=max_bytes / 1024**2, size_mb=f"{len(data) / 1024**2:.3f}"
+                )
+            )
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        return await wait_interruptible(
+            upload_bytes_to_comfy_storage(
+                node_cls,
+                data,
+                "reference.mp4",
+                "video/mp4",
+                cache_kind="video",
+                unavailable_key=unavailable_key,
+                failed_key=failed_key,
+            )
+        )
     try:
         from comfy_api_nodes.util import upload_video_to_comfyapi
     except Exception as e:
@@ -139,45 +220,57 @@ async def upload_video_to_comfy_storage(
         raise BytePlusException(get_text(failed_key, e=e)) from None
 
 
-async def upload_videos_to_comfy_storage_cached(node_cls, videos, helper=None, *, unavailable_key, failed_key):
+async def upload_videos_to_comfy_storage_cached(
+    node_cls, videos, helper=None, *, unavailable_key, failed_key, defer=False, max_bytes=None
+):
     """
     Upload local videos to Comfy.org storage, reusing links only for matching
-    content and credentials. Returns URLs in order.
+    content and credentials. For non-blocking Seedance, defer uploads until
+    the executor has checked for an existing task.
     """
     helper = helper or BytePlusVideoBase()
-    uploaded_video_urls = []
-    for v in videos:
+
+    async def upload(v, principal, content_key, done):
+        cache_key = (principal, content_key, max_bytes) if principal is not None and content_key is not None else None
+        async with _reserve_upload(cache_key):
+            if cache_key and comfy_storage_principal(node_cls) != principal:
+                cache_key = None
+            link = helper._get_cached_comfy_video_url(cache_key)
+            if link:
+                log_msg("upload_ref_video_cache_hit")
+            else:
+                log_msg("upload_ref_video_start", done=done, pending=len(videos) - done)
+                link = await upload_video_to_comfy_storage(
+                    node_cls, v, unavailable_key=unavailable_key, failed_key=failed_key, max_bytes=max_bytes
+                )
+                if cache_key and comfy_storage_principal(node_cls) == principal:
+                    helper._save_cached_comfy_video_url(cache_key, link)
+                log_msg("upload_ref_video_done")
+            return link
+
+    items = []
+    for i, video in enumerate(videos):
         principal = comfy_storage_principal(node_cls)
-        content_key = (
-            await wait_interruptible(asyncio.to_thread(helper._build_comfy_video_upload_cache_key, v))
-            if principal is not None
-            else None
-        )
-        cache_key = (
-            (principal, content_key)
-            if content_key is not None and comfy_storage_principal(node_cls) == principal
-            else None
-        )
-        cached_video_url = helper._get_cached_comfy_video_url(cache_key)
-        if cached_video_url:
-            uploaded_video_urls.append(cached_video_url)
-            log_msg("upload_ref_video_cache_hit")
-            continue
-        done_before = len(uploaded_video_urls)
-        pending_before = max(0, len(videos) - done_before)
-        log_msg("upload_ref_video_start", done=done_before, pending=pending_before)
-        uploaded_video_url = await upload_video_to_comfy_storage(
-            node_cls, v, unavailable_key=unavailable_key, failed_key=failed_key
-        )
-        if cache_key and comfy_storage_principal(node_cls) == principal:
-            helper._save_cached_comfy_video_url(cache_key, uploaded_video_url)
-        uploaded_video_urls.append(uploaded_video_url)
-        log_msg("upload_ref_video_done")
-    return uploaded_video_urls
+        key = None
+        if defer or principal is not None:
+            key = await wait_interruptible(asyncio.to_thread(helper._build_comfy_video_upload_cache_key, video))
+        if defer:
+            items.append(LocalVideoReference(key, partial(upload, video, principal, key, i)))
+        else:
+            items.append(await upload(video, principal, key, i))
+    return items
 
 
-def _parse_draft_task_ids(text) -> list[str]:
-    return [line.strip() for line in str(text or "").replace(",", "\n").splitlines() if line.strip()]
+def _parse_task_ids(text, client=None) -> list[str]:
+    """Validate the whole filter before a lookup. Only a blank filter means list all."""
+    if text is None or (isinstance(text, str) and not text.strip()):
+        return []
+    if not isinstance(text, str):
+        raise BytePlusException(get_text("err_invalid_task_id"))
+    ids = [line.strip() for line in text.replace(",", "\n").splitlines() if line.strip()]
+    if not ids or any(not is_resource_id(tid, client) for tid in ids):
+        raise BytePlusException(get_text("err_invalid_task_id"))
+    return ids
 
 
 def build_draft_final_content(draft_ids, generation_count):
@@ -233,6 +326,19 @@ def validate_seedance2_duration(model_version, duration, auto_duration=False):
     return int(duration_value)
 
 
+def _tensor_identity(tensor, *, audio=False):
+    """Hash exact values in logical order, staging at most a frame or a block of audio on CPU."""
+    tensor = tensor.detach()
+    if tensor.is_quantized or tensor.layout != torch.strided:
+        raise ValueError("Unsupported video tensor layout")
+    digest = hashlib.sha256()
+    length, step = (tensor.shape[-1], 65536) if audio else (tensor.shape[0], 1)
+    for start in range(0, length, step):
+        part = tensor[..., start : start + step] if audio else tensor[start]
+        digest.update(part.cpu().contiguous().view(torch.uint8).numpy())
+    return str(tensor.dtype), tuple(tensor.shape), digest.hexdigest()
+
+
 class BytePlusVideoBase:
     """
     Base class for the Seedance nodes.
@@ -249,7 +355,7 @@ class BytePlusVideoBase:
     def _append_image_content(self, content_list, image, role):
         if image is not None:
             image_b64 = _image_to_base64(image)
-            image_b64_size_mb = float(len(image_b64.encode("utf-8"))) / (1024.0 * 1024.0)
+            image_b64_size_mb = len(image_b64) / 1024**2
             if image_b64_size_mb > REF_IMAGE_MAX_SIZE_MB:
                 raise BytePlusException(
                     get_text("popup_ref_image_size_exceeded").format(
@@ -263,69 +369,90 @@ class BytePlusVideoBase:
                     "role": role,
                 }
             )
-            return len(image_b64.encode("utf-8"))
+            return len(image_b64)
         return 0
 
-    def _extract_image_hw(self, image):
-        if image is None or not isinstance(image, torch.Tensor):
+    def _build_image_content(self, frames):
+        """Encode ordered (role, image) pairs and enforce the combined Base64 limit."""
+        content = []
+        total_bytes = 0
+        for role, image in frames:
+            total_bytes += self._append_image_content(content, image, role)
+        total_mb = total_bytes / 1024**2
+        if total_mb > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
             raise BytePlusException(
-                get_text("popup_ref_image_hw_out_of_range").format(
-                    min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=0, height=0
+                get_text(
+                    "popup_ref_image_total_size_exceeded",
+                    max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB,
+                    size_mb=f"{total_mb:.3f}",
                 )
             )
-        if image.ndim == 4:
-            return int(image.shape[2]), int(image.shape[1])
-        if image.ndim == 3:
-            return int(image.shape[1]), int(image.shape[0])
+        return content
+
+    def _extract_image_hw(self, image):
+        if isinstance(image, torch.Tensor) and image.ndim in (3, 4):
+            return int(image.shape[-2]), int(image.shape[-3])
         raise BytePlusException(
-            get_text("popup_ref_image_hw_out_of_range").format(
-                min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=0, height=0
-            )
+            get_text("popup_ref_image_hw_out_of_range", min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=0, height=0)
         )
 
-    def _validate_reference_image_constraints(self, image):
+    def _validate_reference_image_constraints(self, image, frame_name=None):
+        """Check inclusive limits, retaining the named frame errors for Seedance 1."""
         if image is None:
             return
         width, height = self._extract_image_hw(image)
-        if width < IMAGE_MIN_EDGE or width > IMAGE_MAX_EDGE or height < IMAGE_MIN_EDGE or height > IMAGE_MAX_EDGE:
+        if not (IMAGE_MIN_EDGE <= width <= IMAGE_MAX_EDGE and IMAGE_MIN_EDGE <= height <= IMAGE_MAX_EDGE):
+            key = "err_seedance1_image_size" if frame_name is not None else "popup_ref_image_hw_out_of_range"
             raise BytePlusException(
-                get_text("popup_ref_image_hw_out_of_range").format(
-                    min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=width, height=height
-                )
+                get_text(key, name=frame_name, min=IMAGE_MIN_EDGE, max=IMAGE_MAX_EDGE, width=width, height=height)
             )
-        ratio = float(width) / float(height)
-        if ratio < IMAGE_MIN_RATIO or ratio > IMAGE_MAX_RATIO:
+        ratio = width / height
+        if not IMAGE_MIN_RATIO <= ratio <= IMAGE_MAX_RATIO:
+            key = "err_seedance1_image_ratio" if frame_name is not None else "popup_ref_image_ratio_out_of_range"
             raise BytePlusException(
-                get_text("popup_ref_image_ratio_out_of_range").format(
-                    min=IMAGE_MIN_RATIO, max=IMAGE_MAX_RATIO, ratio=f"{ratio:.4f}"
-                )
+                get_text(key, name=frame_name, min=IMAGE_MIN_RATIO, max=IMAGE_MAX_RATIO, ratio=f"{ratio:.4f}")
             )
 
-    @staticmethod
-    def _video_variant(video):
-        """
-        Trim window and crop of a VideoFromFile ("" for neither, None when
-        unknown). Core's trim and crop nodes keep the same file, and the upload
-        (save_to) applies them, so they must be part of the cache key or a
-        trimmed clip would reuse the full clip's link.
-        """
-        parts = []
-        window = getattr(video, "get_active_trim_window", None)
-        if callable(window):
-            try:
-                start, duration = (float(x) for x in window())
-            except Exception:
-                return None  # unknown variant: do not cache
-            if start or duration:
-                parts.append(f"trim={start.hex()},{duration.hex()}")
-        crop = getattr(video, "_VideoFromFile__crop", None)
-        if crop is not None:
-            parts.append(f"crop={tuple(crop)}")
-        return "".join(f"|{part}" for part in parts)
+    _video_variant = staticmethod(video_variant)
 
     def _build_comfy_video_upload_cache_key(self, video):
-        if type(video) is not VideoFromFile:
+        try:
+            if type(video) is VideoFromFile:
+                return self._file_video_key(video)
+            return self._composed_video_key(video)
+        except (AttributeError, LookupError, TypeError, ValueError, RuntimeError, ArithmeticError, BufferError):
+            # Unreadable components must not authorize reuse of another clip.
             return None
+
+    def _composed_video_key(self, video):
+        if type(video) is InputImpl.VideoFromComponents:
+            # get_stream_source() would encode the whole video. get_components()
+            # exposes the source tensors and timing without copying or encoding.
+            parts = video.get_components()
+            audio = parts.audio
+            identity = (
+                "frames",
+                _tensor_identity(parts.images),
+                _tensor_identity(parts.alpha) if parts.alpha is not None else None,
+                str(parts.frame_rate),
+                video.get_bit_depth(),
+                video.get_color_space() if hasattr(video, "get_color_space") else None,
+                video.get_chroma_subsampling() if hasattr(video, "get_chroma_subsampling") else None,
+            )
+        elif type(video) is getattr(InputImpl, "VideoFromList", None):
+            # Core normalizes list segments to files and can override their audio.
+            clips = [self._build_comfy_video_upload_cache_key(clip) for clip in video.videos]
+            if not clips or None in clips:
+                return None
+            identity = ("clips", clips)
+            audio = video.complete_audio
+        else:
+            return None
+        soundtrack = (audio["sample_rate"], _tensor_identity(audio["waveform"], audio=True)) if audio else None
+        payload = json.dumps([identity, soundtrack], allow_nan=False)
+        return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+
+    def _file_video_key(self, video):
         try:
             stream_source = video.get_stream_source()
         except Exception:
@@ -359,51 +486,20 @@ class BytePlusVideoBase:
             return None
         return f"sha256:{digest}{variant}"
 
-    def _prune_comfy_video_upload_cache(self):
-        now_ts = time.time()
-        expired_keys = [
-            key
-            for key, entry in COMFY_VIDEO_UPLOAD_CACHE.items()
-            if not isinstance(entry, dict)
-            or not entry.get("url")
-            or float(entry.get("expire_at", 0.0) or 0.0) <= now_ts
-        ]
-        for key in expired_keys:
-            COMFY_VIDEO_UPLOAD_CACHE.pop(key, None)
-
-        if len(COMFY_VIDEO_UPLOAD_CACHE) <= COMFY_VIDEO_UPLOAD_CACHE_MAX_ENTRIES:
-            return
-
-        sorted_items = sorted(
-            COMFY_VIDEO_UPLOAD_CACHE.items(),
-            key=lambda kv: float(kv[1].get("saved_at", 0.0) or 0.0),
-        )
-        remove_count = len(COMFY_VIDEO_UPLOAD_CACHE) - COMFY_VIDEO_UPLOAD_CACHE_MAX_ENTRIES
-        for key, _ in sorted_items[:remove_count]:
-            COMFY_VIDEO_UPLOAD_CACHE.pop(key, None)
-
     def _get_cached_comfy_video_url(self, cache_key):
         if not cache_key:
             return None
-        self._prune_comfy_video_upload_cache()
         entry = COMFY_VIDEO_UPLOAD_CACHE.get(cache_key)
-        if not isinstance(entry, dict):
-            return None
-        return (entry.get("url") or "").strip() or None
+        if entry and entry["expire_at"] > time.time():
+            return entry["url"]
+        return None
 
     def _save_cached_comfy_video_url(self, cache_key, video_url):
-        if not cache_key:
+        url = (video_url or "").strip()
+        if not cache_key or not url:
             return
-        normalized_url = (video_url or "").strip()
-        if not normalized_url:
-            return
-        now_ts = time.time()
-        COMFY_VIDEO_UPLOAD_CACHE[cache_key] = {
-            "url": normalized_url,
-            "saved_at": now_ts,
-            "expire_at": now_ts + COMFY_VIDEO_UPLOAD_CACHE_TTL_SECONDS,
-        }
-        self._prune_comfy_video_upload_cache()
+        entry = {"url": url, "expire_at": time.time() + COMFY_VIDEO_UPLOAD_CACHE_TTL_SECONDS}
+        _cache_upload(COMFY_VIDEO_UPLOAD_CACHE, cache_key, entry, COMFY_VIDEO_UPLOAD_CACHE_MAX_ENTRIES)
 
     def _append_media_url_content(self, content_list, media_url, media_type, role):
         normalized_url = (media_url or "").strip()
@@ -416,49 +512,6 @@ class BytePlusVideoBase:
                 "role": role,
             }
         )
-
-    def _audio_to_data_uri(self, audio, max_duration=REF_AUDIO_MAX_DURATION):
-        if audio is None:
-            return None
-
-        try:
-            waveform, sample_rate = audio_waveform(audio)
-        except BytePlusException:
-            raise BytePlusException(get_text("popup_audio_invalid")) from None
-
-        duration = float(waveform.shape[1]) / float(sample_rate)
-        if duration < REF_AUDIO_MIN_DURATION or duration > max_duration:
-            raise BytePlusException(
-                get_text("popup_ref_audio_duration_out_of_range").format(
-                    min=REF_AUDIO_MIN_DURATION,
-                    max=max_duration,
-                    duration=f"{duration:.3f}",
-                )
-            )
-
-        base64_audio = base64.b64encode(audio_to_wav_bytes(audio)).decode("utf-8")
-        size_mb = float(len(base64_audio.encode("utf-8"))) / (1024.0 * 1024.0)
-        if size_mb > REF_AUDIO_MAX_SIZE_MB:
-            raise BytePlusException(
-                get_text("popup_ref_audio_size_exceeded").format(max_mb=REF_AUDIO_MAX_SIZE_MB, size_mb=f"{size_mb:.3f}")
-            )
-
-        data_uri = f"data:audio/wav;base64,{base64_audio}"
-        return data_uri, duration, len(data_uri.encode("utf-8"))
-
-    def _append_audio_content(self, content_list, audio, role, max_duration=REF_AUDIO_MAX_DURATION):
-        audio_data = self._audio_to_data_uri(audio, max_duration=max_duration)
-        if audio_data is None:
-            return None
-        audio_data_uri, duration, request_bytes = audio_data
-        content_list.append(
-            {
-                "type": "audio_url",
-                "audio_url": {"url": audio_data_uri},
-                "role": role,
-            }
-        )
-        return duration, request_bytes
 
     @staticmethod
     def _pending_outputs(state):
@@ -502,54 +555,46 @@ class BytePlusVideoBase:
         async def _process_task(task):
             content = getattr(task, "content", None)
             video_url = getattr(content, "video_url", None)
-            last_frame_url = getattr(content, "last_frame_url", None)
-            seed = getattr(task, "seed", random.randint(0, VIDEO_MAX_SEED))
-
             if not video_url:
-                v_path, f_tensor = None, None
-            elif last_frame_url:
-                v_path, (f_tensor, _) = await asyncio.gather(
-                    download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path),
-                    download_image_to_temp(session, last_frame_url, frame_prefix, seed, temp_save_path),
-                )
-            else:
-                v_path = await download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path)
-                f_tensor = None
+                return None, None
+            seed = getattr(task, "seed", None)
+            if seed is None:
+                seed = random.randint(0, VIDEO_MAX_SEED)
+            video = download_video_to_temp(session, video_url, video_prefix, seed, temp_save_path)
+            last_frame_url = getattr(content, "last_frame_url", None)
+            if not last_frame_url:
+                return await video, None
+            path, frame = await gather_cancelling(
+                (video, download_image_to_temp(session, last_frame_url, frame_prefix, seed, temp_save_path)),
+                return_exceptions=True,
+            )
+            if isinstance(path, Exception):
+                raise path
+            if isinstance(frame, Exception):
+                log_msg("err_download_url", url="last_frame", e=describe_download_error(frame))
+                return path, None
+            return path, frame[0]
 
-            resp = task.model_dump()
-            for k in ["created_at", "updated_at"]:
-                if k in resp and isinstance(resp[k], (int, float)):
-                    try:
-                        resp[k] = datetime.datetime.fromtimestamp(resp[k]).strftime("%Y-%m-%d %H:%M:%S")
-                    except (OverflowError, OSError, ValueError):
-                        # Keep the original metadata if the service sent a non-Unix timestamp.
-                        continue
-
-            return {
-                "task_id": getattr(task, "id", None),
-                "video_path": v_path,
-                "frame_tensor": f_tensor,
-                "response": resp,
-            }
-
-        # Interruptible: a large download must not hold up Stop.
-        results = await wait_interruptible(
-            asyncio.gather(*[_process_task(t) for t in successful_tasks], return_exceptions=True)
-        )
-        valid_results = []
-        missing = []  # paid tasks whose video could not be downloaded
-        for task, res in zip(successful_tasks, results, strict=True):
-            if isinstance(res, comfy.model_management.InterruptProcessingException):
-                raise res
-            if isinstance(res, Exception):
-                log_msg("err_download_url", url="batch_task", e=describe_download_error(res))
-                task_id = str(getattr(task, "id", "?"))
-                missing.append(task_id)
-                valid_results.append({"video_path": None, "response": {"id": task_id}})
+        results = await gather_cancelling((_process_task(t) for t in successful_tasks), return_exceptions=True)
+        # Retain every paid task for recovery, including those whose download failed.
+        responses = [_format_task_timestamps(_task_metadata(task)) for task in successful_tasks]
+        response = json.dumps(responses, indent=2)
+        missing = []
+        videos = []
+        frames = []
+        for task, result in zip(successful_tasks, results, strict=True):
+            if isinstance(result, Exception):
+                log_msg("err_download_url", url="batch_task", e=describe_download_error(result))
+                missing.append(str(getattr(task, "id", "?")))
                 continue
-            if not res["video_path"]:
-                missing.append(str(res["task_id"] or "?"))
-            valid_results.append(res)
+            path, frame = result
+            if not path:
+                missing.append(str(getattr(task, "id", "?")))
+                continue
+            if frame is None:
+                frame = await wait_interruptible(asyncio.to_thread(extract_last_frame_tensor, path))
+            videos.append(VideoFromFile(path))
+            frames.append(frame)
         download_error = None
         if missing and len(missing) == len(successful_tasks):
             # Block the outputs with the reason (ComfyUI reports it at the nodes that use
@@ -563,24 +608,6 @@ class BytePlusVideoBase:
                 total=len(successful_tasks),
                 task_ids=", ".join(missing),
             )
-
-        all_responses = []
-        # One entry per downloaded video, so videos[i] and frames[i] are the same task.
-        videos = []
-        frames = []
-
-        for res in valid_results:
-            all_responses.append(res["response"])
-            v_path = res["video_path"]
-            if not v_path:
-                continue
-            f_tensor = res["frame_tensor"]
-            if f_tensor is None:
-                f_tensor = await wait_interruptible(asyncio.to_thread(extract_last_frame_tensor, v_path))
-            videos.append(VideoFromFile(v_path))
-            frames.append(f_tensor)
-
-        response = json.dumps(all_responses, indent=2)
 
         if download_error:
             return comfy_io.NodeOutput(ExecutionBlocker(download_error), ExecutionBlocker(download_error), response)
@@ -608,11 +635,23 @@ class BytePlusVideoBase:
         service_tier=None,
         execution_expires_after=None,
         ignore_errors=False,
+        *,
+        from_draft=True,
+        return_last_frame=True,
+        on_tasks_created=None,
     ):
-        """
-        Submit tasks whose content is already built (e.g. a draft_task
-        reference for a final video) and collect the results.
-        """
+        """Submit and collect the same outputs for ordinary generation and draft finals."""
+
+        async def deliver(tasks):
+            async with public_download_session(force_close=from_draft) as session:
+                output = await self._handle_batch_success_async(tasks, generation_count, session)
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            videos, frames, _ = output.args
+            complete = (
+                isinstance(videos, list) and len(videos) == len(tasks) and not isinstance(frames, ExecutionBlocker)
+            )
+            return output, complete
+
         runner = BytePlusGenerationExecutor(client, node_id, ignore_errors=ignore_errors)
         successful_tasks = await runner.run_batch_tasks(
             model_name=model_name,
@@ -625,21 +664,23 @@ class BytePlusVideoBase:
             service_tier=service_tier,
             execution_expires_after=execution_expires_after,
             extra_api_params=extra_api_params,
-            return_last_frame=True,
+            return_last_frame=return_last_frame,
+            on_tasks_created=on_tasks_created,
             # A final must keep the model/endpoint recorded on its draft.
-            use_default_endpoint=False,
+            use_default_endpoint=not from_draft,
+            deliver_pending=deliver,
         )
 
+        if isinstance(successful_tasks, comfy_io.NodeOutput):
+            return successful_tasks
         if isinstance(successful_tasks, dict) and successful_tasks.get("non_blocking"):
             return self._pending_outputs(successful_tasks)
 
         if not successful_tasks and ignore_errors:
             return self._ignored_failure_outputs(runner)
 
-        async with public_download_session(force_close=True) as session:
-            ret_results = await self._handle_batch_success_async(successful_tasks, generation_count, session)
-            await asyncio.sleep(0.25)
-        return ret_results
+        output, _ = await deliver(successful_tasks)
+        return output
 
     async def _common_generation_logic(
         self,
@@ -670,8 +711,7 @@ class BytePlusVideoBase:
         try:
             _raise_if_text_params(prompt, forbidden_params)
 
-            if extra_api_params is None:
-                extra_api_params = {}
+            extra_api_params = dict(extra_api_params or {})
 
             if resolution is not None:
                 extra_api_params["resolution"] = resolution
@@ -688,7 +728,7 @@ class BytePlusVideoBase:
                 estimation_duration = int(duration)
 
             if prompt:
-                content.insert(0, {"type": "text", "text": prompt})
+                content = [{"type": "text", "text": prompt}, *content]
             comfy.model_management.throw_exception_if_processing_interrupted()
 
             ignore_errors = False
@@ -696,32 +736,23 @@ class BytePlusVideoBase:
                 node_count = get_node_count_in_workflow(node_class_type, prompt=workflow_prompt)
                 ignore_errors = node_count > 1
 
-            runner = BytePlusGenerationExecutor(client, node_id, ignore_errors=ignore_errors)
-            successful_tasks = await runner.run_batch_tasks(
-                model_name=model_name,
+            return await self._run_prebuilt_content(
+                client,
+                node_id,
+                model_name,
+                from_draft=False,
+                ignore_errors=ignore_errors,
                 content=content,
                 estimation_duration=estimation_duration,
                 resolution=resolution,
                 generation_count=generation_count,
                 non_blocking=non_blocking,
-                non_blocking_cache_dict=self.NON_BLOCKING_TASK_CACHE,
                 service_tier=service_tier,
                 execution_expires_after=execution_expires_after,
                 extra_api_params=extra_api_params,
                 return_last_frame=return_last_frame,
                 on_tasks_created=on_tasks_created,
             )
-
-            if isinstance(successful_tasks, dict) and successful_tasks.get("non_blocking"):
-                return self._pending_outputs(successful_tasks)
-
-            if not successful_tasks and ignore_errors:
-                return self._ignored_failure_outputs(runner)
-
-            async with public_download_session() as session:
-                ret_results = await self._handle_batch_success_async(successful_tasks, generation_count, session)
-                await asyncio.sleep(0.25)
-            return ret_results
 
         except Exception as e:
             s_e = str(e)
@@ -735,22 +766,9 @@ def build_seedance1_frame_content(helper, first_frame, last_frame):
     Seedance 1.x content items for the first/last frames (base64 data URIs with
     roles first_frame / last_frame), checked against the request size limits.
     """
-    content = []
-    total_image_request_bytes = helper._append_image_content(content, first_frame, "first_frame")
-
-    if last_frame is not None:
-        if first_frame is None:
-            raise BytePlusException(get_text("popup_first_frame_missing"))
-        total_image_request_bytes += helper._append_image_content(content, last_frame, "last_frame")
-
-    total_image_request_mb = float(total_image_request_bytes) / (1024.0 * 1024.0)
-    if total_image_request_mb > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
-        raise BytePlusException(
-            get_text("popup_ref_image_total_size_exceeded").format(
-                max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB, size_mb=f"{total_image_request_mb:.3f}"
-            )
-        )
-    return content
+    if last_frame is not None and first_frame is None:
+        raise BytePlusException(get_text("popup_first_frame_missing"))
+    return helper._build_image_content((("first_frame", first_frame), ("last_frame", last_frame)))
 
 
 class BytePlusProgressTest(comfy_io.ComfyNode):
@@ -758,6 +776,11 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
     Dev-only progress bar test node.
     Simulates progress events locally (no generation) to debug the frontend.
     """
+
+    @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        # Each progress check needs fresh events or the current account's history.
+        return _fresh_video_query(credentials.read_env_file())
 
     @classmethod
     def define_schema(cls) -> comfy_io.Schema:
@@ -788,7 +811,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                     default="720p",
                 ),
             ],
-            hidden=[comfy_io.Hidden.unique_id],
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             outputs=[
                 comfy_io.String.Output(display_name="response"),
             ],
@@ -813,53 +836,20 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                 client = None  # no saved key: simulate without the task-history estimate
 
         if client and test_model != "None":
+            history_model = _query_target(cls, client, test_model)
             real_model_id = VIDEO_MODEL_MAP.get(test_model, test_model)
 
-            est_time, method = await _get_api_estimated_time_async(
-                client.ark, real_model_id, duration_seconds, test_resolution
-            )
-
-            history_data = []
-            try:
-                resp = await asyncio.to_thread(
-                    client.ark.content_generation.tasks.list,
-                    status="succeeded",
-                    model=real_model_id,
-                    page_size=HISTORY_PAGE_SIZE,
+            history_data: list[dict] = []
+            est_time, method = await wait_interruptible(
+                _get_api_estimated_time_async(
+                    client.ark,
+                    real_model_id,
+                    duration_seconds,
+                    test_resolution,
+                    history_data=history_data,
+                    history_model=history_model,
                 )
-                if resp.items:
-                    for item in resp.items:
-                        if not (hasattr(item, "resolution") and item.resolution == test_resolution):
-                            continue
-
-                        item_dur = getattr(item, "duration", 0)
-
-                        t_start = item.created_at
-                        t_end = item.updated_at
-                        if hasattr(t_start, "timestamp"):
-                            t_start = t_start.timestamp()
-                        if hasattr(t_end, "timestamp"):
-                            t_end = t_end.timestamp()
-
-                        raw_diff = float(t_end) - float(t_start)
-                        try:
-                            local_offset = datetime.datetime.now().astimezone().utcoffset().total_seconds()
-                        except Exception:
-                            local_offset = 0
-
-                        fixed_diff = raw_diff - local_offset
-                        task_time = fixed_diff if fixed_diff > 0 and abs(fixed_diff) < abs(raw_diff) else raw_diff
-
-                        history_data.append(
-                            {
-                                "task_id": item.id,
-                                "req_duration": item_dur,
-                                "actual_time": float(f"{task_time:.2f}"),
-                                "raw_diff": float(f"{raw_diff:.2f}"),
-                            }
-                        )
-            except Exception as e:
-                history_data.append({"error": str(e)})
+            )
 
             result = {
                 "estimated_time": est_time,
@@ -881,7 +871,7 @@ class BytePlusProgressTest(comfy_io.ComfyNode):
                 _update_node_progress(node_id, int(elapsed), int(total_seconds), ps_instance)
 
                 if i < total_steps:
-                    await asyncio.sleep(step_interval)
+                    await sleep_interruptible(step_interval)
                     elapsed += step_interval
         finally:
             _finish_node_progress(node_id, ps_instance)
@@ -895,6 +885,7 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     """
 
     MODELS = QUERY_TASKS_MODEL_LIST
+    SERVICE_TIERS = ["default", "flex"]
     STATUSES = [
         "all",
         "succeeded",
@@ -906,17 +897,27 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
     ]
 
     @classmethod
+    def fingerprint_inputs(cls, model_version=None, **kwargs):
+        # A fixed seed must not reuse signed task results across accounts or routes.
+        values = credentials.read_env_file()
+        if not isinstance(model_version, str):
+            return _fresh_video_query(values)
+        (route,) = resolve_query_models(model_version, file_values=values)
+        return query_fingerprint(values, route)
+
+    @classmethod
     def define_schema(cls) -> comfy_io.Schema:
         return comfy_io.Schema(
             node_id="BytePlusVideoQueryTasks",
             display_name="BytePlus Video Query Tasks",
             category=GLOBAL_CATEGORY,
             is_output_node=True,
+            hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.dynprompt],
             inputs=[
                 comfy_io.Int.Input("page_num", default=1, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
                 comfy_io.Int.Input("page_size", default=10, min=1, max=VIDEO_TASK_LIST_MAX_PAGE),
                 comfy_io.Combo.Input("status", options=cls.STATUSES, default="all"),
-                comfy_io.Combo.Input("service_tier", options=["default", "flex"], default="default"),
+                comfy_io.Combo.Input("service_tier", options=cls.SERVICE_TIERS, default="default"),
                 comfy_io.String.Input("task_ids", default=""),
                 comfy_io.Combo.Input("model_version", options=cls.MODELS, default="all"),
                 comfy_io.Int.Input("seed", default=0, min=0, max=VIDEO_MAX_SEED),
@@ -941,73 +942,53 @@ class BytePlusVideoQueryTasks(comfy_io.ComfyNode):
         seed,
     ) -> comfy_io.NodeOutput:
         ark_client = client.ark
+        page_num = checked_number("page_num", page_num, 1, VIDEO_TASK_LIST_MAX_PAGE)
+        page_size = checked_number("page_size", page_size, 1, VIDEO_TASK_LIST_MAX_PAGE)
         base_kwargs = {"page_num": page_num, "page_size": page_size}
 
-        if status != "all":
+        if checked_choice("status", status, cls.STATUSES) != "all":
             base_kwargs["status"] = status
 
-        if service_tier:
-            base_kwargs["service_tier"] = service_tier
+        if service_tier is not None and service_tier != "":
+            base_kwargs["service_tier"] = checked_choice("service_tier", service_tier, cls.SERVICE_TIERS)
 
-        if task_ids and task_ids.strip():
-            base_kwargs["task_ids"] = [tid.strip() for tid in task_ids.split("\n") if tid.strip()]
+        requested_ids = _parse_task_ids(task_ids, client)
+        if requested_ids:
+            base_kwargs["task_ids"] = requested_ids
 
-        target_models = resolve_query_models(model_version)
+        target_model = _query_target(cls, client, model_version)
+        if target_model is not None:
+            base_kwargs["model"] = target_model
 
         try:
-            tasks = []
-            for mid in target_models:
-                kw = base_kwargs.copy()
-                if mid is not None:
-                    kw["model"] = mid
-                tasks.append(asyncio.to_thread(ark_client.content_generation.tasks.list, **kw))
-
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            all_items = []
-            total_count = 0
-
-            for res in results:
-                if isinstance(res, Exception):
-                    log_msg("query_tasks_partial_error", e=format_api_error(res).replace(LOG_PREFIX, "", 1))
-                    continue
-                total_count += getattr(res, "total", 0)
-                if hasattr(res, "items") and res.items:
-                    for item in res.items:
-                        item_dict = item.model_dump()
-                        if "created_at" in item_dict and isinstance(item_dict["created_at"], (int, float)):
-                            item_dict["created_at_ts"] = item_dict["created_at"]
-                            item_dict["created_at"] = datetime.datetime.fromtimestamp(item_dict["created_at"]).strftime(
-                                "%Y-%m-%d %H:%M:%S"
-                            )
-                        if "updated_at" in item_dict and isinstance(item_dict["updated_at"], (int, float)):
-                            item_dict["updated_at"] = datetime.datetime.fromtimestamp(item_dict["updated_at"]).strftime(
-                                "%Y-%m-%d %H:%M:%S"
-                            )
-                        all_items.append(item_dict)
-
-            if not all_items and any(isinstance(r, Exception) for r in results):
-                first_err = next(r for r in results if isinstance(r, Exception))
-                return comfy_io.NodeOutput(
-                    json.dumps({"error": format_api_error(first_err)}, ensure_ascii=False),
-                    0,
-                )
-
-            requested_ids = base_kwargs.get("task_ids") or []
+            result = await wait_interruptible(
+                asyncio.to_thread(ark_client.content_generation.tasks.list, **base_kwargs)
+            )
+            items = [_task_metadata(task) for task in getattr(result, "items", None) or []]
+            if any(not is_resource_id(item.get("id"), client) for item in items):
+                raise BytePlusException(get_text("err_query_tasks_invalid_id"))
+            items.sort(
+                key=lambda item: item["created_at"] if isinstance(item.get("created_at"), (int, float)) else 0,
+                reverse=True,
+            )
+            all_items = [_format_task_timestamps(item) for item in items]
+            total = getattr(result, "total", 0)
             if requested_ids:
                 found_ids = {item.get("id") for item in all_items}
-                missing_ids = [tid for tid in requested_ids if tid not in found_ids]
-                if missing_ids and not all_items:
-                    raise BytePlusException(get_text("err_query_tasks_not_found", ids=", ".join(missing_ids)))
-                if missing_ids:
-                    log_msg("query_tasks_some_not_found", ids=", ".join(missing_ids))
+                if not found_ids.issubset(requested_ids):
+                    raise BytePlusException(get_text("err_query_tasks_unrequested"))
+                # IDs on another page are still valid, even past the last page.
+                if not all_items and total == 0:
+                    raise BytePlusException(get_text("err_query_tasks_not_found", ids=", ".join(requested_ids)))
+                if page_num == 1 and total == len(found_ids):
+                    missing_ids = [tid for tid in requested_ids if tid not in found_ids]
+                    if missing_ids:
+                        log_msg("query_tasks_some_not_found", ids=", ".join(missing_ids))
 
-            all_items.sort(key=lambda x: x.get("created_at_ts", 0), reverse=True)
-            for item in all_items:
-                if "created_at_ts" in item:
-                    del item["created_at_ts"]
-
-            return comfy_io.NodeOutput(json.dumps(all_items, indent=2, ensure_ascii=False), total_count)
+            return comfy_io.NodeOutput(json.dumps(all_items, indent=2, ensure_ascii=False), total)
         except BytePlusException:
             raise
         except Exception as e:
-            return comfy_io.NodeOutput(json.dumps({"error": format_api_error(e)}, ensure_ascii=False), 0)
+            message = format_api_error(e)
+            log_msg("query_tasks_partial_error", e=message.removeprefix(LOG_PREFIX))
+            return comfy_io.NodeOutput(json.dumps({"error": message}, ensure_ascii=False), 0)

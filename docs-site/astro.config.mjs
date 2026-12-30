@@ -4,11 +4,20 @@ import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 import { readFileSync } from 'node:fs';
 
+/** @type {import('./src/components/lib').Node[]} */
 const nodes = JSON.parse(readFileSync(new URL('./src/data/nodes.json', import.meta.url), 'utf-8'));
+/** @type {import('./src/components/lib').Template[]} */
 const templates = JSON.parse(readFileSync(new URL('./src/data/templates.json', import.meta.url), 'utf-8'));
 
-/** Group a list of {group} entries into Starlight sidebar groups, keeping the data order. */
+/**
+ * Group sidebar entries in their original order.
+ * @template {{ group: string, slug: string }} Entry
+ * @param {Entry[]} items
+ * @param {'nodes' | 'templates'} folder
+ * @param {(item: Entry) => string} label
+ */
 function grouped(items, folder, label) {
+	/** @type {{ label: string, collapsed: boolean, items: { label: string, slug: string }[] }[]} */
 	const groups = [];
 	for (const item of items) {
 		let group = groups.find((g) => g.label === item.group);

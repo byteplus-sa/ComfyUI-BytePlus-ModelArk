@@ -65,7 +65,7 @@ ALIASES = {ACCESS_KEY_ENVS[0]: ACCESS_KEY_ENVS[1:], SECRET_KEY_ENVS[0]: SECRET_K
 WRITABLE_VARS = set(CREDENTIAL_VARS.values()) | set(ENDPOINT_VARS.values()) | {REGION_ENV, SESSION_TOKEN_ENV}
 
 _write_lock = threading.Lock()
-_read_cache = {"stamp": None, "values": {}}
+_read_cache: dict = {"stamp": None, "values": {}}
 
 
 def env_file_path():
@@ -216,6 +216,10 @@ def _format_value(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+class DuplicateEndpointError(ValueError):
+    """Two models would share an endpoint after saving."""
+
+
 def update_env_file(updates):
     """
     Set (or, for an empty value, remove) variables in the .env file. Other
@@ -258,6 +262,19 @@ def update_env_file(updates):
         for name, value in updates.items():
             if name not in written and value:
                 output.append(f"{name}={_format_value(value)}")
+
+        # Validate the same snapshot we will write. Simultaneous Settings
+        # requests can both pass a check made before acquiring the lock.
+        if any(updates.get(key) for key in ENDPOINT_VARS.values()):
+            saved = parse_env_text("\n".join(output))
+            for key in ENDPOINT_VARS.values():
+                value = updates.get(key)
+                if value and any(
+                    value in (saved.get(other), get_setting(other, file_values=saved))
+                    for other in ENDPOINT_VARS.values()
+                    if other != key
+                ):
+                    raise DuplicateEndpointError()
 
         os.makedirs(os.path.dirname(path), exist_ok=True)
         handle, temp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".env.", suffix=".tmp")

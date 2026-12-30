@@ -12,13 +12,7 @@ BytePlus ModelArk: parameters as JSON body fields, frames as base64 data URIs.
 
 from comfy_api.latest import io as comfy_io
 
-from .constants import (
-    IMAGE_MAX_EDGE,
-    IMAGE_MAX_RATIO,
-    IMAGE_MIN_EDGE,
-    IMAGE_MIN_RATIO,
-    VIDEO_DEFAULT_TIMEOUT,
-)
+from .constants import VIDEO_DEFAULT_TIMEOUT
 from .core_style import (
     NonBlockingRerun,
     checked_generation_count,
@@ -43,6 +37,8 @@ from .models_config import (
     SEEDANCE_1_TEXT_RATIOS,
 )
 from .nodes_shared import (
+    checked_choice,
+    checked_number,
     get_client,
     with_client,
     GLOBAL_CATEGORY,
@@ -84,29 +80,7 @@ def validate_seedance1_frame(helper, name, image):
     """
     if image is None:
         raise BytePlusException(get_text("err_seedance1_image_missing", name=name))
-    width, height = helper._extract_image_hw(image)
-    if not (IMAGE_MIN_EDGE <= width <= IMAGE_MAX_EDGE and IMAGE_MIN_EDGE <= height <= IMAGE_MAX_EDGE):
-        raise BytePlusException(
-            get_text(
-                "err_seedance1_image_size",
-                name=name,
-                min=IMAGE_MIN_EDGE,
-                max=IMAGE_MAX_EDGE,
-                width=width,
-                height=height,
-            )
-        )
-    ratio = float(width) / float(height)
-    if not (IMAGE_MIN_RATIO <= ratio <= IMAGE_MAX_RATIO):
-        raise BytePlusException(
-            get_text(
-                "err_seedance1_image_ratio",
-                name=name,
-                min=IMAGE_MIN_RATIO,
-                max=IMAGE_MAX_RATIO,
-                ratio=f"{ratio:.4f}",
-            )
-        )
+    helper._validate_reference_image_constraints(image, frame_name=name)
 
 
 # --- Inputs (core's definitions) ---
@@ -228,13 +202,15 @@ async def generate_seedance1_video(
     generation_count = checked_generation_count(generation_count)
     model_id = resolve_seedance1_model(model, model_options)
     validate_seedance1_prompt(prompt)
+    duration = checked_number("duration", duration, SEEDANCE_1_MIN_DURATION, SEEDANCE_1_MAX_DURATION)
+    checked_choice("resolution", resolution, SEEDANCE_1_RESOLUTIONS)
+    checked_choice("aspect_ratio", aspect_ratio, SEEDANCE_1_IMAGE_RATIOS if frames else SEEDANCE_1_TEXT_RATIOS)
 
     helper = BytePlusVideoBase()
     for name, image in frames:
         validate_seedance1_frame(helper, name, image)
-    images = [image for _name, image in frames]
-    first_frame = images[0] if images else None
-    last_frame = images[1] if len(images) > 1 else None
+    first_frame = frames[0][1] if frames else None
+    last_frame = frames[1][1] if len(frames) > 1 else None
     content = build_seedance1_frame_content(helper, first_frame, last_frame)
 
     service_tier, execution_expires_after = helper._get_service_options(enable_offline_inference, VIDEO_DEFAULT_TIMEOUT)

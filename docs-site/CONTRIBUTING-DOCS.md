@@ -4,6 +4,8 @@ The site is Astro Starlight. Tables of inputs, outputs, models and the facts car
 (`scripts/generate_data.py` reads a running ComfyUI's `/object_info`, `example_workflows/` and `nodes/models_config.py`).
 Pages only hold hand-written text around those components. Never copy an input table into a page by hand.
 
+Use **Node.js 22.23.4 or later** to build the documentation site.
+
 ```bash
 cd docs-site
 npm install

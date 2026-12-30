@@ -295,7 +295,10 @@ def reference_kind_from_url(url):
 
 
 def _kind_from_content_type(content_type):
-    major = str(content_type or "").split("/", 1)[0].strip().lower()
+    media_type = str(content_type or "").partition(";")[0].strip().lower()
+    major, _, subtype = media_type.partition("/")
+    if major == "video" and subtype.removeprefix("x-") not in {"mp4", "m4v", "mpeg4", "quicktime", "mov", "qt"}:
+        raise BytePlusException(get_text("err_reference_video_container"))
     return major if major in REFERENCE_KINDS else None
 
 

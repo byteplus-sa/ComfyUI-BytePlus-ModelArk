@@ -6,13 +6,15 @@ Calls go straight to BytePlus and are billed to your BytePlus account (contract 
 
 > **Status: v0.18.2.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
+**Source changes since v0.18.2.** New Seedance 2.x generation nodes default to **Seedance 2.6**. Saved workflows keep their model choices. The current source adds project selection for Seedance asset lookups, supports the extended draft window and adapts Image to UGC Video for ComfyUI 0.31. The v0.18.2 tag still applies a seven-day limit to drafts.
+
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
 **New in v0.18.2.** Choose **480p** and select **MP4 or MOV** with **Seedance 2.6 Flash** in the text, frame and reference video nodes. A 480p Flash video is a regular generation and cannot be promoted through Draft to Final. Reference to Video rejects invalid `task_type` values before uploading media. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-flash-in-v0182).
 
 **Previously in v0.18.1.** Video templates open with **Seedance 2.6** selected. Run [Seedance 2](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/templates/seedance-2/) to save one five-second 720p video. Draft examples still use **Seedance 2.5 Draft**. Reopen a template after updating to see the new defaults. Saved workflows keep their model choices.
 
-**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. Newly added nodes default to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
+**Previously in v0.18.0.** Choose **Seedance 2.6** or **2.6 Flash** in the existing Seedance 2.5 video nodes and filter results in Video Query Tasks. In v0.18.0, newly added nodes defaulted to 2.5. This release also improves credential handling and recovery of pending tasks. Read the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-in-v0180) before restarting.
 
 **Previously in v0.17.0.** The pack checks linked generation counts before billing. Settings verifies your ModelArk key in the selected region, and the asset library reads IAM credentials together from one source. Speech errors keep private response text out of diagnostics. The [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#partner-node-and-credential-updates-in-v0170) covers partner-node changes and setup.
 
@@ -44,7 +46,7 @@ OmniHuman cancellation now recognizes the service's HTTP 400 "already started" r
 
 Registry publication and security review are separate. Check the version status before updating through Manager; a pending or flagged version may not be offered yet.
 
-**Seedance 2.6.** Search for `Seedance 2.6` or open one of the three Seedance 2.5 generation nodes and change `model`. Use `ap-southeast-1`. Both new options use their own model IDs and appear in **Video Query Tasks**. Templates select 2.6 for regular generation. A node added from search starts on 2.5.
+**Seedance 2.6.** Search for `Seedance 2.6` in ComfyUI. The text, frame and reference nodes retain their Seedance 2.5 titles. In the current source, new nodes and regular video templates start on standard 2.6. Use the `model` menu to select another variant. Both 2.6 and 2.6 Flash use their own model IDs in `ap-southeast-1` and appear in **Video Query Tasks**.
 
 - [Seedance 2.6](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/seedance-2-5-and-2-6) (`dreamina-seedance-2-6-261215`) generates 4 to 30 seconds at 720p, 1080p or 4K. Choose MP4 or MOV.
 - [Seedance 2.6 Flash](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api) (`dreamina-seedance-2-6-flash-261215`) generates 4 to 30 seconds at 480p, 720p or 1080p. It defaults to 720p and MP4. Set `output_format` to `mov` to request MOV.
@@ -167,7 +169,9 @@ Under **Settings → Other → BytePlus → Default credentials**, the **Seedanc
 
 Use an endpoint deployed for exactly that model in the key's region. Saving checks the ID format, not its model, region or access, and makes no generation request. Blank **Save** or **Remove** restores the built-in model unless an environment variable overrides it. Changes take effect without restarting and invalidate the selected model's cached output on the next run.
 
-Seedance 2.5 uses the same endpoint at every resolution, including `4k`; Seedance 2.5 Draft shares it. Seedance 2.5 Flash keeps its own built-in model ID and is not overridden by the standard 2.5 endpoint. Seedream Pro layer separation shares the Pro endpoint. Fast, Mini and other models are unchanged. Draft to Final keeps the model or endpoint recorded on the draft. If a draft reports an endpoint ID, keep that endpoint configured until its final is rendered. Pending non-blocking tasks keep running if you change endpoints; collect their results with **Video Query Tasks**, using `all`.
+Seedance 2.5 uses the same endpoint at every resolution, including `4k` and Draft. Keep the original endpoint configured until the final render finishes, even when the draft reports a model ID. Leave the override empty for a draft created directly with a model. Seedream Pro layer separation shares the Pro endpoint. Flash, Fast, Mini and other variants keep their own model IDs.
+
+**Video Query Tasks** uses the configured endpoint when filtering by standard Seedance 2.0 or 2.5. Changing endpoints leaves pending tasks running. To find an earlier task, enter its ID, select the original service tier and set both `model_version` and `status` to `all`.
 
 ### Option B: Edit `user/.env`
 
@@ -265,7 +269,7 @@ Layer separation is generative, not lossless reconstruction, and the image count
 | **Seedance 2.5 Draft to Final Video** | Reads the model from the draft | See [Draft Mode](#draft-mode) |
 | **Video Query Tasks** | All Seedance models, including retired ones | Lists your recent video tasks (by status, model or task ID) as JSON, to find a task ID again |
 
-- **Reference to Video** counts connected media and `asset_N` [links or assets](#reference-links-and-assets) together. Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. Both Flash variants take up to 10 images, 5 videos and 5 audio clips. Seedance 2.0 takes up to 9 images, 3 videos and 3 audio clips. The 2.5 and 2.6 options offer `task_type`. Choose `auto` for automatic ratio and duration, `reference` to set both, `edit` to change a source video or `extend` to continue it for the duration you set.
+- **Reference to Video** counts connected media and `asset_N` [links or assets](#reference-links-and-assets) together. Standard 2.6 and 2.5 take up to 30 images, 10 videos and 10 audio clips. Both Flash variants take up to 10 images, 5 videos and 5 audio clips. Seedance 2.0 takes up to 9 images, 3 videos and 3 audio clips. The 2.5 and 2.6 options offer `task_type`. Choose `auto` for automatic ratio and duration, `reference` to set both, `edit` to change a source video or `extend` to continue it for the duration you set. With `edit`, Seedance chooses the output duration. Check the result before syncing it to audio.
 - **Batches:** with `generation_count` above 1, every video reaches the `VIDEO` output (each with its own seed; the next node runs once per video), and `last_frame` holds their last frames as one batch.
 - **Advanced:** offline inference, parallel generations, and non-blocking runs. Non-blocking recovery requires a single-user ComfyUI server bound to loopback.
 
@@ -294,10 +298,10 @@ Needs Dreamina Seedance Advanced Creation Rights and IAM AK/SK. See [Private Ass
 - Voice references: fill slots 1-6 without gaps, using connected audio or each slot's public WAV/MP3 URL. Refer to them as `@audio1` through `@audio6`. Each clip must last 2-30 seconds and be at most 15 MB; connected clips go inline as Base64 WAV. Speaker IDs and Files API IDs are not exposed by this node.
 - Image reference: one character image, 300-6000 pixels per side, width/height 0.4-2.5 and under 10 MB. Connected images go inline as PNG.
 - Video modes: one MP4/MOV, 4-360 seconds, 12-60 FPS, 407696-2086876 pixels, sides 300-6000 and width/height 0.4-2.5. Public URLs are limited to 200 MB; an authorized `tos://bucket/object` video URI can reference up to 1 GB. Connected video uploads through Comfy.org, so sign in or use `video_url`.
-- Translation: source Chinese or English, automatic source detection, 30 target languages, optional glossary pairs and dialogue enhancement. A public UTF-8 target-language SRT URL skips machine translation; each segment must last at most 15 seconds. Custom subtitles and glossaries cannot be combined. Translation never sends a text prompt.
+- For **video translation**, choose one of 30 target languages. ModelArk detects Chinese or English automatically, even if a saved workflow sets `source_language`. You can enable dialogue enhancement. Choose either glossary pairs or a public UTF-8 target-language SRT with segments up to 15 seconds. A custom SRT supplies the script and timing, so the service skips machine translation and returns no subtitle files. Translation never sends a text prompt.
 - Separation: one WAV/MP3, 2-360 seconds and at most 90 MB. Use a URL for large sources; Base64 references still count toward the 64 MB JSON request limit. Local limits use decimal MB (1,000,000 bytes), including JSON escaping overhead.
 - WAV/MP3 default to 44100 Hz. Ogg Opus requires 48000 Hz. Raw PCM is not exposed because the contract does not define its channel layout. Use **Save Audio** to choose the saved format.
-- `audio`, `track_type`, `track_description`, `duration` and `audio_url` are aligned lists containing every returned track in provider order. A missing or malformed track blocks only that track; other results and the full response remain available. Advanced includes request video, SRT/JSONL subtitles and source subtitles. The response preserves track metadata, usage and temporary artifact URLs for recovery.
+- `audio`, `track_type`, `track_description`, `duration` and `audio_url` are aligned lists containing every returned track in provider order. A missing or malformed track blocks only that track; other results and the full response remain available. Advanced options request video and, without a custom SRT, target or source subtitles in SRT and JSONL. The response preserves track metadata, usage and temporary artifact URLs for recovery.
 - The seed is a local rerun control only. There is no automatic submission retry or task polling/cancellation. Cancel stops local waiting, not remote work or billing. Failed downloads block only the affected artifact and keep its URL in the response; recover that URL before it expires instead of regenerating. Use only authorized images, videos and voices.
 
 ### Speech (Seed Speech)
@@ -331,9 +335,9 @@ Needs Dreamina Seedance Advanced Creation Rights and IAM AK/SK. See [Private Ass
 - Punctuation, number formatting, filler-word removal, speaker labels and hotwords. Advanced (ASR 2.0): dialogue context and an image for visual context, language detection, stereo channel split, silence-based segmentation, Traditional Chinese output, sensitive-word filtering.
 
 **Seed Voice Clone** (Voice Replication 2.0)
-- Trains into a voice slot (`S_…`, bought in the Seed Speech console) or a postpaid custom voice ID, waits until it's ready, and outputs `speaker_id` plus a demo clip.
+- Trains into a voice slot (`S_…`, bought in the Seed Speech console) or a postpaid custom voice ID, waits until it's ready, and outputs `speaker_id`, a demo clip and `status_json`. The current source omits demo links and audio data from the status. In v0.18.2, nested demo links can remain in the JSON. If the service returns no demo, the node supplies half a second of silence.
 - Use the `speaker_id` with TTS model `seed-icl-2.0` (`custom_speaker_id`) or in a Seed Audio reference slot.
-- Each slot can be trained 15 times. **The first TTS call with the voice starts the slot's billing.**
+- **The first regular TTS call activates a postpaid slot, incurs the slot fee and permanently fixes the voice.** To review the demo first, disconnect the TTS branch and preview only `demo_audio`. Save the speaker ID for [later synthesis](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication).
 
 ### 3D generation (ModelArk)
 
@@ -422,7 +426,8 @@ With **Dreamina Seedance Advanced Creation Rights** you can keep authorized medi
 **Good to know**
 
 - **Real people:** BytePlus verifies real people only in the ModelArk console (a QR-code invitation; see [Add real-human assets](https://ai.byteplus.com/ark/region:ap-southeast-1/docs/upload-real-person-portrait-assets)). Create those groups there and pass their `group_id`.
-- **Existing assets:** `Asset Library` lists them. Using an asset in Seedance only needs the API key, except `asset_N` looks up the asset's type with AK/SK.
+- **Project access.** Match `project_name` on the asset creation node, Asset Library and the Seedance reference or frame node. A blank or omitted value uses `default`. This advanced input selects the library for IAM lookups only. Your IAM user needs permission there, and your ModelArk API key must be able to use the asset for generation.
+- **Existing assets.** `asset_N` requires IAM lookup. The frame inputs check the asset when IAM keys are available and otherwise pass the ID directly to Seedance.
 - **Uploads:** connected media is uploaded to Comfy.org storage first (Comfy.org login required); a URL input skips the upload.
 - **Rate limits:** Entry 3, Advanced 120, Premium 300 `CreateAsset` requests per minute.
 - Only use media you are authorized to use.
@@ -436,11 +441,17 @@ To review a 480p preview before paying for a full-quality render, use [Seedance 
 1. On a Seedance 2.5 node pick `Seedance 2.5 Draft`, set the seed control to **fixed**, and run. The node outputs `draft_task_id`.
 2. Connect `draft_task_id` to `Seedance 2.5 Draft to Final Video` (or paste IDs, one per line), choose `1080p` or `4k` in the final node's `resolution`, and run again. The draft node isn't re-run while its inputs are unchanged, so the final uses the draft you reviewed.
 
-The final reuses the draft's prompt, references, duration, aspect ratio, seed and audio setting. It defaults to 1080p; select `4k` to render the same 480p draft at 4K. Draft task IDs are valid for 7 days. Keep the Seedance 2.5 endpoint override in **Settings > BytePlus** the same as when you created the draft, including leaving it empty for drafts made directly with the model ID. Draft and final are separate billed tasks.
+The final reuses the draft's prompt, references, duration, aspect ratio, seed and audio setting. It defaults to 1080p; select `4k` to render the same 480p draft at 4K. Keep the Seedance 2.5 endpoint override in **Settings > BytePlus** the same as when you created the draft, including leaving it empty for drafts made directly with the model ID. Draft and final are separate billed tasks.
+
+Seedance draft task IDs created at or after 10:00 on October 28, 2026 (UTC+8) are valid for **14 days** from creation. Earlier drafts and all other Seedance video task IDs are valid for **7 days** from creation.
 
 ## Example Workflows
 
 Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** in ComfyUI or browse [the workflow files](./example_workflows). **2.6 Model Updates** combines Seedream, Seedance 2.6 and the LLM. **Image to Video - Seedance 2.6 and 2.0** starts with 2.6 and leaves the 2.0 comparison disabled. Use **Image to Draft to 1080p** for a 2.5 Draft preview.
+
+**ComfyUI 0.31.** The editor adapts **Image to UGC Video** automatically. If you submit the workflow directly to the API, set `CreateVideo` input `bit_depth` to the number `8`.
+
+**Joining clips on older hosts.** The current source supplies **Concatenate Video** for **Consistent Character Shots** and **Seedance Video Extension** when an older host lacks the node. Use matching dimensions and compatible encodings across clips. The pack keeps the built-in node on newer hosts. If you use the v0.18.2 package, choose a ComfyUI version with the built-in node, such as 0.36 or 0.50.
 
 | Template | What it does |
 |---|---|

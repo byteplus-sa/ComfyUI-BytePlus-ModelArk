@@ -33,7 +33,7 @@ Use it to describe pictures, write or rewrite prompts for other nodes, or answer
 - **Thinking:** `reasoning_mode` set to `auto` sends nothing, and the model uses its own default. `reasoning_effort` goes from `minimal` to `max`; `max` thinks the longest and costs the most. It is not sent when `reasoning_mode` is `disabled`.
 - **Several turns:** with `turns` at 1, every run starts a new conversation and nothing is stored. With 2 or more, `turns` is the length of a conversation: each run continues this node's last conversation with the new prompt until it has that many turns, and the next run starts a new one. Only the first turn sends media, which then stays in the conversation: media you connect later is not sent. Changing the model, the key, the region, or the browser session starts a new conversation. Multiple turns require a single-user ComfyUI server bound to loopback. Use one turn on a shared server, or give each operator an isolated ComfyUI instance.
 - **System prompt:** `system_prompt` is sent again on every turn.
-- **Streaming:** turn on `stream` to watch the answer appear in the console. The `STRING` output still arrives complete at the end.
+- Turn on `stream` to watch the answer in the console. The `STRING` output arrives when the response is complete. If ModelArk reports an incomplete response, partial text stays out of downstream nodes and conversation history. Check the request before requeuing because another run can incur a new charge.
 
 ## Outputs
 
@@ -47,8 +47,9 @@ Use it to describe pictures, write or rewrite prompts for other nodes, or answer
 ## Limits and tips
 
 - Up to 20 images and 4 videos per request. Every image of a connected batch counts toward the 20.
+- The current source sends each media type in numbered socket order. For a mixed prompt, name each input and specify the answer order. For example, ask Seed 2.0 Mini to give the colors of stills 1 and 2, the color of the video, then the word spoken in the audio. Use `turns` set to 1 when changing attachments.
 - Audio is limited to 4 clips and 120 minutes in total, and only on Seed 2.0 Lite and Mini.
-- Images, videos and audio are uploaded to Ark Files and kept for `file_expire_seconds` (1 to 30 days). Uploads are reused when the content has not changed. This node needs no Comfy.org login.
+- Images, videos and audio are uploaded to Ark Files and kept for `file_expire_seconds` (1 to 30 days). Reuse requires matching content, credentials, region, preprocessing and retention period. Changing the period starts a separate upload. Each file keeps its original expiry so another running workflow can still use it. This node needs no Comfy.org login.
 - `fps` sets how many frames per second the model samples from each video.
 - `seed` only decides whether ComfyUI runs the node again. The answers are not deterministic, even with the same seed.
 - Activate each model in the ModelArk console for the region you use.

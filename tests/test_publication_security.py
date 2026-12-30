@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import io
 import tempfile
@@ -14,6 +15,26 @@ SPEC.loader.exec_module(checker)
 
 
 class PublicationSecurityTests(unittest.TestCase):
+    def test_publication_scan_is_independent_of_chunk_boundaries(self):
+        fixtures = [
+            (b"&quot;api_key&quot;: &quot;your-byteplus-api-key&quot;", False),
+            (b"&quot;api_key&quot;: &quot;your-byteplus-api-key-alt&quot;", True),
+            (b"https://example.invalid/?w=1&amp;Signature=" + b"0" * 32, True),
+            (b"BYTEPLUS_CV_API_KEY=" + b"A" * 32, True),
+        ]
+        # Split each fixture across the read and overlap boundaries, including inside HTML entities.
+        with patch.object(checker, "CHUNK_SIZE", checker.OVERLAP_SIZE + 100):
+            for fixture, blocked in fixtures:
+                for boundary in (100, checker.CHUNK_SIZE):
+                    for split in range(len(fixture) + 1):
+                        data = b" " * (boundary - split) + fixture + b" " * checker.OVERLAP_SIZE
+                        with self.subTest(boundary=boundary, split=split, blocked=blocked):
+                            if blocked:
+                                with self.assertRaises(checker.PublicationError):
+                                    checker.scan(io.BytesIO(data), "index.html")
+                            else:
+                                checker.scan(io.BytesIO(data), "index.html")
+
     def test_signed_url_check_crosses_chunk_boundary_without_echoing_value(self):
         signature = b"0123456789abcdefABCDEF0123456789"
         prefix = b"https://example.com/media?reference=sample&amp;X-Tos-Signature="
@@ -103,6 +124,85 @@ class PublicationSecurityTests(unittest.TestCase):
             validate_config.assert_called_once_with()
             publish_version.assert_called_once_with(config, token)
             upload_file.assert_called_once()
+            self.assertFalse(Path(upload_file.call_args.args[1]).exists())
+
+    @contextlib.contextmanager
+    def _tested_package(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            archive = repo / "node.zip"
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("module.py", b"tested")
+            digest = checker.archive_sha256(archive)
+            oid = checker.blob_id(io.BytesIO(b"tested"), 6, "sha1")
+            with (
+                patch.object(checker, "check_registry_source"),
+                patch.object(checker, "registry_inventory", return_value={"module.py": ("100644", oid)}),
+                patch.object(checker, "git", return_value=b"sha1\n"),
+            ):
+                yield repo, digest
+
+    def test_only_the_inspected_digest_authorizes_publication(self):
+        with self._tested_package() as (repo, digest):
+            for approval in ("", digest[:-1], digest + "0", digest[1:] + digest[0]):
+                with (
+                    self.subTest(length=len(approval)),
+                    patch.dict(checker.os.environ, REGISTRY_ACCESS_TOKEN="fixture", REGISTRY_ARCHIVE_SHA256=approval),
+                    patch.object(checker, "registry_commands") as commands,
+                    self.assertRaisesRegex(checker.PublicationError, "archive"),
+                ):
+                    checker.publish_registry_archive(repo, "tested")
+                commands.assert_not_called()
+
+    def test_cli_failures_never_expose_diagnostics_or_retry(self):
+        marker = "private response details"
+        with self._tested_package() as (repo, digest):
+            for stage in range(3):
+                for exception in (RuntimeError, SystemExit):
+                    output = io.StringIO()
+
+                    def fail(*_args, error=exception):
+                        print(marker)
+                        print(marker, file=checker.sys.stderr)
+                        raise error(marker)
+
+                    steps = [Mock(), Mock(return_value=SimpleNamespace(signedUrl="https://example.invalid/")), Mock()]
+                    steps[stage].side_effect = fail
+                    with (
+                        self.subTest(stage=stage, exception=exception),
+                        patch.dict(checker.os.environ, REGISTRY_ACCESS_TOKEN="fixture", REGISTRY_ARCHIVE_SHA256=digest),
+                        patch.object(checker, "registry_commands", return_value=steps),
+                        contextlib.redirect_stdout(output),
+                        contextlib.redirect_stderr(output),
+                    ):
+                        with self.assertRaises(checker.PublicationError) as caught:
+                            checker.publish_registry_archive(repo, "tested")
+                        self.assertNotIn(marker, str(caught.exception) + output.getvalue())
+                        self.assertEqual([step.call_count for step in steps], [int(i <= stage) for i in range(3)])
+
+    def test_a_changed_private_archive_stops_before_the_next_network_call(self):
+        with self._tested_package() as (repo, digest):
+            for stage in ["validation", "version"]:
+
+                def change_archive(*_args):
+                    path = copy.call_args.args[1]
+                    path.chmod(0o600)
+                    path.write_bytes(b"changed")
+                    return SimpleNamespace(signedUrl="https://example.invalid/")
+
+                validate, publish, upload = Mock(), Mock(), Mock()
+                target = validate if stage == "validation" else publish
+                target.side_effect = change_archive
+                with (
+                    self.subTest(stage=stage),
+                    patch.dict(checker.os.environ, REGISTRY_ACCESS_TOKEN="fixture", REGISTRY_ARCHIVE_SHA256=digest),
+                    patch.object(checker, "copy_registry_archive", wraps=checker.copy_registry_archive) as copy,
+                    patch.object(checker, "registry_commands", return_value=(validate, publish, upload)),
+                    self.assertRaises(checker.PublicationError),
+                ):
+                    checker.publish_registry_archive(repo, "tested")
+                self.assertEqual(publish.call_count, int(stage == "version"))
+                upload.assert_not_called()
 
     def test_publish_stops_before_registry_on_unverified_archive(self):
         with tempfile.TemporaryDirectory() as scratch:

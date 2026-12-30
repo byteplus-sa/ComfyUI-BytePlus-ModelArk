@@ -19,8 +19,13 @@ a node or template changes.
 
 4. Convert the workflow PNGs: files land in `src/assets/templates/_wf/<slug>.png`; save them as
    `src/assets/templates/<slug>-workflow.webp` (max 2400 px wide, quality 86), then delete `_wf/`.
-5. Result images and sample media of a live run: `scripts/import_evidence.py`, then `scripts/redact_results.py`
-   (masks asset, group and task IDs). Check every new image for IDs, keys and signed URLs before committing.
+5. To update result panels and sample media, run `python3 scripts/import_evidence.py /path/to/YYYY-MM-DD`
+   with Pillow and ffmpeg available. Use a dated report folder for accurate provenance. The importer uses
+   primary and extra case IDs from `src/data/evidence.json`. It preserves unrelated entries and processes
+   known redaction regions before replacing files. Map new cases in the catalog first.
+6. Run `python3 scripts/redact_results.py` for standalone redaction of replacement panels. The tool skips
+   exact matches in `scripts/redacted.json`. Commit that manifest with reviewed panels. The masks depend
+   on layout, so inspect every changed result for IDs, keys and signed URLs before committing.
 
 Run this helper on a trusted local workstation. The configured ComfyUI page obtains an in-memory capture token.
 Workflow reads and screenshot writes require both that origin and the token; it is never

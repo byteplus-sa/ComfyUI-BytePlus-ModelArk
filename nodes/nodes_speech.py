@@ -10,12 +10,15 @@ from comfy_api.latest import io as comfy_io
 
 from .media_inputs import has_media, lift_media_inputs, merge_media_inputs
 from .audio_utils import (
+    audio_channels,
     audio_duration,
-    audio_waveform,
     audio_to_wav_bytes,
+    audio_waveform as audio_waveform,
     build_srt,
     decode_audio_bytes,
     pcm16_to_audio,
+    pcm16_wav_size,
+    reported_duration,
     subtitle_segments,
 )
 from .constants import (
@@ -32,6 +35,7 @@ from .constants import (
     SEED_ASR_MAX_WAIT_SECONDS,
     SEED_ASR_QUERY_PATH,
     SEED_ASR_SAMPLE_RATE,
+    SEED_ASR_STANDARD_MAX_BYTES,
     SEED_ASR_STANDARD_ONLY_LANGUAGES,
     SEED_ASR_SUBMIT_PATH,
     SEED_ASR_ZH_VARIANTS,
@@ -56,6 +60,7 @@ from .constants import (
     SEED_VOICE_CLONE_LANGUAGES,
     SEED_VOICE_CLONE_MAX_BYTES,
     SEED_VOICE_CLONE_PATH,
+    SEED_VOICE_CUSTOM_RETRY_SECONDS,
     SEED_VOICE_FAILED_STATUS,
     SEED_VOICE_NOT_FOUND_STATUS,
     SEED_VOICE_POLL_SECONDS,
@@ -76,13 +81,15 @@ from .models_config import (
 )
 from . import credentials
 from .nodes_shared import (
+    checked_number,
     with_client,
     GLOBAL_CATEGORY,
     BytePlusException,
-    _tensor2images,
+    _first_rgb_image,
     gather_cancelling,
     get_text,
     log_msg,
+    safe_diagnostic,
     sleep_interruptible,
     upload_bytes_to_comfy_storage,
 )
@@ -97,11 +104,13 @@ from .utils_download import validate_public_url
 from .seed_speech_voices import DEFAULT_TTS_VOICE, TTS_2_VOICE_IDS, TTS_2_VOICES
 from .speech_api import (
     SeedSpeechClient,
+    _as_int,
     b64decode_audio,
     check_code,
     describe_speech_error,
     download_bytes,
     iter_json_objects,
+    speech_error,
     speech_poll,
     speech_post,
 )
@@ -163,7 +172,7 @@ def fit_image_pixels(image, min_pixels=SEED_AUDIO_IMAGE_MIN_PIXELS, max_pixels=S
 
 def _image_to_jpeg_base64(image):
     with io.BytesIO() as buffer:
-        _tensor2images(fit_image_pixels(image))[0].convert("RGB").save(buffer, format="JPEG", quality=95)
+        _first_rgb_image(fit_image_pixels(image)).save(buffer, format="JPEG", quality=95)
         data = buffer.getvalue()
     if len(data) > SEED_AUDIO_REF_MAX_BYTES:
         raise BytePlusException(
@@ -200,7 +209,10 @@ async def upload_to_comfy_storage(node_cls, kind, data, filename, mime_type):
 
 def context_image_jpeg(image, max_bytes=500 * 1024):
     """JPEG within the ASR visual-context limit (500 KB), downscaled if needed."""
-    picture = _tensor2images(image)[0].convert("RGB")
+    shape = getattr(image, "shape", ())
+    if len(shape) not in (3, 4) or not all(shape) or shape[-1] not in (3, 4):
+        raise BytePlusException(get_text("asr_context_image_invalid"))
+    picture = _first_rgb_image(image)
     scale = min(1.0, (SEED_ASR_CONTEXT_IMAGE_MAX_PIXELS / float(picture.width * picture.height)) ** 0.5)
     for quality in (90, 80, 70, 60, 50):
         size = (max(1, int(picture.width * scale)), max(1, int(picture.height * scale)))
@@ -210,7 +222,7 @@ def context_image_jpeg(image, max_bytes=500 * 1024):
         if len(data) <= max_bytes:
             return data
         scale *= 0.8
-    return data
+    raise BytePlusException(get_text("asr_context_image_invalid"))
 
 
 # Seed Audio 1.0, shaped like ComfyUI core's ByteDanceSeedAudioNode (nodes_bytedance.py).
@@ -301,6 +313,23 @@ def validate_seed_audio_inputs(text_prompt, mode, audio_slots, has_image, preset
         raise BytePlusException(get_text("seed_audio_unknown_mode", mode=mode))
 
 
+def _limited_wav(audio, rate, mono, limit, message, **fields):
+    size = pcm16_wav_size(audio, rate, mono)
+    # The host rounds resampled lengths through float32. Leave one header's
+    # worth of slack at the boundary, then enforce the exact encoded size.
+    if size - 44 <= limit:
+        wav = audio_to_wav_bytes(audio, sample_rate=rate, mono=mono)
+        size = len(wav)
+        if size <= limit:
+            return wav
+    raise BytePlusException(get_text(message, size_mb=_size_mb(size), max_mb=_size_mb(limit), **fields))
+
+
+def _reference_wav(audio, limit, fallback_rate, message, **fields):
+    reduce = pcm16_wav_size(audio) > limit
+    return _limited_wav(audio, fallback_rate if reduce else None, reduce, limit, message, **fields)
+
+
 def _audio_reference(slot, audio):
     duration = audio_duration(audio)
     if duration > SEED_AUDIO_REF_MAX_SECONDS:
@@ -312,19 +341,7 @@ def _audio_reference(slot, audio):
                 max=int(SEED_AUDIO_REF_MAX_SECONDS),
             )
         )
-    wav = audio_to_wav_bytes(audio)
-    if len(wav) > SEED_AUDIO_REF_MAX_BYTES:
-        # 16 kHz mono keeps 30 s of speech far below the limit.
-        wav = audio_to_wav_bytes(audio, sample_rate=16000, mono=True)
-    if len(wav) > SEED_AUDIO_REF_MAX_BYTES:
-        raise BytePlusException(
-            get_text(
-                "seed_audio_ref_too_large",
-                kind=f"audio {slot}",
-                size_mb=_size_mb(len(wav)),
-                max_mb=_size_mb(SEED_AUDIO_REF_MAX_BYTES),
-            )
-        )
+    wav = _reference_wav(audio, SEED_AUDIO_REF_MAX_BYTES, 16000, "seed_audio_ref_too_large", kind=f"audio {slot}")
     return {"audio_data": base64.b64encode(wav).decode("utf-8")}
 
 
@@ -522,6 +539,7 @@ class BytePlusSeedAudio(comfy_io.ComfyNode):
                         ),
                     ),
                     {"reference_image", "reference_audio_1", "reference_audio_2", "reference_audio_3"},
+                    copy_inputs=False,
                 ),
                 comfy_io.Combo.Input(
                     "sample_rate",
@@ -774,19 +792,19 @@ async def _seed_audio_once(speech_client, body, audio_format, sample_rate):
 
     subtitle = result.get("subtitle") if isinstance(result.get("subtitle"), dict) else {}
     # The docs name the sentence list "sentences"; accept "utterances" too.
-    segments = subtitle_segments(subtitle.get("sentences") or subtitle.get("utterances"))
-    duration = result.get("duration")
-    if not isinstance(duration, (int, float)):
+    segments = subtitle_segments(subtitle.get("sentences")) or subtitle_segments(subtitle.get("utterances"))
+    duration = reported_duration(result.get("duration"))
+    if duration is None:
         duration = audio_duration(audio)
     if body.get("audio_config", {}).get("enable_subtitle") and not segments:
         # The service sometimes answers a subtitle request without sentences (seen on one clip of a batch).
-        log_msg("seed_audio_no_subtitles", duration=f"{float(duration):.2f}")
+        log_msg("seed_audio_no_subtitles", duration=f"{duration:.2f}")
     log_msg(
         "seed_audio_done",
-        duration=f"{float(duration):.2f}",
+        duration=f"{duration:.2f}",
         billed=result.get("original_duration", "-"),
     )
-    return audio, _segments_json(subtitle, segments), build_srt(segments), float(duration), url
+    return audio, _segments_json(subtitle, segments), build_srt(segments), duration, url
 
 
 # TTS
@@ -825,27 +843,37 @@ def build_tts_request(
     text = (text or "").strip()
     if not text:
         raise BytePlusException(get_text("tts_text_empty"))
+    if model not in SEED_TTS_MODELS:
+        raise BytePlusException(get_text("tts_input_invalid", name="model"))
+    if custom_speaker_id is not None and not isinstance(custom_speaker_id, str):
+        raise BytePlusException(get_text("tts_input_invalid", name="custom_speaker_id"))
     speaker = (custom_speaker_id or "").strip()
     if not speaker:
         if model != SEED_TTS_2_UI_MODEL:
             raise BytePlusException(get_text("tts_voice_required", model=model))
         speaker = voice
+    if not isinstance(speaker, str) or not speaker.strip() or not speaker.isprintable():
+        raise BytePlusException(get_text("tts_input_invalid", name="speaker"))
+    if model == "seed-tts-1.0" and speaker in TTS_2_VOICE_IDS:
+        raise BytePlusException(get_text("speech_err_speaker"))
     # TTS 2.0 doc: the uni-directional interface supports 24K, 16K and 8K only.
     if model == SEED_TTS_2_UI_MODEL and str(sample_rate) not in SEED_TTS_2_SAMPLE_RATES:
         raise BytePlusException(get_text("tts_sample_rate_unsupported"))
+    if str(sample_rate) not in SEED_TTS_SAMPLE_RATES:
+        raise BytePlusException(get_text("tts_input_invalid", name="sample_rate"))
     if tone_fidelity and model != "seed-icl-2.0":
         raise BytePlusException(get_text("tts_tone_fidelity_icl2_only"))
 
     audio_params = {
         "format": "pcm",
         "sample_rate": int(sample_rate),
-        "speech_rate": int(speech_rate),
-        "loudness_rate": int(loudness_rate),
+        "speech_rate": checked_number("speech_rate", speech_rate, -50, 100),
+        "loudness_rate": checked_number("loudness_rate", loudness_rate, -50, 100),
     }
     emotion = (emotion or "").strip()
     if emotion:
         audio_params["emotion"] = emotion
-        audio_params["emotion_scale"] = int(emotion_scale)
+        audio_params["emotion_scale"] = checked_number("emotion_scale", emotion_scale, 1, 5)
     if enable_subtitle:
         # 2.0 voices return subtitles; 1.0 voices return word timestamps.
         timestamps_key = "enable_subtitle" if model.endswith("-2.0") else "enable_timestamp"
@@ -853,7 +881,7 @@ def build_tts_request(
 
     additions = {}
     if pitch:
-        additions["post_process"] = {"pitch": int(pitch)}
+        additions["post_process"] = {"pitch": checked_number("pitch", pitch, -12, 12)}
     context_text = (context_text or "").strip()
     if context_text:
         if model != SEED_TTS_2_UI_MODEL:
@@ -862,7 +890,7 @@ def build_tts_request(
     if explicit_language and explicit_language != "auto":
         additions["explicit_language"] = explicit_language
     if silence_duration:
-        additions["silence_duration"] = int(silence_duration)
+        additions["silence_duration"] = checked_number("silence_duration", silence_duration, 0, 30000)
     if filter_markdown or read_latex:
         # disable_markdown_filter=true turns markdown filtering ON (API naming);
         # LaTeX reading requires it.
@@ -877,8 +905,9 @@ def build_tts_request(
         additions["disable_emoji_filter"] = True
     if read_parentheses:
         additions["max_length_to_filter_parenthesis"] = 0
-    if abs(float(unsupported_char_ratio) - SEED_TTS_DEFAULT_UNSUPPORTED_CHAR_RATIO) > 1e-6:
-        additions["unsupported_char_ratio_thresh"] = round(float(unsupported_char_ratio), 3)
+    ratio = checked_number("unsupported_char_ratio", unsupported_char_ratio, 0.0, 1.0, integer=False)
+    if abs(ratio - SEED_TTS_DEFAULT_UNSUPPORTED_CHAR_RATIO) > 1e-6:
+        additions["unsupported_char_ratio_thresh"] = round(ratio, 3)
     if use_cache:
         additions["cache_config"] = {"text_type": 1, "use_cache": True}
     if tone_fidelity:
@@ -904,7 +933,7 @@ def parse_tts_stream(operation, response):
     for item in iter_json_objects(response.text()):
         check_code(operation, response, item.get("code"), item.get("message"))
         data = item.get("data")
-        if isinstance(data, str) and data:
+        if data not in (None, ""):
             chunks.append(b64decode_audio(data))
         for key in ("sentence", "subtitle"):
             value = item.get(key)
@@ -1125,12 +1154,10 @@ class BytePlusSeedTTS(comfy_io.ComfyNode):
 
 
 def _word_list(text):
-    words = []
-    for line in (text or "").replace(",", "\n").splitlines():
-        word = line.strip()
-        if word and word not in words:
-            words.append(word)
-    return words
+    if not text:
+        return []
+    words = map(str.strip, text.replace(",", "\n").splitlines())
+    return list(dict.fromkeys(filter(None, words)))
 
 
 def _context_entry(line):
@@ -1142,9 +1169,11 @@ def _context_entry(line):
 
 
 def _asr_context(hotwords="", context_text="", context_image_url=""):
-    """corpus.context JSON string: hotwords plus dialogue/scene context (text lines, one image)."""
+    """Parse hotwords and dialogue once. Connected image URLs arrive after validation."""
     context = {}
     words = _word_list(hotwords)
+    if len(words) > 5000:
+        raise BytePlusException(get_text("asr_hotwords_limit"))
     if words:
         context["hotwords"] = [{"word": w} for w in words]
     data = [_context_entry(line) for line in (context_text or "").splitlines() if line.strip()]
@@ -1153,17 +1182,22 @@ def _asr_context(hotwords="", context_text="", context_image_url=""):
     if data:
         context["context_type"] = "dialog_ctx"
         context["context_data"] = data
-    return json.dumps(context, ensure_ascii=False) if context else None
+    return context
+
+
+def _attach_asr_context(request, context):
+    if context:
+        request["corpus"] = {"context": json.dumps(context, ensure_ascii=False)}
 
 
 def _sensitive_words_filter(system_filter=False, remove_words="", mask_words="", wrap_marks=False):
     config = {}
     if system_filter:
         config["system_reserved_filter"] = True
-    if _word_list(remove_words):
-        config["filter_with_empty"] = _word_list(remove_words)
-    if _word_list(mask_words):
-        config["filter_with_signed"] = _word_list(mask_words)
+    if removed := _word_list(remove_words):
+        config["filter_with_empty"] = removed
+    if masked := _word_list(mask_words):
+        config["filter_with_signed"] = masked
     if config and wrap_marks:
         config["wrap_with_marks"] = True
     return json.dumps(config, ensure_ascii=False) if config else None
@@ -1193,11 +1227,7 @@ def _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channe
         if mode != "fast":
             raise BytePlusException(get_text("asr_standard_needs_url", model=model))
         channels = asr_channel_count(audio, enable_channel_split)
-        wav = audio_to_wav_bytes(audio, sample_rate=SEED_ASR_SAMPLE_RATE, mono=channels == 1)
-        if len(wav) > SEED_ASR_FAST_MAX_BYTES:
-            raise BytePlusException(
-                get_text("asr_audio_too_large", size_mb=_size_mb(len(wav)), max_mb=_size_mb(SEED_ASR_FAST_MAX_BYTES))
-            )
+        wav = _limited_wav(audio, SEED_ASR_SAMPLE_RATE, channels == 1, SEED_ASR_FAST_MAX_BYTES, "asr_audio_too_large")
         return {
             "data": base64.b64encode(wav).decode("utf-8"),
             "format": "wav",
@@ -1215,6 +1245,46 @@ def _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channe
     if enable_channel_split:
         audio_config["channel"] = 2
     return audio_config
+
+
+def _validate_asr_inputs(
+    model,
+    audio,
+    *,
+    audio_url="",
+    language="auto",
+    enable_auto_lang=False,
+    enable_lid=False,
+    end_window_size=0,
+    hotwords="",
+    context_text="",
+    context_image_url="",
+    context_image=None,
+    **_,
+):
+    """Check the same input rules before uploading media and when building a URL-only request."""
+    mode, resource_id = SEED_ASR_MODELS[model]
+    audio_url = _validated_url(audio_url, "audio_url")
+    context_image_url = _validated_url(context_image_url, "context_image_url")
+    if audio is None and not audio_url:
+        raise BytePlusException(get_text("asr_no_input"))
+    if audio is not None and audio_url:
+        raise BytePlusException(get_text("asr_both_inputs"))
+    if enable_lid and mode == "fast":
+        raise BytePlusException(get_text("asr_lid_standard_only"))
+    if mode == "fast" and language in SEED_ASR_STANDARD_ONLY_LANGUAGES:
+        raise BytePlusException(get_text("asr_language_standard_only", language=language))
+    if context_image is not None and context_image_url:
+        raise BytePlusException(get_text("asr_context_image_conflict"))
+    if (context_image is not None or context_image_url) and resource_id == "volc.bigasr.auc":
+        raise BytePlusException(get_text("asr_context_image_2_only"))
+    end_window_size = checked_number("end_window_size", 0 if end_window_size is None else end_window_size, 0, 5000)
+    if 0 < end_window_size < 300:
+        raise BytePlusException(get_text("asr_end_window_out_of_range"))
+    context = _asr_context(hotwords, context_text, context_image_url)
+    if (context or context_image is not None) and (language not in SEED_ASR_CONTEXT_LANGUAGES or enable_auto_lang):
+        raise BytePlusException(get_text("asr_context_language"))
+    return audio_url, end_window_size, context
 
 
 def build_asr_request(
@@ -1244,25 +1314,18 @@ def build_asr_request(
     """(mode, extra headers, body) for Seed Speech ASR. URL-only options take URLs here;
     the node uploads connected media first."""
     mode, resource_id = SEED_ASR_MODELS[model]
-    audio_url = _validated_url(audio_url, "audio_url")
-    context_image_url = _validated_url(context_image_url, "context_image_url")
-    if audio is None and not audio_url:
-        raise BytePlusException(get_text("asr_no_input"))
-    if audio is not None and audio_url:
-        raise BytePlusException(get_text("asr_both_inputs"))
-    if enable_lid and mode == "fast":
-        raise BytePlusException(get_text("asr_lid_standard_only"))
-    if mode == "fast" and language in SEED_ASR_STANDARD_ONLY_LANGUAGES:
-        raise BytePlusException(get_text("asr_language_standard_only", language=language))
-    if context_image_url and resource_id == "volc.bigasr.auc":
-        raise BytePlusException(get_text("asr_context_image_2_only"))
-    end_window_size = int(end_window_size or 0)
-    if end_window_size and not 300 <= end_window_size <= 5000:
-        raise BytePlusException(get_text("asr_end_window_out_of_range"))
-    context = _asr_context(hotwords, context_text, context_image_url)
-    if context and (language not in SEED_ASR_CONTEXT_LANGUAGES or enable_auto_lang):
-        raise BytePlusException(get_text("asr_context_language"))
-
+    audio_url, end_window_size, context = _validate_asr_inputs(
+        model,
+        audio,
+        audio_url=audio_url,
+        language=language,
+        enable_auto_lang=enable_auto_lang,
+        enable_lid=enable_lid,
+        end_window_size=end_window_size,
+        hotwords=hotwords,
+        context_text=context_text,
+        context_image_url=context_image_url,
+    )
     audio_config = _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channel_split)
     if language and language != "auto":
         audio_config["language"] = language
@@ -1290,8 +1353,7 @@ def build_asr_request(
     sensitive = _sensitive_words_filter(filter_system_sensitive_words, remove_words, mask_words, wrap_sensitive_words)
     if sensitive:
         request["sensitive_words_filter"] = sensitive
-    if context:
-        request["corpus"] = {"context": context}
+    _attach_asr_context(request, context)
 
     headers = {"X-Api-Resource-Id": resource_id, "X-Api-Sequence": "-1"}
     body = {"user": {"uid": USER_ID}, "audio": audio_config, "request": request}
@@ -1302,8 +1364,7 @@ def asr_channel_count(audio, enable_channel_split):
     """1, or 2 when channel split is on (then the audio must be stereo)."""
     if not enable_channel_split:
         return 1
-    channels = int(audio_waveform(audio)[0].shape[0])
-    if channels != 2:
+    if audio_channels(audio) != 2:
         raise BytePlusException(get_text("asr_channel_split_needs_stereo"))
     return 2
 
@@ -1323,19 +1384,15 @@ def _asr_outputs(operation, result_body, with_labels):
     utterances = result.get("utterances") or []
     segments = subtitle_segments(utterances)
     duration_ms = (
-        _first_dict(result_body.get("audio_info")).get("duration")
-        or _first_dict(result.get("additions")).get("duration")
+        reported_duration(_first_dict(result_body.get("audio_info")).get("duration"))
+        or reported_duration(_first_dict(result.get("additions")).get("duration"))
         or 0
     )
-    try:
-        duration = float(duration_ms) / 1000.0
-    except (TypeError, ValueError):
-        duration = 0.0
     return comfy_io.NodeOutput(
         str(result.get("text") or ""),
         json.dumps(utterances, ensure_ascii=False),
         build_srt(segments, with_speaker=with_labels),
-        duration,
+        duration_ms / 1000.0,
     )
 
 
@@ -1503,11 +1560,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
     @with_client("speech_client", get_speech_client)
     async def execute(cls, speech_client, model, audio=None, context_image=None, **options) -> comfy_io.NodeOutput:
         mode = SEED_ASR_MODELS[model][0]
-        audio, uploaded_audio = await _upload_asr_media(cls, model, mode, audio, context_image, options)
-        await _detect_asr_url_format(mode, audio, options)
-        mode, headers, body = await asyncio.to_thread(build_asr_request, model, audio, **options)
-        if uploaded_audio:
-            body["audio"].update({"codec": "raw", "rate": SEED_ASR_SAMPLE_RATE, "bits": 16})
+        headers, body = await _prepare_asr_request(cls, model, mode, audio, context_image, options)
         labels = bool(options.get("enable_speaker_info") or options.get("enable_channel_split"))
         operation = "ASR"
         if mode == "fast":
@@ -1527,30 +1580,42 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
         return await _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
 
 
-async def _upload_asr_media(cls, model, mode, audio, context_image, options):
-    """
-    Standard ASR takes URLs only: connected audio and the context image go
-    through Comfy.org storage. Fills options; returns (audio still to send
-    inline, whether the audio was uploaded).
-    """
-    uploaded_audio = False
-    if audio is not None and mode != "fast":
-        if (options.get("audio_url") or "").strip():
-            raise BytePlusException(get_text("asr_both_inputs"))
+async def _prepare_asr_request(cls, model, mode, audio, context_image, options):
+    """Finish local validation and encoding before sharing connected media with Comfy.org."""
+    upload_audio = audio is not None and mode != "fast"
+    context = {}
+    if upload_audio or context_image is not None:
+        _, _, context = _validate_asr_inputs(model, audio, context_image=context_image, **options)
+        # Attach this validated context only once, after any upload has succeeded.
+        for field in ("hotwords", "context_text", "context_image_url"):
+            options.pop(field, None)
+    jpeg = await asyncio.to_thread(context_image_jpeg, context_image) if context_image is not None else None
+    if upload_audio:
         channels = asr_channel_count(audio, options.get("enable_channel_split"))
-        wav = await asyncio.to_thread(audio_to_wav_bytes, audio, sample_rate=SEED_ASR_SAMPLE_RATE, mono=channels == 1)
+        wav = await asyncio.to_thread(
+            _limited_wav,
+            audio,
+            SEED_ASR_SAMPLE_RATE,
+            channels == 1,
+            SEED_ASR_STANDARD_MAX_BYTES,
+            "asr_standard_too_large",
+        )
         options["audio_url"] = await upload_to_comfy_storage(cls, "audio", wav, "asr.wav", "audio/wav")
         options["audio_format"] = "wav"
         audio = None
-        uploaded_audio = True
-    if context_image is not None:
-        if (options.get("context_image_url") or "").strip():
-            raise BytePlusException(get_text("asr_context_image_conflict"))
-        if SEED_ASR_MODELS[model][1] == "volc.bigasr.auc":
-            raise BytePlusException(get_text("asr_context_image_2_only"))
-        jpeg = await asyncio.to_thread(context_image_jpeg, context_image)
-        options["context_image_url"] = await upload_to_comfy_storage(cls, "image", jpeg, "context.jpg", "image/jpeg")
-    return audio, uploaded_audio
+    await _detect_asr_url_format(mode, audio, options)
+    _, headers, body = await asyncio.to_thread(build_asr_request, model, audio, **options)
+    if upload_audio:
+        body["audio"].update({"codec": "raw", "rate": SEED_ASR_SAMPLE_RATE, "bits": 16})
+    if jpeg is not None:
+        url = await upload_to_comfy_storage(cls, "image", jpeg, "context.jpg", "image/jpeg")
+        url = _validated_url(url, "context_image_url")
+        if not url:
+            raise BytePlusException(get_text("speech_bad_url", field="context_image_url"))
+        context["context_type"] = "dialog_ctx"
+        context.setdefault("context_data", []).append({"image_url": url})
+    _attach_asr_context(body["request"], context)
+    return headers, body
 
 
 async def _detect_asr_url_format(mode, audio, options):
@@ -1593,6 +1658,29 @@ async def _wait_for_asr_task(speech_client, headers, task_id, operation, labels)
 # Voice cloning (Voice Replication 2.0)
 
 
+def _voice_result(operation, response, ids):
+    result = response.json()
+    if not isinstance(result, dict) or ("code" in result and _as_int(result["code"]) is None):
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+    if result.get("error"):
+        raise speech_error(operation, response)
+    check_code(operation, response, result.get("code"), result.get("message"))
+
+    # A custom voice may also have a provider-assigned slot. Prefer its explicit custom ID.
+    def matches(entry, *, slot=None):
+        if "custom_speaker_id" in ids and entry.get("custom_speaker_id") not in (None, ""):
+            return entry["custom_speaker_id"] == ids["custom_speaker_id"]
+        return entry.get("speaker_id") in (None, "", slot, *ids.values())
+
+    models = result.get("speaker_status")
+    if not matches(result) or (
+        isinstance(models, list)
+        and any(not matches(item, slot=result.get("speaker_id")) for item in models if isinstance(item, dict))
+    ):
+        raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+    return result
+
+
 def _voice_ids(speaker_id):
     """Request IDs: voice slot (S_...) as speaker_id, or a postpaid custom voice ID."""
     speaker = (speaker_id or "").strip()
@@ -1610,15 +1698,7 @@ def build_voice_clone_request(
 ):
     """(voice ID, clone body, status-query body) for voice_clone / get_voice."""
     speaker, ids = _voice_ids(speaker_id)
-    wav = audio_to_wav_bytes(audio)
-    if len(wav) > SEED_VOICE_CLONE_MAX_BYTES:
-        wav = audio_to_wav_bytes(audio, sample_rate=24000, mono=True)
-    if len(wav) > SEED_VOICE_CLONE_MAX_BYTES:
-        raise BytePlusException(
-            get_text(
-                "voice_clone_audio_too_large", size_mb=_size_mb(len(wav)), max_mb=_size_mb(SEED_VOICE_CLONE_MAX_BYTES)
-            )
-        )
+    wav = _reference_wav(audio, SEED_VOICE_CLONE_MAX_BYTES, 24000, "voice_clone_audio_too_large")
     body = {
         **ids,
         "audio": {"data": base64.b64encode(wav).decode("utf-8"), "format": "wav"},
@@ -1640,13 +1720,27 @@ def build_voice_clone_request(
     return speaker, body, ids
 
 
-def _voice_demo_url(result):
-    if result.get("demo_audio"):
-        return result["demo_audio"]
-    for item in result.get("speaker_status") or []:
-        if isinstance(item, dict) and item.get("demo_audio"):
-            return item["demo_audio"]
-    return ""
+def _voice_outputs(result, ids):
+    """Keep signed demos and arbitrary provider echoes out of saved workflow metadata."""
+    numeric = ("code", "status", "available_training_times", "create_time", "language", "model_type")
+
+    def metadata(entry):
+        fields = {key: entry[key] for key in numeric if type(entry.get(key)) is int}
+        for key in ("speaker_id", "custom_speaker_id"):
+            if entry.get(key) in ids.values():
+                fields[key] = entry[key]
+        message = entry.get("message")
+        if isinstance(message, str) and message.lower() in ("", "ok", "success"):
+            fields["message"] = message
+        return fields
+
+    status = metadata(result)
+    demo = result.get("demo_audio")
+    if isinstance(result.get("speaker_status"), list):
+        models = [item for item in result["speaker_status"] if isinstance(item, dict)]
+        status["speaker_status"] = [metadata(item) for item in models]
+        demo = demo or next((item["demo_audio"] for item in models if item.get("demo_audio")), None)
+    return _validated_url(demo, "demo_audio"), json.dumps(status, ensure_ascii=False)
 
 
 def _silence(seconds=0.5, sample_rate=24000):
@@ -1669,8 +1763,8 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
                     "speaker_id",
                     default="",
                     tooltip=(
-                        "Voice slot ID (S_...) bought in the Seed Speech console, or your own postpaid custom "
-                        "voice ID. Each slot can be trained 15 times; every run with changed inputs trains again."
+                        "Enter a purchased voice slot (S_...) or a postpaid custom ID. The first regular TTS call "
+                        "charges for a postpaid slot and permanently locks its voice. Preview demo_audio alone first."
                     ),
                 ),
                 comfy_io.Combo.Input(
@@ -1720,6 +1814,11 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
         demo_text="",
         disable_volume_normalization=False,
     ) -> comfy_io.NodeOutput:
+        # The speaker ID is logged, returned and sometimes created as a new remote ID.
+        if speaker_id and (
+            safe_diagnostic(speaker_id) != speaker_id or (speech_client.api_key and speech_client.api_key in speaker_id)
+        ):
+            raise BytePlusException(get_text("voice_clone_custom_id_invalid", value="[redacted]"))
         speaker, body, ids = await asyncio.to_thread(
             build_voice_clone_request,
             speaker_id,
@@ -1731,12 +1830,19 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
         )
         operation = "Voice clone"
         response = await speech_post(speech_client, SEED_VOICE_CLONE_PATH, body, operation=operation)
-        result = response.json() or {}
-        check_code(operation, response, result.get("code"), result.get("message"))
+        result = _voice_result(operation, response, ids)
         log_msg("voice_clone_started", speaker=speaker)
+        retry_seconds = SEED_VOICE_CUSTOM_RETRY_SECONDS if "custom_speaker_id" in ids else SEED_VOICE_POLL_SECONDS
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + SEED_VOICE_TRAINING_TIMEOUT_SECONDS
         waited = 0
-        while result.get("status") not in SEED_VOICE_READY_STATUSES:
-            status = result.get("status")
+        while True:
+            # A submission can acknowledge the request without a status. A poll must report one.
+            status = result.get("status", 1 if not waited else None)
+            if type(status) is not int:
+                raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+            if status in SEED_VOICE_READY_STATUSES:
+                break
             if status == SEED_VOICE_FAILED_STATUS:
                 raise BytePlusException(
                     get_text(
@@ -1747,27 +1853,36 @@ class BytePlusSeedVoiceClone(comfy_io.ComfyNode):
                 )
             if status == SEED_VOICE_NOT_FOUND_STATUS and waited:
                 raise BytePlusException(get_text("voice_clone_not_found", speaker=speaker))
-            if waited >= SEED_VOICE_TRAINING_TIMEOUT_SECONDS:
+            if status not in (SEED_VOICE_NOT_FOUND_STATUS, 1):
+                raise BytePlusException(get_text("speech_unexpected_response", operation=operation))
+            try:
+                if waited >= SEED_VOICE_TRAINING_TIMEOUT_SECONDS or clock() >= deadline:
+                    raise asyncio.TimeoutError
+                await sleep_interruptible(min(SEED_VOICE_POLL_SECONDS, deadline - clock()))
+                # Count network delays and transient retries against the same training deadline.
+                response = await asyncio.wait_for(
+                    speech_poll(
+                        speech_client, SEED_VOICE_STATUS_PATH, ids, operation=operation, poll_seconds=retry_seconds
+                    ),
+                    timeout=deadline - clock(),
+                )
+            except asyncio.TimeoutError:
                 raise BytePlusException(
                     get_text("voice_clone_timeout", speaker=speaker, seconds=SEED_VOICE_TRAINING_TIMEOUT_SECONDS)
-                )
-            await sleep_interruptible(SEED_VOICE_POLL_SECONDS)
+                ) from None
             waited += max(SEED_VOICE_POLL_SECONDS, 1)
-            response = await speech_poll(
-                speech_client, SEED_VOICE_STATUS_PATH, ids, operation=operation, poll_seconds=SEED_VOICE_POLL_SECONDS
-            )
-            result = response.json() or {}
-            check_code(operation, response, result.get("code"), result.get("message"))
-        log_msg("voice_clone_ready", speaker=speaker, status=result.get("status"))
+            result = _voice_result(operation, response, ids)
+        log_msg("voice_clone_ready", speaker=speaker, status=status)
 
-        demo_url = _voice_demo_url(result)
+        demo_url, status_json = _voice_outputs(result, ids)
         if demo_url:
+            if speech_client.api_key and speech_client.api_key in demo_url:
+                raise BytePlusException(get_text("speech_bad_url", field="demo_audio"))
             demo = await asyncio.to_thread(decode_audio_bytes, await download_bytes(demo_url, operation))
         else:
             log_msg("voice_clone_no_demo", speaker=speaker)
             demo = _silence()
-        status_json = {k: v for k, v in result.items() if k != "demo_audio"}
-        return comfy_io.NodeOutput(speaker, demo, json.dumps(status_json, ensure_ascii=False))
+        return comfy_io.NodeOutput(speaker, demo, status_json)
 
 
 NODES = [BytePlusSeedAudio, BytePlusSeedTTS, BytePlusSeedASR, BytePlusSeedVoiceClone]

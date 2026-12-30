@@ -28,7 +28,7 @@ With `generation_count` above 1, the console also shows a summary of how many ta
 
 ## Find a task that kept running
 
-Add [Video Query Tasks](../../nodes/video-query-tasks/) and filter by status, model or task ID. It lists your recent video tasks as JSON, including tasks of retired Seedance models. ModelArk keeps tasks for 7 days. Use it to find the task ID again and see whether the task has succeeded.
+Add [Video Query Tasks](../../nodes/video-query-tasks/) and filter by status, model or task ID. It lists your recent video tasks as JSON, including tasks of retired Seedance models. Use the list to recover the task ID and check whether the task succeeded. New draft IDs are valid for [14 days](../draft-mode/#task-id-validity). Other Seedance video task IDs are valid for 7 days.
 
 ## Long waits
 
@@ -37,8 +37,14 @@ Waiting itself is free. The node has no time limit. After 20 minutes, it reminds
 The node shows queued and running status text while it waits. If polling fails repeatedly, or BytePlus says the key is wrong or the task is unknown or expired, the wait ends with the task ID in the message instead of waiting forever.
 
 <Aside type="tip">
-Do not want ComfyUI to wait? Use the `non_blocking` option: it submits the tasks and returns at once, and you run the node again to collect the videos. The tasks keep running and are billed. Built-in non-blocking recovery requires a single-user ComfyUI server bound to loopback. On a shared server, keep non_blocking off.
+On a single-user ComfyUI server bound to loopback, turn on `non_blocking` to submit a video and collect it on a later run. Keep the task IDs in `response`. Remote work continues and can incur charges. On a shared server, keep this option off.
 </Aside>
+
+### Collecting a result after a download fails
+
+In source builds after v0.18.2, requeue the same node with the same inputs, server process, browser session, key and region. A stopped or incomplete download keeps the pending IDs. The node checks connected video content before uploading it again. If it cannot verify the clip, use [Video Query Tasks](../../nodes/video-query-tasks/) to inspect the saved IDs.
+
+Changing the video, its trim, the prompt or a URL can start a new paid task. Changing the seed alone still collects the pending task. Once all results have been delivered, another run starts a new generation. After a server restart or browser reconnect, check your task IDs before queuing more work.
 
 ## OmniHuman avatars
 

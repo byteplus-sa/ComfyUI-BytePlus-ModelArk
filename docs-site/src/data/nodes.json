@@ -1265,18 +1265,93 @@
     "type": "choice with options",
     "required": true,
     "advanced": false,
-    "tooltip": "Seedance 2.6 supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
+    "tooltip": "Seedance 2.6 (default) supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
     "options": [
+     "Seedance 2.6",
      "Seedance 2.5",
      "Seedance 2.5 Draft",
      "Seedance 2.5 Flash",
-     "Seedance 2.6",
      "Seedance 2.6 Flash",
      "Seedance 2.0",
      "Seedance 2.0 Fast",
      "Seedance 2.0 Mini"
     ],
     "variants": [
+     {
+      "key": "Seedance 2.6",
+      "inputs": [
+       {
+        "name": "prompt",
+        "type": "text",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
+        "default": "",
+        "multiline": true
+       },
+       {
+        "name": "resolution",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Resolution of the output video.",
+        "default": "720p",
+        "options": [
+         "720p",
+         "1080p",
+         "4k"
+        ]
+       },
+       {
+        "name": "ratio",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Aspect ratio of the output video.",
+        "default": "16:9",
+        "options": [
+         "16:9",
+         "4:3",
+         "1:1",
+         "3:4",
+         "9:16",
+         "21:9",
+         "adaptive"
+        ]
+       },
+       {
+        "name": "duration",
+        "type": "integer",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Duration of the output video in seconds (4-30).",
+        "default": 5,
+        "min": 4,
+        "max": 30,
+        "step": 1
+       },
+       {
+        "name": "generate_audio",
+        "type": "on/off",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Enable audio generation for the output video.",
+        "default": true
+       },
+       {
+        "name": "output_format",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Container format of the output video.",
+        "default": "mp4",
+        "options": [
+         "mp4",
+         "mov"
+        ]
+       }
+      ]
+     },
      {
       "key": "Seedance 2.5",
       "inputs": [
@@ -1448,81 +1523,6 @@
         "options": [
          "480p",
          "720p"
-        ]
-       },
-       {
-        "name": "ratio",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Aspect ratio of the output video.",
-        "default": "16:9",
-        "options": [
-         "16:9",
-         "4:3",
-         "1:1",
-         "3:4",
-         "9:16",
-         "21:9",
-         "adaptive"
-        ]
-       },
-       {
-        "name": "duration",
-        "type": "integer",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Duration of the output video in seconds (4-30).",
-        "default": 5,
-        "min": 4,
-        "max": 30,
-        "step": 1
-       },
-       {
-        "name": "generate_audio",
-        "type": "on/off",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Enable audio generation for the output video.",
-        "default": true
-       },
-       {
-        "name": "output_format",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Container format of the output video.",
-        "default": "mp4",
-        "options": [
-         "mp4",
-         "mov"
-        ]
-       }
-      ]
-     },
-     {
-      "key": "Seedance 2.6",
-      "inputs": [
-       {
-        "name": "prompt",
-        "type": "text",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
-        "default": "",
-        "multiline": true
-       },
-       {
-        "name": "resolution",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Resolution of the output video.",
-        "default": "720p",
-        "options": [
-         "720p",
-         "1080p",
-         "4k"
         ]
        },
        {
@@ -1925,18 +1925,76 @@
     "type": "choice with options",
     "required": true,
     "advanced": false,
-    "tooltip": "Seedance 2.6 supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
+    "tooltip": "Seedance 2.6 (default) supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
     "options": [
+     "Seedance 2.6",
      "Seedance 2.5",
      "Seedance 2.5 Draft",
      "Seedance 2.5 Flash",
-     "Seedance 2.6",
      "Seedance 2.6 Flash",
      "Seedance 2.0",
      "Seedance 2.0 Fast",
      "Seedance 2.0 Mini"
     ],
     "variants": [
+     {
+      "key": "Seedance 2.6",
+      "inputs": [
+       {
+        "name": "prompt",
+        "type": "text",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
+        "default": "",
+        "multiline": true
+       },
+       {
+        "name": "resolution",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Resolution of the output video.",
+        "default": "720p",
+        "options": [
+         "720p",
+         "1080p",
+         "4k"
+        ]
+       },
+       {
+        "name": "duration",
+        "type": "integer",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Duration of the output video in seconds (4-30).",
+        "default": 5,
+        "min": 4,
+        "max": 30,
+        "step": 1
+       },
+       {
+        "name": "generate_audio",
+        "type": "on/off",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Enable audio generation for the output video.",
+        "default": true
+       },
+       {
+        "name": "output_format",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Container format of the output video.",
+        "default": "mp4",
+        "options": [
+         "mp4",
+         "mov"
+        ]
+       }
+      ]
+     },
      {
       "key": "Seedance 2.5",
       "inputs": [
@@ -2074,64 +2132,6 @@
         "options": [
          "480p",
          "720p"
-        ]
-       },
-       {
-        "name": "duration",
-        "type": "integer",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Duration of the output video in seconds (4-30).",
-        "default": 5,
-        "min": 4,
-        "max": 30,
-        "step": 1
-       },
-       {
-        "name": "generate_audio",
-        "type": "on/off",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Enable audio generation for the output video.",
-        "default": true
-       },
-       {
-        "name": "output_format",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Container format of the output video.",
-        "default": "mp4",
-        "options": [
-         "mp4",
-         "mov"
-        ]
-       }
-      ]
-     },
-     {
-      "key": "Seedance 2.6",
-      "inputs": [
-       {
-        "name": "prompt",
-        "type": "text",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
-        "default": "",
-        "multiline": true
-       },
-       {
-        "name": "resolution",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Resolution of the output video.",
-        "default": "720p",
-        "options": [
-         "720p",
-         "1080p",
-         "4k"
         ]
        },
        {
@@ -2478,6 +2478,14 @@
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
+   },
+   {
+    "name": "project_name",
+    "type": "text",
+    "required": false,
+    "advanced": true,
+    "tooltip": "ModelArk project used for asset ID lookups. Match the project in Asset Library. Blank uses default.",
+    "default": "default"
    }
   ],
   "outputs": [
@@ -2530,18 +2538,184 @@
     "type": "choice with options",
     "required": true,
     "advanced": false,
-    "tooltip": "Seedance 2.6 supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
+    "tooltip": "Seedance 2.6 (default) supports 720p, 1080p and 4K. Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. Seedance 2.5 offers 480p to 4K, and 2.5 Flash offers 480p and 720p. All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds.",
     "options": [
+     "Seedance 2.6",
      "Seedance 2.5",
      "Seedance 2.5 Draft",
      "Seedance 2.5 Flash",
-     "Seedance 2.6",
      "Seedance 2.6 Flash",
      "Seedance 2.0",
      "Seedance 2.0 Fast",
      "Seedance 2.0 Mini"
     ],
     "variants": [
+     {
+      "key": "Seedance 2.6",
+      "inputs": [
+       {
+        "name": "prompt",
+        "type": "text",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
+        "default": "",
+        "multiline": true
+       },
+       {
+        "name": "resolution",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Resolution of the output video.",
+        "default": "720p",
+        "options": [
+         "720p",
+         "1080p",
+         "4k"
+        ]
+       },
+       {
+        "name": "ratio",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Aspect ratio of the output video.",
+        "default": "adaptive",
+        "options": [
+         "16:9",
+         "4:3",
+         "1:1",
+         "3:4",
+         "9:16",
+         "21:9",
+         "adaptive"
+        ]
+       },
+       {
+        "name": "duration",
+        "type": "integer",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Duration of the output video in seconds (4-30). Ignored for auto and edit reference tasks.",
+        "default": 5,
+        "min": 4,
+        "max": 30,
+        "step": 1
+       },
+       {
+        "name": "generate_audio",
+        "type": "on/off",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Enable audio generation for the output video.",
+        "default": true
+       },
+       {
+        "name": "task_type",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "default": "auto",
+        "options": [
+         "auto",
+         "reference",
+         "edit",
+         "extend"
+        ]
+       },
+       {
+        "name": "output_format",
+        "type": "choice",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Container format of the output video.",
+        "default": "mp4",
+        "options": [
+         "mp4",
+         "mov"
+        ]
+       },
+       {
+        "name": "reference_assets",
+        "type": "group of inputs",
+        "required": true,
+        "advanced": false,
+        "tooltip": "Asset IDs (or asset://<asset_id>) from your private asset library, or https:// links to image, video or audio files. Including connected inputs, standard Seedance 2.6 and 2.5 take 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on either Flash model and 9, 3 and 3 on Seedance 2.0. Refer to a slot in the prompt as assetN (for example asset1); it is rewritten to the matching Image / Video / Audio label.",
+        "item_type": "text",
+        "slots": [
+         "asset_1",
+         "asset_2",
+         "asset_3",
+         "asset_4",
+         "asset_5",
+         "asset_6",
+         "asset_7",
+         "asset_8",
+         "asset_9",
+         "asset_10",
+         "asset_11",
+         "asset_12",
+         "asset_13",
+         "asset_14",
+         "asset_15",
+         "asset_16",
+         "asset_17",
+         "asset_18",
+         "asset_19",
+         "asset_20",
+         "asset_21",
+         "asset_22",
+         "asset_23",
+         "asset_24",
+         "asset_25",
+         "asset_26",
+         "asset_27",
+         "asset_28",
+         "asset_29",
+         "asset_30",
+         "asset_31",
+         "asset_32",
+         "asset_33",
+         "asset_34",
+         "asset_35",
+         "asset_36",
+         "asset_37",
+         "asset_38",
+         "asset_39",
+         "asset_40",
+         "asset_41",
+         "asset_42",
+         "asset_43",
+         "asset_44",
+         "asset_45",
+         "asset_46",
+         "asset_47",
+         "asset_48",
+         "asset_49",
+         "asset_50"
+        ],
+        "min": 0
+       },
+       {
+        "name": "auto_downscale",
+        "type": "on/off",
+        "required": false,
+        "advanced": false,
+        "tooltip": "Automatically downscale reference videos that exceed the model's pixel budget for the selected resolution. Aspect ratio is preserved; videos already within limits are untouched.",
+        "default": true
+       },
+       {
+        "name": "auto_upscale",
+        "type": "on/off",
+        "required": false,
+        "advanced": true,
+        "tooltip": "Automatically upscale reference videos that are below the model's minimum pixel count for the selected resolution. Aspect ratio is preserved; videos already meeting the minimum are untouched. Note: upscaling a low-resolution source does not add real detail and may produce lower-quality generations.",
+        "default": false
+       }
+      ]
+     },
      {
       "key": "Seedance 2.5",
       "inputs": [
@@ -2609,7 +2783,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -2773,7 +2947,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -2938,7 +3112,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -2987,172 +3161,6 @@
          "asset_18",
          "asset_19",
          "asset_20"
-        ],
-        "min": 0
-       },
-       {
-        "name": "auto_downscale",
-        "type": "on/off",
-        "required": false,
-        "advanced": false,
-        "tooltip": "Automatically downscale reference videos that exceed the model's pixel budget for the selected resolution. Aspect ratio is preserved; videos already within limits are untouched.",
-        "default": true
-       },
-       {
-        "name": "auto_upscale",
-        "type": "on/off",
-        "required": false,
-        "advanced": true,
-        "tooltip": "Automatically upscale reference videos that are below the model's minimum pixel count for the selected resolution. Aspect ratio is preserved; videos already meeting the minimum are untouched. Note: upscaling a low-resolution source does not add real detail and may produce lower-quality generations.",
-        "default": false
-       }
-      ]
-     },
-     {
-      "key": "Seedance 2.6",
-      "inputs": [
-       {
-        "name": "prompt",
-        "type": "text",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Text prompt for video generation. Put spoken lines in double quotes to steer the generated dialogue.",
-        "default": "",
-        "multiline": true
-       },
-       {
-        "name": "resolution",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Resolution of the output video.",
-        "default": "720p",
-        "options": [
-         "720p",
-         "1080p",
-         "4k"
-        ]
-       },
-       {
-        "name": "ratio",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Aspect ratio of the output video.",
-        "default": "adaptive",
-        "options": [
-         "16:9",
-         "4:3",
-         "1:1",
-         "3:4",
-         "9:16",
-         "21:9",
-         "adaptive"
-        ]
-       },
-       {
-        "name": "duration",
-        "type": "integer",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Duration of the output video in seconds (4-30). Ignored for auto and edit reference tasks.",
-        "default": 5,
-        "min": 4,
-        "max": 30,
-        "step": 1
-       },
-       {
-        "name": "generate_audio",
-        "type": "on/off",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Enable audio generation for the output video.",
-        "default": true
-       },
-       {
-        "name": "task_type",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
-        "default": "auto",
-        "options": [
-         "auto",
-         "reference",
-         "edit",
-         "extend"
-        ]
-       },
-       {
-        "name": "output_format",
-        "type": "choice",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Container format of the output video.",
-        "default": "mp4",
-        "options": [
-         "mp4",
-         "mov"
-        ]
-       },
-       {
-        "name": "reference_assets",
-        "type": "group of inputs",
-        "required": true,
-        "advanced": false,
-        "tooltip": "Asset IDs (or asset://<asset_id>) from your private asset library, or https:// links to image, video or audio files. Including connected inputs, standard Seedance 2.6 and 2.5 take 30 images, 10 videos and 10 audio clips. The node allows 10 images, 5 videos and 5 audio clips on either Flash model and 9, 3 and 3 on Seedance 2.0. Refer to a slot in the prompt as assetN (for example asset1); it is rewritten to the matching Image / Video / Audio label.",
-        "item_type": "text",
-        "slots": [
-         "asset_1",
-         "asset_2",
-         "asset_3",
-         "asset_4",
-         "asset_5",
-         "asset_6",
-         "asset_7",
-         "asset_8",
-         "asset_9",
-         "asset_10",
-         "asset_11",
-         "asset_12",
-         "asset_13",
-         "asset_14",
-         "asset_15",
-         "asset_16",
-         "asset_17",
-         "asset_18",
-         "asset_19",
-         "asset_20",
-         "asset_21",
-         "asset_22",
-         "asset_23",
-         "asset_24",
-         "asset_25",
-         "asset_26",
-         "asset_27",
-         "asset_28",
-         "asset_29",
-         "asset_30",
-         "asset_31",
-         "asset_32",
-         "asset_33",
-         "asset_34",
-         "asset_35",
-         "asset_36",
-         "asset_37",
-         "asset_38",
-         "asset_39",
-         "asset_40",
-         "asset_41",
-         "asset_42",
-         "asset_43",
-         "asset_44",
-         "asset_45",
-         "asset_46",
-         "asset_47",
-         "asset_48",
-         "asset_49",
-         "asset_50"
         ],
         "min": 0
        },
@@ -3240,7 +3248,7 @@
         "type": "choice",
         "required": true,
         "advanced": false,
-        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video (add, remove, replace); the output keeps the source clip's own length and aspect ratio, and the duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
+        "tooltip": "Choose auto, reference, edit or extend. The node checks the selection before upload. The service also checks whether the prompt matches the task. With auto, the model infers the task from the prompt and inputs; the ratio and duration widgets are ignored and the API receives adaptive ratio and automatic duration. reference: generate a new video guided by the reference images, videos, and audio with the ratio and duration you set. edit: change a connected reference video. The service determines the aspect ratio and duration from the source. The output frame count can differ. The duration and ratio widgets are ignored. extend: continue a connected reference video forward or backward; the prompt should say 'extend forward', 'extend backward', or 'continue', the aspect ratio follows the source clip, and the output contains only the newly generated segment of the duration you set, not the source clip.",
         "default": "auto",
         "options": [
          "auto",
@@ -3742,6 +3750,14 @@
     "advanced": true,
     "tooltip": "Submit the task and return at once; run the node again to collect the finished video.",
     "default": false
+   },
+   {
+    "name": "project_name",
+    "type": "text",
+    "required": false,
+    "advanced": true,
+    "tooltip": "ModelArk project used for asset ID lookups. Match the project in Asset Library. Blank uses default.",
+    "default": "default"
    }
   ],
   "outputs": [
@@ -3791,7 +3807,7 @@
     "type": "text",
     "required": true,
     "advanced": false,
-    "tooltip": "The draft_task_id output of a BytePlus Seedance 2.5 node run with Seedance 2.5 Draft, or pasted draft task IDs (one per line, or separated by commas). Set that node's seed control to fixed, otherwise the next run generates a new draft instead of reusing the one you reviewed. A draft can be rendered for 7 days after it was created.",
+    "tooltip": "The draft_task_id output of a BytePlus Seedance 2.5 node run with Seedance 2.5 Draft, or pasted draft task IDs (one per line, or separated by commas). Set that node's seed control to fixed, otherwise the next run generates a new draft instead of reusing the one you reviewed. Draft IDs created from October 28, 2026 at 10:00 UTC+8 are valid for 14 days. Earlier IDs are valid for 7 days.",
     "default": ""
    },
    {
@@ -5018,7 +5034,7 @@
         "type": "choice",
         "required": false,
         "advanced": true,
-        "tooltip": "",
+        "tooltip": "The service detects Chinese or English automatically. Saved choices cannot force a language.",
         "default": "auto",
         "options": [
          "auto",
@@ -5031,7 +5047,7 @@
         "type": "text",
         "required": false,
         "advanced": true,
-        "tooltip": "Public UTF-8 target-language SRT URL; skips translation. Each segment must be at most 15 seconds. Cannot combine with glossaries.",
+        "tooltip": "Public UTF-8 target-language SRT URL. Skips translation and subtitle output. Use segments up to 15 seconds and leave glossaries empty.",
         "default": ""
        },
        {
@@ -7455,7 +7471,7 @@
     "type": "text",
     "required": true,
     "advanced": false,
-    "tooltip": "Voice slot ID (S_...) bought in the Seed Speech console, or your own postpaid custom voice ID. Each slot can be trained 15 times; every run with changed inputs trains again.",
+    "tooltip": "Enter a purchased voice slot (S_...) or a postpaid custom ID. The first regular TTS call charges for a postpaid slot and permanently locks its voice. Preview demo_audio alone first.",
     "default": ""
    },
    {

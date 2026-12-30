@@ -16,11 +16,11 @@ import Shot from '../../../components/Shot.astro';
 
 Trains a voice on a clip of someone speaking and outputs its `speaker_id`. You then give that ID to [Seed Speech TTS](../seed-tts/) with the model `seed-icl-2.0`, or use it as a reference source in [Seed Audio 1.0](../seed-audio/).
 
-The node needs your separate Seed Speech API key (Singapore region only) and a voice slot from the Seed Speech console.
+Use your separate Seed Speech API key for Singapore. You can train a purchased voice slot or use your own postpaid custom voice ID.
 
 ## On the canvas
 
-<Shot src="nodes/seed-voice-clone.png" alt="The Seed Voice Clone node with an audio socket, an empty speaker_id, language en and the three outputs speaker_id, demo_audio and status_json" caption="Default settings. Connect the reference clip to audio and enter a voice slot ID." />
+<Shot src="nodes/seed-voice-clone.png" alt="The Seed Voice Clone node with an audio socket, an empty speaker_id, language en and the three outputs speaker_id, demo_audio and status_json" caption="Default settings. Connect the reference clip to audio and enter a voice slot ID or postpaid custom voice ID." />
 
 ## Inputs
 
@@ -29,7 +29,7 @@ The node needs your separate Seed Speech API key (Singapore region only) and a v
 ### Notes on inputs
 
 - **`speaker_id`:** a voice slot ID that starts with `S_`, bought in the Seed Speech console, or your own postpaid custom voice ID. A custom ID has 8 to 256 letters, digits, `-` or `_`, starts with a letter, does not end with `-` or `_`, and avoids the reserved prefixes and suffixes of Seed Speech.
-- **Reference clip:** connect 10 to 15 seconds of clear speech to `audio`, for example from **Load Audio**. The clip is sent as WAV, which must stay within 10 MB.
+- For the **reference clip**, connect 10 to 15 seconds of clear speech to `audio`, for example from **Load Audio**. If the WAV exceeds 10 MB, the node tries 24 kHz mono. Trim the clip if it still exceeds 10 MB.
 - **`language`:** the language spoken in the clip. Cloning across languages is not supported.
 - **`reference_text`:** optional. If you give the text that is read in the clip, training can fail when the audio differs too much from it.
 - **`demo_text`:** optional text of 4 to 80 characters for the demo clip, in the same language.
@@ -42,16 +42,16 @@ The node needs your separate Seed Speech API key (Singapore region only) and a v
 
 - `speaker_id` is the ID you entered for the voice. Pass it to `custom_speaker_id` of Seed Speech TTS.
 - `demo_audio` is the demo clip from the service. If the service returns none, the node outputs half a second of silence and logs a message.
-- `status_json` is the last status answer of the service as JSON, without its top-level `demo_audio` link.
+- `status_json` contains selected status fields, including the training status and remaining training attempts when available. The current source omits demo links, audio data and free-form messages. Check v0.18.2 output for nested demo links before sharing it.
 
 ## Limits and tips
 
-- Each voice slot can be trained 15 times. Every run with changed inputs trains again and uses one of them (see the tooltip of `speaker_id`).
-- The node starts the training, then checks its status every 2 seconds. It stops with an error after 600 seconds if the voice is still training.
+- A slot allows up to 15 training attempts. An activated postpaid voice cannot be retrained, even if an earlier result showed attempts remaining. Use its saved ID directly in TTS.
+- Training can return a ready voice immediately. Otherwise the node checks every 2 seconds for up to 600 seconds. After transient errors on a postpaid lookup, it spaces the five status attempts 20 seconds apart. A status retry never sends the training clip again.
 - The voice is ready when the status is 2 (success) or 4 (active).
-- The first TTS call with a new voice activates the slot and starts its billing.
+- To preview a postpaid voice before committing to a slot, connect only `demo_audio` to **Preview Audio** and disconnect the TTS branch. The first regular TTS call [activates the slot and fixes the voice](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication). [Synthesis charges](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplicationbilling) may also apply.
 - Turn on `disable_volume_normalization` only if you want the loudness of the clip kept. According to its tooltip, this gives a closer match.
-- Interrupting a run stops the node's wait. The node sends no cancel request for training that has already started.
+- Training can continue after an interrupt or timeout. Check a custom ID with [get_voice](https://docs.byteplus.com/en/docs/byteplusvoice/voicereplication-v3-voice-status-query) or a purchased slot in the Seed Speech console before running the node again.
 
 ## Common errors
 

@@ -6,28 +6,14 @@ The request helpers Seed Speech and AI MediaKit share (nodes/http_requests.py).
 
 import asyncio
 import importlib
-import os
 import sys
 import types
 import unittest
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402
-    import comfy.cli_args  # noqa: E402
-
-    comfy.cli_args.args.cpu = True
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
     http_requests = importlib.import_module(f"{PACKAGE_NAME}.nodes.http_requests")
     speech_api = importlib.import_module(f"{PACKAGE_NAME}.nodes.speech_api")
     nodes_mediakit = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_mediakit")
@@ -35,13 +21,46 @@ if COMFY_ROOT:
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
 @requires_comfyui
 class AwaitRequestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preexisting_stop_blocks_speech_even_for_an_immediate_response(self):
+        import comfy.model_management as mm
+
+        client = types.SimpleNamespace(api_key="fake", base_url="https://speech.example")
+        self.addCleanup(mm.interrupt_current_processing, False)
+        mm.interrupt_current_processing()
+        with (
+            mock.patch.object(speech_api, "send_http_request", return_value=(200, {}, b"{}")) as send,
+            self.assertRaises(mm.InterruptProcessingException),
+        ):
+            await speech_api.speech_post(client, "/create", {}, operation="TTS")
+        send.assert_not_called()
+
+    async def test_stop_during_the_first_speech_send_blocks_queued_siblings(self):
+        import comfy.model_management as mm
+
+        client = types.SimpleNamespace(api_key="fake", base_url="https://speech.example")
+        self.addCleanup(mm.interrupt_current_processing, False)
+        shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
+        for count in (3, 5):
+            sends = []
+
+            async def stop_after_one(*args, sends=sends):
+                sends.append(1)
+                if len(sends) == 1:
+                    mm.interrupt_current_processing()
+                return 200, {}, b"{}"
+
+            with self.subTest(count=count), mock.patch.object(speech_api, "send_http_request", stop_after_one):
+                calls = [speech_api.speech_post(client, "/create", {}, operation="TTS") for _ in range(count)]
+                with self.assertRaises(mm.InterruptProcessingException):
+                    await shared.gather_cancelling(calls, return_exceptions=True)
+                self.assertEqual(len(sends), 1)
+                self.assertFalse(mm.processing_interrupted())
+
     async def test_returns_the_result(self):
         async def send():
             return "ok"
@@ -200,6 +219,31 @@ class ComfyUploadCacheTests(unittest.IsolatedAsyncioTestCase):
         await self.upload(b"abc", "asset-audio")
         self.assertEqual(len(self.uploads), 2)
 
+    async def test_each_cached_link_still_serves_its_own_media_after_subsequent_uploads(self):
+        # Comfy storage can sign the same object repeatedly. A different URL
+        # alone does not imply that the earlier link still serves the same bytes.
+        objects = {}
+
+        async def store(node, payload, filename, mime, wait_label=None):
+            objects[filename] = payload.getvalue()
+            return f"https://storage.example/{filename}?revision={len(objects)}"
+
+        async def upload(name, mime, data):
+            return await self.nodes_shared.upload_bytes_to_comfy_storage(
+                self.node, data, name, mime, cache_kind=mime, unavailable_key="", failed_key=""
+            )
+
+        with mock.patch.object(sys.modules["comfy_api_nodes.util"], "upload_file_to_comfyapi", store):
+            for name, mime in (("reference.mp4", "video/mp4"), ("asr.wav", "audio/wav"), ("image.png", "image/png")):
+                with self.subTest(name=name):
+                    first = await upload(name, mime, b"first")
+                    second = await upload(name, mime, b"second")
+                    self.assertEqual(await upload(name, mime, b"first"), first)
+                    for url, expected in ((first, b"first"), (second, b"second")):
+                        key = url.split("?")[0].rsplit("/", 1)[-1]
+                        self.assertTrue(key.endswith(name[name.index(".") :]))
+                        self.assertEqual(objects[key], expected)
+
     async def test_upload_is_never_reused_across_credentials_or_anonymous_calls(self):
         first = await self.upload(b"abc", "speech-audio")
         self.node.hidden.api_key_comfy_org = "other-fake-comfy-key"
@@ -255,6 +299,23 @@ class ScopedDiagnosticsTests(unittest.TestCase):
 
 @requires_comfyui
 class ServiceErrorTextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_speech_log_id_keeps_trace_ids_but_never_echoes_the_key(self):
+        client = speech_api.SeedSpeechClient("test-secret")
+        for header in ("trace_123", client.api_key, f"trace_{client.api_key}_1"):
+            for status in (200, 403):
+                with self.subTest(header=header, status=status):
+                    response = speech_api.SpeechResponse(status, {"X-Tt-Logid": header}, b"{}")
+                    with mock.patch.object(speech_api, "_send", return_value=response):
+                        if status == 200:
+                            reply = await speech_api.speech_post(client, "/p", {}, operation="ASR")
+                            detail = str(speech_api.speech_error("ASR", reply, code=45000001))
+                        else:
+                            with self.assertRaises(http_requests.RetryableRequestError) as ctx:
+                                await speech_api.speech_post(client, "/p", {}, operation="ASR")
+                            detail = str(ctx.exception)
+                    self.assertNotIn(client.api_key, detail)
+                    self.assertEqual("trace_123" in detail, header == "trace_123")
+
     async def test_speech_timeout_names_the_operation_and_is_retryable(self):
         async def slow(method, url, headers, body, timeout):
             raise asyncio.TimeoutError()

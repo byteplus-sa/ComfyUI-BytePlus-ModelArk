@@ -16,29 +16,15 @@ import os
 import stat
 import sys
 import tempfile
-import types
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
     from multidict import CIMultiDict
-
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
 
     credentials = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials")
     credentials_routes = importlib.import_module(f"{PACKAGE_NAME}.nodes.credentials_routes")
@@ -61,10 +47,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -580,8 +563,18 @@ class ClientTests(IsolatedCredentials):
         with self.assertRaisesRegex(BytePlusException, "BYTEPLUS_VOD_MEDIAKIT_API_KEY"):
             nodes_mediakit.get_mediakit_client()
         self.write_env("BYTEPLUS_SEED_SPEECH_API_KEY=speech-key\nBYTEPLUS_VOD_MEDIAKIT_API_KEY=mk-key\n")
-        self.assertEqual(nodes_speech.get_speech_client().api_key, "speech-key")
-        self.assertEqual(nodes_mediakit.get_mediakit_client().api_key, "mk-key")
+        for factory, key, url in (
+            (nodes_speech.get_speech_client, "speech-key", "https://voice.ap-southeast-1.bytepluses.com"),
+            (nodes_mediakit.get_mediakit_client, "mk-key", "https://mediakit.ap-southeast-1.bytepluses.com/api/v1"),
+        ):
+            with self.subTest(service=url):
+                client = factory()
+                self.assertEqual((client.api_key, client.base_url), (key, url))
+                self.assertNotIn(key, repr(client))
+        overrides = {"BYTEPLUS_SEED_SPEECH_API_KEY": "env-speech", "BYTEPLUS_VOD_MEDIAKIT_API_KEY": "env-mk"}
+        with mock.patch.dict(os.environ, overrides):
+            self.assertEqual(nodes_speech.get_speech_client().api_key, "env-speech")
+            self.assertEqual(nodes_mediakit.get_mediakit_client().api_key, "env-mk")
 
     def test_a_node_runs_with_the_saved_key(self):
         # Asset Library sends one ListAssets call; the fake library records which client it got.
@@ -636,12 +629,14 @@ class WithClientTests(unittest.TestCase):
         self.assertFalse(inspect.iscoroutinefunction(Node.sync))
         self.assertEqual(asyncio.run(Node.run(prompt="x")), ("saved-client", "x"))
         self.assertEqual(Node.sync(prompt="y"), ("saved-client", "y"))
-        self.assertEqual(calls, ["built"] * 2)
+        self.assertEqual(asyncio.run(Node.run(client=None)), ("saved-client", "p"))
+        self.assertEqual(Node.sync(client=None), ("saved-client", "p"))
+        self.assertEqual(calls, ["built"] * 4)
         # A client passed by keyword or position is used as is, and nothing is built.
         self.assertEqual(asyncio.run(Node.run(client="mine")), ("mine", "p"))
         self.assertEqual(asyncio.run(Node.run("mine", "z")), ("mine", "z"))
         self.assertEqual(Node.sync("mine"), ("mine", "p"))
-        self.assertEqual(calls, ["built"] * 2)
+        self.assertEqual(calls, ["built"] * 4)
 
     def test_a_missing_key_is_the_nodes_error(self):
         def factory():
@@ -883,6 +878,26 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 400)
         self.assertEqual(credentials.get_setting("BYTEPLUS_SEEDANCE_2_5_ENDPOINT"), "ep-existing")
 
+    async def test_concurrent_endpoint_saves_cannot_assign_one_route_to_two_models(self):
+        # Both requests enter the write step before either update reaches disk.
+        barrier = threading.Barrier(2, timeout=10)
+        write = credentials.update_env_file
+
+        def simultaneous(updates):
+            barrier.wait()
+            return write(updates)
+
+        with mock.patch.object(credentials, "update_env_file", simultaneous):
+            responses = await asyncio.gather(
+                *(
+                    self.save({"credential": "endpoint", "endpoint": key, "value": "ep-shared"})
+                    for key in ("seedance_2_0", "seedance_2_5")
+                )
+            )
+        self.assertCountEqual((status for status, _ in responses), [200, 400])
+        routes = [model_endpoints.request_model_id(model) for model in model_endpoints.ENDPOINT_MODELS.values()]
+        self.assertEqual(routes.count("ep-shared"), 1)
+
     async def test_endpoint_environment_conflict_and_duplicate(self):
         os.environ["BYTEPLUS_SEEDANCE_2_0_ENDPOINT"] = "ep-env"
         status, _ = await self.save({"credential": "endpoint", "endpoint": "seedance_2_0", "value": "ep-other"})
@@ -990,8 +1005,18 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(credentials.read_env_file()["BYTEPLUS_ACCESS_KEY"], "AK")
 
     async def test_a_new_or_removed_iam_pair_drops_the_old_session_token(self):
-        self.write_env("BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\nBYTEPLUS_SESSION_TOKEN=sts-token\n")
+        self.write_env(
+            "BYTEPLUS_ACCESS_KEY=AK\nBYTEPLUS_SECRET_KEY=SK\n"
+            "BYTEPLUS_SESSION_TOKEN=sts-token\nBYTEPLUS_API_KEY=old-key\n"
+        )
         self.assertEqual(credentials.get_asset_credentials()["session_token"], "sts-token")
+        with mock.patch.object(credentials_routes, "check_api_key", return_value=True):
+            status, _ = await self.save({"credential": "modelark", "value": "new-key"})
+        self.assertEqual(status, 200)
+        self.assertEqual(credentials.get_setting("BYTEPLUS_API_KEY"), "new-key")
+        self.assertEqual(
+            credentials.get_asset_credentials(), {"access_key": "AK", "secret_key": "SK", "session_token": "sts-token"}
+        )
         status, _ = await self.save({"credential": "iam", "access_key": "AK2", "secret_key": "SK2"})
         self.assertEqual(status, 200)
         self.assertEqual(
@@ -1050,6 +1075,64 @@ class RouteTests(IsolatedCredentials, unittest.IsolatedAsyncioTestCase):
     def test_register_without_a_server_is_harmless(self):
         with mock.patch.dict(sys.modules, {"server": None}):
             self.assertFalse(credentials_routes.register())
+
+    def test_replayed_prompts_recompute_only_private_query_fingerprints(self):
+        handlers = []
+        server = SimpleNamespace(routes=mock.Mock(), add_on_prompt_handler=handlers.append)
+        with mock.patch.dict(sys.modules, {"server": SimpleNamespace(PromptServer=SimpleNamespace(instance=server))}):
+            self.assertTrue(credentials_routes.register())
+        for kind in ("BytePlusVideoQueryTasks", "BytePlusAssetLibrary", "BytePlusProgressTest"):
+            with self.subTest(kind=kind):
+                query = {"class_type": kind, "inputs": {}}
+                other = {"class_type": "OtherNode", "is_changed": ["keep"]}
+                request = {"prompt": {"1": {**query, "is_changed": ["old"]}, "2": other}}
+                for handle in handlers:
+                    request = handle(request)
+                self.assertEqual(request["prompt"]["1"], query)
+                self.assertEqual(request["prompt"]["2"]["is_changed"], ["keep"])
+
+    def test_submitted_private_reads_bind_ownership_even_without_the_host_cache(self):
+        from comfy_execution.graph import DynamicPrompt
+
+        for node, supplied in (
+            (nodes_video.BytePlusVideoQueryTasks, {"model_version": "all"}),
+            (nodes_video.BytePlusVideoQueryTasks, {"model_version": ["2", 0]}),
+            (nodes_video.BytePlusProgressTest, {"test_model": "dreamina-seedance-2-5"}),
+            (nodes_assets.BytePlusAssetLibrary, {"group_type": "AIGC"}),
+        ):
+            with self.subTest(node=node.__name__, inputs=supplied):
+                query = {"class_type": node.__name__, "inputs": supplied, "is_changed": ["old"]}
+                request = {"prompt": {"1": query}}
+                with mock.patch.dict(os.environ, {credentials.MODELARK_KEY_ENV: "queued-key"}):
+                    credentials_routes._refresh_private_queries(request)
+                hidden = SimpleNamespace(unique_id="1", dynprompt=DynamicPrompt(request["prompt"]))
+                graph_node = SimpleNamespace(hidden=hidden)
+                client = nodes_shared.BytePlusClients(None, "later-key")
+                self.assertNotIn("old", json.dumps(query))
+                self.assertNotIn("queued-key", json.dumps(query, allow_nan=False))
+                with self.assertRaises(BytePlusException):
+                    nodes_shared.check_query_owner(graph_node, client, None, refresh_scope=("", ""))
+                client.api_key = "queued-key"
+                nodes_shared.check_query_owner(graph_node, client, None, refresh_scope=("", ""))
+
+    async def test_chunk_boundaries_cannot_change_the_body_limit_or_save_a_valid_prefix(self):
+        # Simulate a speech settings clear, without ever modifying a real file.
+        prefix = b'{"credential":"speech","clear":true}'
+        limit = credentials_routes.MAX_BODY_BYTES
+        for size in (limit - 1, limit, limit + 1):
+            data = prefix.ljust(size, b" ")
+            for offset in (1, len(prefix) - 1, len(prefix), 4095, 4096, 4097, size - 1):
+                with (
+                    self.subTest(size=size, offset=offset),
+                    mock.patch.object(credentials, "update_env_file", return_value="fixture") as write,
+                ):
+                    status, _ = await self.save(None, chunks=[data[:offset], data[offset:]])
+                    if size <= limit:
+                        self.assertEqual(status, 200)
+                        write.assert_called_once_with({credentials.CREDENTIAL_VARS["speech"]: ""})
+                    else:
+                        self.assertEqual(status, 413)
+                        write.assert_not_called()
 
 
 if __name__ == "__main__":

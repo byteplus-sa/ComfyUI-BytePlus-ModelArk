@@ -3,6 +3,9 @@ import traceback
 import logging
 from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
+
+from packaging.version import InvalidVersion, Version
+
 from .nodes.constants import MESSAGES
 
 _original_print_exception = traceback.print_exception
@@ -10,49 +13,29 @@ _original_format_exception = traceback.format_exception
 _original_logging_error = logging.error
 
 
+def _suppressed_exception(args, kwargs):
+    """Handle traceback's (exc) and (type, value, tb) signatures without testing truthiness."""
+    exc = args[1] if len(args) > 1 else kwargs.get("value")
+    if args and isinstance(args[0], BaseException):
+        exc = args[0]
+    if isinstance(exc, BaseException) and getattr(exc, "byteplus_suppress_traceback", False):
+        return exc
+    return None
+
+
 def _byteplus_print_exception(*args, **kwargs):
-    """
-    Print only the message (no traceback) for plugin exceptions marked with
-    byteplus_suppress_traceback.
-    """
-    exc = None
-    if len(args) > 0:
-        if isinstance(args[0], BaseException):
-            exc = args[0]
-        elif isinstance(args[0], type) and issubclass(args[0], BaseException) and len(args) > 1:
-            exc = args[1]
-
-    if exc and getattr(exc, "byteplus_suppress_traceback", False):
-        f = kwargs.get("file")
-        if not f:
-            f = sys.stderr
-
-        print(f"{exc}", file=f)
-        return
-
-    return _original_print_exception(*args, **kwargs)
+    exc = _suppressed_exception(args, kwargs)
+    if exc is None:
+        return _original_print_exception(*args, **kwargs)
+    stream = args[4] if len(args) > 4 else kwargs.get("file")
+    print(str(exc), file=sys.stderr if stream is None else stream)
 
 
 def _byteplus_format_exception(*args, **kwargs):
-    """
-    Format plugin exceptions marked with byteplus_suppress_traceback as the
-    message only.
-    """
-    exc = None
-    if args and isinstance(args[0], BaseException):
-        # Python 3.10+ form: format_exception(exc, limit=..., chain=...). ComfyUI reaches it
-        # through traceback.format_exc(), which uses this form on Python 3.13.
-        exc = args[0]
-    elif len(args) >= 2:
-        # Legacy form: format_exception(type, value, tb).
-        exc = args[1]
-    elif isinstance(kwargs.get("value"), BaseException):
-        exc = kwargs["value"]
-
-    if exc and getattr(exc, "byteplus_suppress_traceback", False):
-        return [f"{exc}\n"]
-
-    return _original_format_exception(*args, **kwargs)
+    exc = _suppressed_exception(args, kwargs)
+    if exc is None:
+        return _original_format_exception(*args, **kwargs)
+    return [f"{exc}\n"]
 
 
 def _byteplus_logging_error(msg, *args, **kwargs):
@@ -60,10 +43,12 @@ def _byteplus_logging_error(msg, *args, **kwargs):
     Suppress ComfyUI's "!!! Exception during processing !!!" log line for
     plugin exceptions, whose message is already shown.
     """
-    if isinstance(msg, str) and msg.startswith("!!! Exception during processing !!!"):
-        exc_type, exc_value, exc_tb = sys.exc_info()
-        if exc_value and getattr(exc_value, "byteplus_suppress_traceback", False):
-            return
+    if (
+        isinstance(msg, str)
+        and msg.startswith("!!! Exception during processing !!!")
+        and getattr(sys.exc_info()[1], "byteplus_suppress_traceback", False)
+    ):
+        return
 
     return _original_logging_error(msg, *args, **kwargs)
 
@@ -121,13 +106,6 @@ def check_dependencies():
     minimum_version = "3.0.61"
     install_cmd = f'"{sys.executable}" -m pip install -r "{Path(__file__).with_name("requirements.txt")}"'
 
-    def _numeric_version(value):
-        parts = []
-        for item in str(value).split("."):
-            digits = "".join(char for char in item if char.isdigit())
-            parts.append(int(digits or 0))
-        return tuple((parts + [0, 0, 0])[:3])
-
     try:
         import byteplussdkarkruntime  # noqa: F401
     except ImportError:
@@ -138,13 +116,16 @@ def check_dependencies():
         return False
 
     try:
-        current_version = package_version(distribution_name)
+        current_version = Version(str(package_version(distribution_name)))
     except PackageNotFoundError:
         # The SDK imports but has no package metadata (vendored or --target
         # install): the version can't be checked, so warn and load anyway.
         print(get_init_text("init_sdk_version_unknown", min=minimum_version))
         return True
-    if _numeric_version(current_version) < _numeric_version(minimum_version):
+    except InvalidVersion:
+        print(get_init_text("init_sdk_version_invalid", cmd=install_cmd))
+        return False
+    if current_version < Version(minimum_version):
         print(get_init_text("init_sdk_ver_low", current=current_version, min=minimum_version, cmd=install_cmd))
         return False
     return True
@@ -196,6 +177,10 @@ class BytePlusExtension(ComfyExtension):
     """
 
     async def get_node_list(self) -> list[type]:
+        if _registered_nodes:
+            from .nodes.video_compat import missing_video_nodes
+
+            return [*_registered_nodes, *missing_video_nodes()]
         return _registered_nodes
 
 

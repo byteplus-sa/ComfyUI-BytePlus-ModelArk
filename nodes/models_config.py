@@ -63,16 +63,6 @@ RETIRED_VIDEO_UI_OPTIONS = [name for name in RETIRED_MODELS if name.startswith("
 
 
 # Seedance 2 node options
-VIDEO_2_UI_OPTIONS = [
-    "dreamina-seedance-2-0",
-    "dreamina-seedance-2-0-fast",
-    "dreamina-seedance-2-0-mini",
-    "dreamina-seedance-2-5",
-    "dreamina-seedance-2-5-flash",
-    "dreamina-seedance-2-6",
-    "dreamina-seedance-2-6-flash",
-]
-
 SEEDANCE_2_5_UI_MODEL = "dreamina-seedance-2-5"
 SEEDANCE_2_5_FLASH_UI_MODEL = "dreamina-seedance-2-5-flash"
 SEEDANCE_2_6_UI_MODEL = "dreamina-seedance-2-6"
@@ -93,6 +83,8 @@ VIDEO_2_MODEL_RESOLUTIONS = {
     "dreamina-seedance-2-6": ["720p", "1080p", "4k"],
     "dreamina-seedance-2-6-flash": ["480p", "720p", "1080p"],
 }
+
+VIDEO_2_UI_OPTIONS = list(VIDEO_2_MODEL_RESOLUTIONS)
 
 VIDEO_2_MODEL_MAX_DURATIONS = {
     "dreamina-seedance-2-0": 15,
@@ -123,12 +115,7 @@ SEEDANCE_DRAFT_FINAL_RESOLUTIONS = {
 # Seedance omni reference task types (omni_reference_task_type)
 SEEDANCE_OMNI_TASK_TYPES = ["auto", "reference", "edit", "extend"]
 SEEDANCE_OUTPUT_FORMATS = ["mp4", "mov"]
-SEEDANCE_OUTPUT_FORMAT_MODELS = (
-    SEEDANCE_2_5_UI_MODEL,
-    SEEDANCE_2_5_FLASH_UI_MODEL,
-    SEEDANCE_2_6_UI_MODEL,
-    SEEDANCE_2_6_FLASH_UI_MODEL,
-)
+SEEDANCE_OUTPUT_FORMAT_MODELS = SEEDANCE_OMNI_MODELS
 
 # Model list for the task query node
 # Retired models stay last so their task history can still be queried.
@@ -286,9 +273,7 @@ SEEDREAM_MAX_TOTAL_IMAGES = 15
 
 # BytePlus Seedream 5.0 Layer Separation: core's option label -> BytePlus model ID.
 SEEDREAM_LAYER_SEPARATION_MODELS = {
-    SEEDREAM_PRO: SEEDREAM_5_MODEL_MAP[SEEDREAM_5_PRO_UI_MODEL],
-    SEEDREAM_FLASH: SEEDREAM_5_MODEL_MAP[SEEDREAM_5_FLASH_UI_MODEL],
-    SEEDREAM_5_5: SEEDREAM_5_MODEL_MAP[SEEDREAM_5_5_UI_MODEL],
+    label: SEEDREAM_MODELS[label] for label in (SEEDREAM_PRO, SEEDREAM_FLASH, SEEDREAM_5_5)
 }
 
 # Seedance 1.x (nodes_seedance1.py)
@@ -312,12 +297,12 @@ SEEDANCE_1_MIN_DURATION = 2
 SEEDANCE_1_MAX_DURATION = 12
 SEEDANCE_1_DEFAULT_DURATION = 5
 
-# Seedance 2.x (nodes_seedance2.py). The first option remains the workflow default.
+# Seedance 2.x DynamicCombo selects the first option for new nodes. Saved workflows use the label.
 SEEDANCE2_CORE_MODEL_OPTIONS = {
+    "Seedance 2.6": SEEDANCE_2_6_UI_MODEL,
     "Seedance 2.5": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Draft": SEEDANCE_2_5_UI_MODEL,
     "Seedance 2.5 Flash": SEEDANCE_2_5_FLASH_UI_MODEL,
-    "Seedance 2.6": SEEDANCE_2_6_UI_MODEL,
     "Seedance 2.6 Flash": SEEDANCE_2_6_FLASH_UI_MODEL,
     "Seedance 2.0": "dreamina-seedance-2-0",
     "Seedance 2.0 Fast": "dreamina-seedance-2-0-fast",

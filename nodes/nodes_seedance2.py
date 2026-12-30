@@ -10,15 +10,20 @@ videos are uploaded to Comfy.org storage (needs a Comfy.org login).
 """
 
 import asyncio
+import base64
 import json
 import math
 import re
 import time
+from datetime import datetime, timezone
+from fractions import Fraction
 from io import BytesIO
 
 import comfy.model_management
 from comfy_api.latest import io as comfy_io
 
+from .audio_utils import audio_duration, audio_to_wav_bytes, clip_audio_blocks, mux_audio_blocks
+from .ark_tasks import FAILED_TASK_STATUSES, known_task_status, task_field, task_identity_matches
 from .model_endpoints import canonical_model_id, request_model_id
 from .media_inputs import lift_media_inputs, merge_media_inputs
 from .constants import (
@@ -27,7 +32,8 @@ from .constants import (
     IMAGE_MIN_EDGE,
     IMAGE_MIN_RATIO,
     REF_AUDIO_MAX_TOTAL_REQUEST_MB,
-    REF_IMAGE_MAX_TOTAL_REQUEST_MB,
+    REF_AUDIO_MAX_SIZE_MB,
+    REF_AUDIO_MIN_DURATION,
     REF_MEDIA_MAX_DURATION,
     REF_MEDIA_MAX_DURATION_OMNI,
     REF_MEDIA_MIN_DURATION,
@@ -70,13 +76,18 @@ from .models_config import (
     VIDEO_MODEL_MAP,
 )
 from .nodes_shared import (
+    checked_choice,
+    gather_cancelling,
+    encode_video_mp4,
+    ordered_slot_values,
     slot_number,
     get_client,
     with_client,
     GLOBAL_CATEGORY,
-    LOG_PREFIX,
     BytePlusException,
-    format_api_error,
+    format_api_error as format_api_error,
+    plain_api_error,
+    is_resource_id,
     get_node_count_in_workflow,
     get_text,
     log_msg,
@@ -86,7 +97,7 @@ from .nodes_shared import (
 from .nodes_video import (
     resolve_model_id,
     BytePlusVideoBase,
-    _parse_draft_task_ids,
+    _parse_task_ids,
     build_draft_final_content,
     upload_videos_to_comfy_storage_cached,
     validate_seedance2_duration,
@@ -94,9 +105,9 @@ from .nodes_video import (
 )
 
 SEEDANCE_MODEL_TOOLTIP = (
-    "Seedance 2.6 supports 720p, 1080p and 4K. "
+    "Seedance 2.6 (default) supports 720p, 1080p and 4K. "
     "Seedance 2.6 Flash supports 480p, 720p and 1080p. Both offer MP4 or MOV output. "
-    "Seedance 2.5 (default) offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
+    "Seedance 2.5 offers 480p to 4K, and 2.5 Flash offers 480p and 720p. "
     "All 2.5 and 2.6 options allow 4 to 30 seconds. Only 2.5 Draft gives a 480p preview "
     "for the BytePlus Seedance 2.5 Draft to Final Video node. Seedance 2.0, Fast and Mini allow up to 15 seconds."
 )
@@ -115,8 +126,8 @@ TASK_TYPE_TOOLTIP = (
     "adaptive ratio and automatic duration. reference: generate a new video "
     "guided by the reference images, videos, and audio with the ratio and duration "
     "you set. edit: change a connected reference "
-    "video (add, remove, replace); the output keeps the source clip's own length "
-    "and aspect ratio, and the duration and ratio widgets are ignored. extend: "
+    "video. The service determines the aspect ratio and duration from the source. "
+    "The output frame count can differ. The duration and ratio widgets are ignored. extend: "
     "continue a connected reference video forward or backward; the prompt should "
     "say 'extend forward', 'extend backward', or 'continue', the aspect ratio "
     "follows the source clip, and the output contains only the newly generated "
@@ -185,75 +196,45 @@ def _option_resolutions(label):
     return resolutions, "720p" if "720p" in resolutions else resolutions[0]
 
 
-def _seedance2_text_inputs(label, default_ratio="16:9"):
-    resolutions, _default = _option_resolutions(label)
-    max_duration = VIDEO_2_MODEL_MAX_DURATIONS[_model_key(label)]
-    return [
-        comfy_io.String.Input(
-            "prompt",
-            multiline=True,
-            default="",
-            tooltip="Text prompt for video generation.",
-        ),
-        comfy_io.Combo.Input(
-            "resolution",
-            options=resolutions,
-            tooltip="Resolution of the output video.",
-        ),
-        comfy_io.Combo.Input(
-            "ratio",
-            options=list(RATIO_OPTIONS),
-            default=default_ratio,
-            tooltip="Aspect ratio of the output video.",
-        ),
-        comfy_io.Int.Input(
-            "duration",
-            default=7,
-            min=4,
-            max=max_duration,
-            step=1,
-            tooltip=f"Duration of the output video in seconds (4-{max_duration}).",
-            display_mode=comfy_io.NumberDisplay.slider,
-        ),
-        comfy_io.Boolean.Input(
-            "generate_audio",
-            default=True,
-            tooltip="Enable audio generation for the output video.",
-        ),
-    ]
-
-
-def _omni_text_inputs(label, with_ratio=True, with_task_type=False):
+def _text_option_inputs(label, with_ratio=True, default_ratio="16:9", with_task_type=False):
     resolutions, default_resolution = _option_resolutions(label)
-    max_duration = VIDEO_2_MODEL_MAX_DURATIONS[_model_key(label)]
+    model_key = _model_key(label)
+    omni = model_key in SEEDANCE_OMNI_MODELS
+    with_task_type = omni and with_task_type
+    if omni:
+        default_ratio = "adaptive" if with_task_type else "16:9"
+    prompt_tooltip = "Text prompt for video generation."
+    if omni:
+        prompt_tooltip += " Put spoken lines in double quotes to steer the generated dialogue."
+    max_duration = VIDEO_2_MODEL_MAX_DURATIONS[model_key]
     inputs = [
         comfy_io.String.Input(
             "prompt",
             multiline=True,
             default="",
-            tooltip="Text prompt for video generation. Put spoken lines in double quotes to steer "
-            "the generated dialogue.",
+            tooltip=prompt_tooltip,
         ),
         comfy_io.Combo.Input(
             "resolution",
             options=resolutions,
-            default=default_resolution,
+            **({"default": default_resolution} if omni else {}),
             tooltip="Resolution of the output video.",
         ),
     ]
-    if with_ratio:
+    # The 2.0 frame node retains its ratio control. Newer frame models infer it.
+    if with_ratio or not omni:
         inputs.append(
             comfy_io.Combo.Input(
                 "ratio",
                 options=list(RATIO_OPTIONS),
-                default="adaptive" if with_task_type else "16:9",
+                default=default_ratio,
                 tooltip="Aspect ratio of the output video.",
             )
         )
     inputs += [
         comfy_io.Int.Input(
             "duration",
-            default=5,
+            default=5 if omni else 7,
             min=4,
             max=max_duration,
             step=1,
@@ -280,24 +261,18 @@ def _omni_text_inputs(label, with_ratio=True, with_task_type=False):
                 tooltip=TASK_TYPE_TOOLTIP,
             )
         )
-    if _model_key(label) in SEEDANCE_OUTPUT_FORMAT_MODELS:
+    if model_key in SEEDANCE_OUTPUT_FORMAT_MODELS:
         inputs.append(
             comfy_io.Combo.Input(
                 "output_format",
                 options=list(SEEDANCE_OUTPUT_FORMATS),
                 default="mp4",
                 # API workflows exported before 0.18.2 omit this Flash field.
-                optional=_model_key(label) == SEEDANCE_2_6_FLASH_UI_MODEL,
+                optional=model_key == SEEDANCE_2_6_FLASH_UI_MODEL,
                 tooltip="Container format of the output video.",
             )
         )
     return inputs
-
-
-def _text_option_inputs(label, with_ratio=True, default_ratio="16:9", with_task_type=False):
-    if _uses_omni_controls(label):
-        return _omni_text_inputs(label, with_ratio=with_ratio, with_task_type=with_task_type)
-    return _seedance2_text_inputs(label, default_ratio=default_ratio)
 
 
 def _named_autogrow(input_id, template, prefix, count, tooltip=None):
@@ -309,6 +284,16 @@ def _named_autogrow(input_id, template, prefix, count, tooltip=None):
             min=0,
         ),
         tooltip=tooltip,
+    )
+
+
+def _asset_project_input():
+    return comfy_io.String.Input(
+        "project_name",
+        default="default",
+        tooltip="ModelArk project used for asset ID lookups. Match the project in Asset Library. Blank uses default.",
+        advanced=True,
+        optional=True,
     )
 
 
@@ -388,13 +373,6 @@ def validate_draft_output(cls, label):
         raise_if_output_linked(cls, 1, plain_text("err_seedance2_draft_output_linked"))
 
 
-def _ordered_values(values):
-    """Autogrow dict (connected slots only) -> values in slot order."""
-    if not isinstance(values, dict):
-        return []
-    return [values[key] for key in sorted(values, key=slot_number) if values[key] is not None]
-
-
 def task_ids_from_response(response_text):
     """Newline-joined task IDs from the executor's response JSON."""
     try:
@@ -402,12 +380,14 @@ def task_ids_from_response(response_text):
     except (TypeError, ValueError):
         return ""
     if isinstance(data, dict):
-        ids = data.get("task_ids") or []
+        ids = data.get("task_ids")
+        if not isinstance(ids, list):
+            return ""
     elif isinstance(data, list):
         ids = [item.get("id") for item in data if isinstance(item, dict)]
     else:
-        ids = []
-    return "\n".join(str(task_id) for task_id in ids if task_id)
+        return ""
+    return "\n".join(task_id for task_id in ids if is_resource_id(task_id))
 
 
 def build_seedance2_request_params(model, label, ratio, watermark, *, reference_mode=False):
@@ -427,6 +407,8 @@ def build_seedance2_request_params(model, label, ratio, watermark, *, reference_
         ratio, auto_duration = "adaptive", True
     elif task_type == "extend":
         ratio = "adaptive"
+    if ratio is not None:
+        checked_choice("ratio", ratio, RATIO_OPTIONS)
     extra = {
         "generate_audio": bool(model.get("generate_audio", True)),
         "watermark": bool(watermark),
@@ -493,6 +475,8 @@ def _image_size(image):
 def _resize_image(image, width, height, crop="disabled"):
     import comfy.utils
 
+    if image.ndim == 3:
+        image = image.unsqueeze(0)
     samples = image.movedim(-1, 1)
     return comfy.utils.common_upscale(samples, int(width), int(height), "lanczos", crop).movedim(1, -1)
 
@@ -544,7 +528,9 @@ def seedance2_target_dims(resolution, ratio, image):
     supported one closest to the image's own aspect.
     """
     short = SEEDANCE2_RES_SHORT_SIDE[resolution]
-    if ratio not in SEEDANCE2_RATIO_WH:
+    if ratio is not None:
+        checked_choice("ratio", ratio, RATIO_OPTIONS)
+    if ratio in (None, "adaptive"):
         width, height = _image_size(image)
         aspect = width / height
         ratio = min(
@@ -613,12 +599,7 @@ def _video_stream_source(video):
             return video.get_stream_source()
         except Exception:
             pass
-    from comfy_api.latest import Types
-
-    buffer = BytesIO()
-    video.save_to(buffer, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
-    buffer.seek(0)
-    return buffer
+    return BytesIO(encode_video_mp4(video))
 
 
 def scale_video(video, width, height):
@@ -630,43 +611,32 @@ def scale_video(video, width, height):
     if hasattr(source, "seek"):
         source.seek(0)
     output = BytesIO()
-    input_container = av.open(source, mode="r")
     try:
-        output_container = av.open(output, mode="w", format="mp4")
-        try:
-            in_video = input_container.streams.video[0]
-            rate = in_video.average_rate or video.get_frame_rate()
-            video_stream = output_container.add_stream("h264", rate=rate)
-            video_stream.width = int(width)
-            video_stream.height = int(height)
-            video_stream.pix_fmt = "yuv420p"
-            audio_stream = None
-            for stream in input_container.streams:
-                if stream.type == "audio":
-                    audio_stream = output_container.add_stream("aac", rate=stream.sample_rate)
-                    audio_stream.sample_rate = stream.sample_rate
-                    audio_stream.layout = stream.layout
-                    break
-            for frame in input_container.decode(video=0):
-                frame = frame.reformat(width=int(width), height=int(height), format="yuv420p")
-                # Fresh frame: the encoder assigns clean timestamps.
-                frame = av.VideoFrame.from_ndarray(frame.to_ndarray(format="yuv420p"), format="yuv420p")
-                for packet in video_stream.encode(frame):
-                    output_container.mux(packet)
-            for packet in video_stream.encode():
-                output_container.mux(packet)
-            if audio_stream is not None:
-                input_container.seek(0)
-                for audio_frame in input_container.decode(audio=0):
-                    audio_frame.pts = None
-                    for packet in audio_stream.encode(audio_frame):
-                        output_container.mux(packet)
-                for packet in audio_stream.encode():
-                    output_container.mux(packet)
-        finally:
-            output_container.close()
+        with av.open(source) as src, av.open(output, "w", format="mp4") as dst:
+            rate = src.streams.video[0].average_rate or video.get_frame_rate()
+            time_base = 1 / Fraction(rate)
+            track = dst.add_stream("h264", rate=rate)
+            encoder = track.codec_context
+            encoder.width, encoder.height, encoder.pix_fmt = int(width), int(height), "yuv420p"
+            sound = None
+            if src.streams.audio:
+                codec = src.streams.audio[0].codec_context
+                sound = dst.add_stream("aac", rate=codec.rate, layout=codec.layout.name)
+            count = 0
+            for count, frame in enumerate(src.decode(video=0), 1):
+                comfy.model_management.throw_exception_if_processing_interrupted()
+                frame = frame.reformat(width=encoder.width, height=encoder.height, format=encoder.pix_fmt)
+                # Reset the source clock and picture type without a round-trip through NumPy.
+                frame.time_base = time_base
+                frame.pts = count - 1
+                frame.pict_type = av.video.frame.PictureType.NONE
+                dst.mux(track.encode(frame))
+            dst.mux(track.encode(None))
+            if sound is not None:
+                blocks = clip_audio_blocks(src, sound.codec_context)
+                mux_audio_blocks(dst, sound, blocks, 0, round(count * sound.codec_context.rate / rate))
+                dst.mux(sound.encode(None))
     finally:
-        input_container.close()
         if hasattr(source, "seek"):
             source.seek(0)
     output.seek(0)
@@ -688,6 +658,8 @@ def _fit_reference_video(video, index, model_key, resolution, auto_downscale, au
         return video
     try:
         return scale_video(video, *dims)
+    except comfy.model_management.InterruptProcessingException:
+        raise
     except Exception as e:
         raise BytePlusException(get_text("err_seedance2_ref_video_resize_failed", index=index, e=e)) from e
 
@@ -748,6 +720,9 @@ def validate_reference_video(video, index, model_key, resolution):
         )
     try:
         duration = float(video.get_duration())
+        # A NaN must not invalidate the subtotal of other measurable clips.
+        if math.isnan(duration):
+            duration = None
     except Exception:
         duration = None
     if duration is not None and duration < REF_MEDIA_MIN_DURATION:
@@ -770,6 +745,60 @@ def validate_reference_video(video, index, model_key, resolution):
             )
         )
     return duration
+
+
+def _check_duration_total(durations, kind, maximum):
+    # Summing clips converted separately from frames/samples can round one
+    # representable float past the inclusive limit (e.g. 2.4 + 12.8).
+    try:
+        total = math.fsum(d for d in durations if d is not None)
+    except OverflowError:
+        total = math.inf
+    if total > math.nextafter(maximum, math.inf):
+        raise BytePlusException(
+            get_text("err_seedance2_ref_media_total_too_long", kind=kind, duration=f"{total:.10g}", max=maximum)
+        )
+
+
+def _reference_audio_items(audios, maximum):
+    # Reject excessive durations before staging or encoding any clip.
+    try:
+        durations = [audio_duration(audio) for audio in audios]
+    except BytePlusException:
+        raise BytePlusException(get_text("popup_audio_invalid")) from None
+    for duration in durations:
+        if not REF_AUDIO_MIN_DURATION <= duration <= maximum:
+            raise BytePlusException(
+                get_text(
+                    "popup_ref_audio_duration_out_of_range",
+                    min=REF_AUDIO_MIN_DURATION,
+                    max=maximum,
+                    duration=f"{duration:.3f}",
+                )
+            )
+    _check_duration_total(durations, "audio", maximum)
+
+    items = []
+    total = 0
+    for audio in audios:
+        encoded = base64.b64encode(audio_to_wav_bytes(audio)).decode("ascii")
+        size = len(encoded) / 1024**2
+        if size > REF_AUDIO_MAX_SIZE_MB:
+            raise BytePlusException(
+                get_text("popup_ref_audio_size_exceeded", max_mb=REF_AUDIO_MAX_SIZE_MB, size_mb=f"{size:.3f}")
+            )
+        uri = f"data:audio/wav;base64,{encoded}"
+        total += len(uri)
+        if total > REF_AUDIO_MAX_TOTAL_REQUEST_MB * 1024**2:
+            raise BytePlusException(
+                get_text(
+                    "popup_ref_audio_total_size_exceeded",
+                    max_mb=REF_AUDIO_MAX_TOTAL_REQUEST_MB,
+                    size_mb=f"{total / 1024**2:.3f}",
+                )
+            )
+        items.append({"type": "audio_url", "audio_url": {"url": uri}, "role": "reference_audio"})
+    return items
 
 
 def build_asset_labels(asset_entries, n_images, n_videos, n_audios):
@@ -796,14 +825,14 @@ def rewrite_asset_refs(prompt, labels):
     return _ASSET_REF_RE.sub(lambda m: labels.get(int(m.group(1)), m.group(0)), prompt)
 
 
-async def _resolve_reference_assets(client, reference_assets):
+async def _resolve_reference_assets(client, reference_assets, project_name="default"):
     """[(slot, kind, uri)] for the filled asset slots, in slot order (resolved in parallel)."""
     slots = [
         (slot_number(key), reference_assets[key])
         for key in sorted(reference_assets or {}, key=slot_number)
         if str(reference_assets[key] or "").strip()
     ]
-    resolved = await resolve_reference_values(client, [value for _slot, value in slots])
+    resolved = await resolve_reference_values(client, [value for _slot, value in slots], project_name=project_name)
     return [(slot, item["kind"], item["uri"]) for (slot, _value), item in zip(slots, resolved, strict=True)]
 
 
@@ -829,7 +858,7 @@ class BytePlusSeedance2TextToVideo(NonBlockingRerun, comfy_io.ComfyNode):
             description="Generate video using Seedance 2.6, 2.5 or 2.0 models based on a text prompt. "
             "Calls BytePlus ModelArk directly with your API key.",
             inputs=[
-                _model_input(lambda label: _text_option_inputs(label)),
+                _model_input(_text_option_inputs),
                 seed_input(),
                 watermark_input(),
                 *video_extra_inputs(),
@@ -915,6 +944,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
                 seed_input(),
                 watermark_input(),
                 *video_extra_inputs(),
+                _asset_project_input(),
             ],
             outputs=_generation_outputs(),
             hidden=[comfy_io.Hidden.unique_id, comfy_io.Hidden.prompt, comfy_io.Hidden.dynprompt],
@@ -934,6 +964,7 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         last_frame_asset_id="",
         generation_count=1,
         non_blocking=False,
+        project_name="default",
     ) -> comfy_io.NodeOutput:
         extras = _extras(generation_count, non_blocking)
         label = _selected_label(client, model)
@@ -949,48 +980,39 @@ class BytePlusSeedance2FirstLastFrame(NonBlockingRerun, comfy_io.ComfyNode):
         if last_frame is not None and last_ref:
             raise BytePlusException(get_text("err_seedance2_last_frame_both"))
 
-        if _uses_omni_controls(label):
-            # Omni models take ratio="adaptive" only here and keep the first frame's own
-            # aspect, so the frames are not pre-sized (as in core).
-            request_ratio = "adaptive"
-            first_frame = prepare_seedance_image(first_frame) if first_frame is not None else None
-            last_frame = prepare_seedance_image(last_frame) if last_frame is not None else None
-        elif first_ref or last_ref:
-            request_ratio = model.get("ratio")
-            first_frame = prepare_seedance_image(first_frame) if first_frame is not None else None
-            last_frame = prepare_seedance_image(last_frame) if last_frame is not None else None
+        frames = [first_frame, last_frame]
+        omni = _uses_omni_controls(label)
+        if omni or first_ref or last_ref:
+            # Omni keeps the first frame's aspect. An asset cannot be pre-sized locally.
+            request_ratio = "adaptive" if omni else model.get("ratio")
+            frames = [prepare_seedance_image(frame) if frame is not None else None for frame in frames]
         else:
             # Core's 1080p FLF stretch fix: pre-size local frames to the exact
             # output pixel size and submit ratio="adaptive".
             request_ratio = "adaptive"
             target_dims = None
-            for name in ("first_frame", "last_frame"):
-                frame = first_frame if name == "first_frame" else last_frame
+            for index, frame in enumerate(frames):
                 if frame is None:
                     continue
                 _check_image_ratio(frame)
                 _check_frame_min_size(frame)
                 if target_dims is None:
                     target_dims = seedance2_target_dims(model.get("resolution"), model.get("ratio"), frame)
-                frame = resize_to_exact(frame, *target_dims)
-                if name == "first_frame":
-                    first_frame = frame
-                else:
-                    last_frame = frame
+                frames[index] = resize_to_exact(frame, *target_dims)
 
-        first_uri = await resolve_typed_reference(client, first_ref, "image") if first_ref else None
-        last_uri = await resolve_typed_reference(client, last_ref, "image") if last_ref else None
+        project_name = (project_name or "").strip() or "default"
+        uris = [
+            await resolve_typed_reference(client, ref, "image", project_name=project_name) if ref else None
+            for ref in (first_ref, last_ref)
+        ]
 
         helper = BytePlusVideoBase()
-        content = []
-        if first_uri:
-            helper._append_media_url_content(content, first_uri, "image_url", "first_frame")
-        else:
-            helper._append_image_content(content, first_frame, "first_frame")
-        if last_uri:
-            helper._append_media_url_content(content, last_uri, "image_url", "last_frame")
-        elif last_frame is not None:
-            helper._append_image_content(content, last_frame, "last_frame")
+        content: list[dict] = []
+        for role, frame, uri in zip(("first_frame", "last_frame"), frames, uris, strict=True):
+            if uri:
+                helper._append_media_url_content(content, uri, "image_url", role)
+            elif frame is not None:
+                helper._append_image_content(content, frame, role)
 
         return await _generate(
             cls,
@@ -1030,10 +1052,12 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
                 *lift_media_inputs(
                     _model_input(_reference_option_inputs),
                     {"reference_images", "reference_videos", "reference_audios"},
+                    copy_inputs=False,
                 ),
                 seed_input(),
                 watermark_input(),
                 *video_extra_inputs(),
+                _asset_project_input(),
             ],
             outputs=_generation_outputs(),
             hidden=[
@@ -1059,6 +1083,7 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
         reference_images=None,
         reference_videos=None,
         reference_audios=None,
+        project_name="default",
     ) -> comfy_io.NodeOutput:
         model = merge_media_inputs(
             model,
@@ -1078,11 +1103,12 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
         limits = VIDEO_2_MODEL_REFERENCE_LIMITS[model_key]
         max_seconds = REF_MEDIA_MAX_DURATION_OMNI if uses_omni else REF_MEDIA_MAX_DURATION
 
-        images = _ordered_values(model.get("reference_images"))
-        videos = _ordered_values(model.get("reference_videos"))
-        audios = _ordered_values(model.get("reference_audios"))
-        asset_entries = await _resolve_reference_assets(client, model.get("reference_assets"))
-        unique_assets = {}
+        images = ordered_slot_values(model.get("reference_images"))
+        videos = ordered_slot_values(model.get("reference_videos"))
+        audios = ordered_slot_values(model.get("reference_audios"))
+        project_name = (project_name or "").strip() or "default"
+        asset_entries = await _resolve_reference_assets(client, model.get("reference_assets"), project_name)
+        unique_assets: dict[str, str] = {}
         for _slot, kind, uri in asset_entries:
             unique_assets.setdefault(uri, kind)
         asset_counts = {kind: 0 for kind in ("image", "video", "audio")}
@@ -1146,58 +1172,16 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
             and all(d is not None and d < SEEDANCE_EDIT_MIN_DURATION for d in durations)
         ):
             raise BytePlusException(get_text("err_seedance2_edit_video_too_short", min=SEEDANCE_EDIT_MIN_DURATION))
-        total_video_duration = sum(d for d in durations if d is not None)
-        if total_video_duration > max_seconds:
-            raise BytePlusException(
-                get_text(
-                    "err_seedance2_ref_media_total_too_long",
-                    kind="video",
-                    duration=f"{total_video_duration:.1f}",
-                    max=max_seconds,
-                )
-            )
+        _check_duration_total(durations, "video", max_seconds)
+        audio_items = _reference_audio_items(audios, max_seconds)
 
         helper = BytePlusVideoBase()
-        image_items, image_bytes = [], 0
-        for image in images:
-            image_bytes += helper._append_image_content(image_items, image, "reference_image")
-        if image_bytes / (1024.0 * 1024.0) > REF_IMAGE_MAX_TOTAL_REQUEST_MB:
-            raise BytePlusException(
-                get_text(
-                    "popup_ref_image_total_size_exceeded",
-                    max_mb=REF_IMAGE_MAX_TOTAL_REQUEST_MB,
-                    size_mb=f"{image_bytes / (1024.0 * 1024.0):.3f}",
-                )
-            )
-        audio_items, audio_bytes, total_audio_duration = [], 0, 0.0
-        for audio in audios:
-            duration, request_bytes = helper._append_audio_content(
-                audio_items, audio, "reference_audio", max_duration=max_seconds
-            )
-            total_audio_duration += duration
-            audio_bytes += request_bytes
-        if total_audio_duration > max_seconds:
-            raise BytePlusException(
-                get_text(
-                    "err_seedance2_ref_media_total_too_long",
-                    kind="audio",
-                    duration=f"{total_audio_duration:.1f}",
-                    max=max_seconds,
-                )
-            )
-        if audio_bytes / (1024.0 * 1024.0) > REF_AUDIO_MAX_TOTAL_REQUEST_MB:
-            raise BytePlusException(
-                get_text(
-                    "popup_ref_audio_total_size_exceeded",
-                    max_mb=REF_AUDIO_MAX_TOTAL_REQUEST_MB,
-                    size_mb=f"{audio_bytes / (1024.0 * 1024.0):.3f}",
-                )
-            )
+        image_items = helper._build_image_content(("reference_image", image) for image in images)
 
         labels = build_asset_labels(asset_entries, len(images), len(videos), len(audios))
         prompt = rewrite_asset_refs(prompt, labels)
 
-        video_items = []
+        video_items: list[dict] = []
         if videos:
             video_urls = await upload_videos_to_comfy_storage_cached(
                 cls,
@@ -1205,11 +1189,16 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
                 helper,
                 unavailable_key="err_comfy_upload_unavailable_reference",
                 failed_key="err_comfy_upload_failed_reference",
+                defer=extras["non_blocking"],
+                max_bytes=int(REF_VIDEO_MAX_SIZE_MB * 1024**2),
             )
-            for url in video_urls:
-                helper._append_media_url_content(video_items, url, "video_url", "reference_video")
+            if extras["non_blocking"]:
+                video_items.extend(video_urls)
+            else:
+                for url in video_urls:
+                    helper._append_media_url_content(video_items, url, "video_url", "reference_video")
 
-        asset_items = {"image": [], "video": [], "audio": []}
+        asset_items: dict[str, list[dict]] = {"image": [], "video": [], "audio": []}
         for uri, kind in unique_assets.items():
             media_type = f"{kind}_url"
             helper._append_media_url_content(asset_items[kind], uri, media_type, f"reference_{kind}")
@@ -1234,19 +1223,24 @@ class BytePlusSeedance2Reference(NonBlockingRerun, comfy_io.ComfyNode):
 # Draft to Final
 # --------------------------------------------------------------------------
 
-_FAILED_TASK_STATUSES = ("failed", "cancelled", "expired")
-# A draft can be rendered for 7 days after it was created.
-DRAFT_TASK_VALID_SECONDS = 7 * 24 * 3600
+# ModelArk changed the validity period at 10:00 UTC+8. Older drafts keep the original window.
+# https://docs.byteplus.com/en/docs/modelark/get-video-generation-task-api
+_DRAFT_EXTENSION_START = datetime(2026, 10, 28, 2, tzinfo=timezone.utc).timestamp()
+DRAFT_TASK_VALID_SECONDS = 14 * 86400
+
+
+_VIDEO_MODEL_KEYS = {value: key for key, value in VIDEO_MODEL_MAP.items()}
 
 
 def video_model_key_for_id(model_id):
     """VIDEO_MODEL_MAP key for a (dated) model ID from a task, or None."""
     text = canonical_model_id(str(model_id or "").strip())
-    for key, value in VIDEO_MODEL_MAP.items():
-        if text in (key, value):
-            return key
-    matches = [key for key in VIDEO_MODEL_MAP if re.fullmatch(re.escape(key) + r"-[0-9]{6}", text)]
-    return max(matches, key=len) if matches else None
+    if text in VIDEO_MODEL_MAP:
+        return text
+    if text in _VIDEO_MODEL_KEYS:
+        return _VIDEO_MODEL_KEYS[text]
+    key, _, date = text.rpartition("-")
+    return key if key in VIDEO_MODEL_MAP and re.fullmatch(r"[0-9]{6}", date) else None
 
 
 def draft_final_resolution(model_key, resolution=None):
@@ -1273,54 +1267,59 @@ async def _get_draft_task(client, task_id):
     except comfy.model_management.InterruptProcessingException:
         raise
     except Exception as e:
-        raise BytePlusException(
-            get_text("err_draft_lookup_failed", task_id=task_id, e=format_api_error(e).replace(LOG_PREFIX, "", 1))
-        ) from e
+        raise BytePlusException(get_text("err_draft_lookup_failed", task_id=task_id, e=plain_api_error(e))) from e
 
 
 async def describe_drafts(client, draft_ids):
     """Look up the draft tasks; returns (model_key, model_id, first task)."""
-    tasks = await asyncio.gather(*[_get_draft_task(client, task_id) for task_id in draft_ids])
-    model_keys = []
+    if not draft_ids:
+        raise BytePlusException(get_text("err_draft_task_id_empty"))
+    tasks = await gather_cancelling(_get_draft_task(client, task_id) for task_id in draft_ids)
+    models = {}
     for task_id, task in zip(draft_ids, tasks, strict=True):
-        # The query API documents `draft` only for Seedance 1.5 Pro (2.5 returns it
-        # too), so also reject finals and non-480p tasks, and drafts past 7 days.
-        if getattr(task, "draft", None) is False:
-            raise BytePlusException(get_text("err_draft_not_a_draft", task_id=task_id))
+        if not task_identity_matches(task, task_id):
+            raise BytePlusException(get_text("err_task_identity_mismatch", task_id=task_id))
+        # Older responses can omit the draft flag. Finals and non-480p tasks still fail.
+        draft = getattr(task, "draft", None)
         source_draft = getattr(task, "draft_task_id", None)
+        if (draft is not None and draft is not True) or (source_draft and not is_resource_id(source_draft, client)):
+            raise BytePlusException(get_text("err_draft_not_a_draft", task_id=task_id))
         if source_draft:
             raise BytePlusException(get_text("err_draft_is_final", task_id=task_id, draft_task_id=source_draft))
         task_resolution = str(getattr(task, "resolution", "") or "")
         if task_resolution and task_resolution != SEEDANCE_DRAFT_RESOLUTION:
             raise BytePlusException(get_text("err_draft_not_a_draft", task_id=task_id))
         created_at = getattr(task, "created_at", None)
-        is_timestamp = isinstance(created_at, (int, float)) and created_at > 0
-        if is_timestamp and time.time() - float(created_at) > DRAFT_TASK_VALID_SECONDS:
-            raise BytePlusException(get_text("err_draft_expired", task_id=task_id))
-        status = str(getattr(task, "status", "") or "")
-        if status in _FAILED_TASK_STATUSES:
+        if created_at is not None:
+            if type(created_at) not in (int, float) or not 0 < created_at < 2**63:
+                raise BytePlusException(get_text("err_draft_metadata", task_id=task_id))
+            window = DRAFT_TASK_VALID_SECONDS if created_at >= _DRAFT_EXTENSION_START else 7 * 86400
+            if time.time() >= created_at + window:
+                raise BytePlusException(get_text("err_draft_expired", task_id=task_id, days=window // 86400))
+        output_format = getattr(task, "output_format", None)
+        if not known_task_status(task) or output_format not in (None, "", *SEEDANCE_OUTPUT_FORMATS):
+            raise BytePlusException(get_text("err_draft_metadata", task_id=task_id))
+        status = task_field(task, "status")
+        if status in FAILED_TASK_STATUSES:
             raise BytePlusException(get_text("err_draft_failed", task_id=task_id, status=status))
-        if status and status != "succeeded":
+        if status != "succeeded":
             raise BytePlusException(get_text("err_draft_not_ready", task_id=task_id, status=status))
         model_id = str(getattr(task, "model", "") or "")
         model_key = video_model_key_for_id(model_id)
         if model_key is None or draft_final_resolution(model_key) is None:
             raise BytePlusException(
-                get_text("err_draft_model_unsupported", task_id=task_id, model=model_id or "unknown")
+                get_text(
+                    "err_draft_model_unsupported",
+                    task_id=task_id,
+                    model=model_id if is_resource_id(model_id, client) else "unknown",
+                )
             )
-        model_keys.append(model_key)
-    if len(set(model_keys)) > 1:
-        raise BytePlusException(get_text("err_draft_mixed_models", models=", ".join(sorted(set(model_keys)))))
-    task_models = {str(getattr(task, "model", "") or "") for task in tasks}
-    if len(task_models) > 1 and any(model.startswith("ep-") for model in task_models):
-        raise BytePlusException(get_text("err_draft_mixed_models", models=", ".join(sorted(task_models))))
-    first = tasks[0]
-    model_key = model_keys[0]
-    # The final uses the draft's own dated model ID (the UI name maps to the current one).
-    model_id = str(getattr(first, "model", "") or "")
-    if model_id in ("", model_key):
-        model_id = VIDEO_MODEL_MAP[model_key]
-    return model_key, model_id, first
+        # A catalog key denotes its current dated version. Preserve explicit versions and endpoints.
+        models[VIDEO_MODEL_MAP[model_key] if model_id == model_key else model_id] = model_key
+    if len(models) > 1:
+        raise BytePlusException(get_text("err_draft_mixed_models", models=", ".join(sorted(models))))
+    model_id, model_key = models.popitem()
+    return model_key, model_id, tasks[0]
 
 
 class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
@@ -1346,7 +1345,8 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
                     "Seedance 2.5 Draft, or pasted "
                     "draft task IDs (one per line, or separated by commas). Set that node's seed control to "
                     "fixed, otherwise the next run generates a new draft instead of reusing the one you "
-                    "reviewed. A draft can be rendered for 7 days after it was created.",
+                    "reviewed. Draft IDs created from October 28, 2026 at 10:00 UTC+8 are valid for 14 days. "
+                    "Earlier IDs are valid for 7 days.",
                 ),
                 watermark_input(),
                 # Keep the shipped widget positions when loading saved drafts.
@@ -1378,14 +1378,12 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
         non_blocking=False,
         resolution="1080p",
     ) -> comfy_io.NodeOutput:
-        draft_ids = _parse_draft_task_ids(draft_task_id)
-        if not draft_ids:
-            raise BytePlusException(get_text("err_draft_task_id_empty"))
+        draft_ids = _parse_task_ids(draft_task_id, client)
         # Multiple explicit IDs each render once, independent of the count widget.
         if len(draft_ids) == 1:
             generation_count = checked_generation_count(generation_count)
-        content, count = build_draft_final_content(draft_ids, generation_count)
         model_key, model_id, first_task = await describe_drafts(client, draft_ids)
+        content, count = build_draft_final_content(draft_ids, generation_count)
         resolution = draft_final_resolution(model_key, resolution)
         model_id = request_model_id(model_id)
         extra_api_params = {"resolution": resolution, "watermark": bool(watermark)}
@@ -1394,7 +1392,7 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
             extra_api_params["output_format"] = output_format
         try:
             duration = float(getattr(first_task, "duration", 0) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             duration = 0.0
         log_msg("draft_final_render", resolution=resolution, count=len(draft_ids), model=model_id)
         node_count = get_node_count_in_workflow(cls.NODE_ID, prompt=getattr(cls.hidden, "prompt", None))
@@ -1403,7 +1401,7 @@ class BytePlusSeedanceDraftToFinal(NonBlockingRerun, comfy_io.ComfyNode):
             cls.hidden.unique_id,
             model_id,
             content,
-            estimation_duration=duration if duration > 0 else 5,
+            estimation_duration=duration if math.isfinite(duration) and duration > 0 else 5,
             resolution=resolution,
             generation_count=count,
             non_blocking=bool(non_blocking),

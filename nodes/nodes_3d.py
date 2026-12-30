@@ -37,7 +37,13 @@ except ImportError:
 from comfy_api.latest import io as comfy_io
 from PIL import Image
 
-from .ark_tasks import FAILED_TASK_STATUSES, poll_failure_is_final
+from .ark_tasks import (
+    FAILED_TASK_STATUSES,
+    known_task_status,
+    poll_failure_is_final,
+    task_field,
+    task_identity_matches,
+)
 from .executor import SEEDANCE_MAX_POLL_ERRORS
 from .models_config import (
     HITEM3D_FILE_FORMAT_CODES,
@@ -59,16 +65,18 @@ from .models_config import (
 )
 from .nodes_shared import (
     GLOBAL_CATEGORY,
-    LOG_PREFIX,
     BytePlusException,
     billed_ark,
     call_billed,
     format_api_error,
+    plain_api_error,
+    submitted_task_id,
     get_client,
     get_text,
     log_msg,
     plain_text,
     send_node_text,
+    finish_cleanup,
     sleep_interruptible,
     wait_interruptible,
     with_client,
@@ -217,12 +225,6 @@ def build_hitem3d_request(images, resolution, request_type, file_format, face, v
     return {"model": HITEM3D_MODEL, "content": content}
 
 
-def task_field(source, name):
-    if isinstance(source, dict):
-        return source.get(name)
-    return getattr(source, name, None)
-
-
 def task_file_url(task):
     """content.file_url, which the API may give as a string or as {"url": ...}."""
     value = task_field(task_field(task, "content"), "file_url")
@@ -243,7 +245,7 @@ async def cancel_task(client, task_id):
         await asyncio.to_thread(client.ark.content_generation.tasks.delete, task_id=task_id)
         log_msg("msg3d_cancelled", task_id=task_id)
     except Exception as error:
-        log_msg("msg3d_cancel_failed", task_id=task_id, reason=format_api_error(error).removeprefix(LOG_PREFIX))
+        log_msg("msg3d_cancel_failed", task_id=task_id, reason=plain_api_error(error))
 
 
 async def cancel_created_task(client, creation):
@@ -252,7 +254,8 @@ async def cancel_created_task(client, creation):
         task = await creation
     except (Exception, comfy.model_management.InterruptProcessingException):
         return
-    await cancel_task(client, task.id)
+    if task_id := submitted_task_id(task, client):
+        await cancel_task(client, task_id)
 
 
 async def submit_task(client, request):
@@ -272,11 +275,13 @@ async def submit_task(client, request):
         task = await wait_interruptible(asyncio.shield(creation))
     except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
         stop.set()
-        await cancel_created_task(client, creation)
+        await finish_cleanup(cancel_created_task(client, creation))
         raise
     except Exception as error:
         raise BytePlusException(format_api_error(error)) from error
-    return task.id
+    if not (task_id := submitted_task_id(task, client)):
+        raise BytePlusException(get_text("err_task_acceptance_unknown"))
+    return task_id
 
 
 async def wait_for_task(client, task_id, node_id=None):
@@ -287,7 +292,11 @@ async def wait_for_task(client, task_id, node_id=None):
         while True:
             comfy.model_management.throw_exception_if_processing_interrupted()
             try:
-                task = await asyncio.to_thread(client.ark.content_generation.tasks.get, task_id=task_id)
+                task = await wait_interruptible(
+                    asyncio.to_thread(client.ark.content_generation.tasks.get, task_id=task_id)
+                )
+                if not known_task_status(task):
+                    raise BytePlusException(plain_text("err_task_status_unavailable"))
                 failed_polls = 0
             except comfy.model_management.InterruptProcessingException:
                 raise
@@ -295,10 +304,12 @@ async def wait_for_task(client, task_id, node_id=None):
                 failed_polls += 1
                 if poll_failure_is_final(error, failed_polls, SEEDANCE_MAX_POLL_ERRORS):
                     raise BytePlusException(
-                        get_text("err3d_poll_failed", task_id=task_id, reason=format_api_error(error))
+                        get_text("err3d_poll_failed", task_id=task_id, reason=plain_api_error(error))
                     ) from error
                 await sleep_interruptible(THREE_D_POLL_SECONDS)
                 continue
+            if not task_identity_matches(task, task_id):
+                raise BytePlusException(get_text("err_task_identity_mismatch", task_id=task_id))
             status = task_field(task, "status")
             if status != last_status:
                 last_status = status
@@ -316,8 +327,8 @@ async def wait_for_task(client, task_id, node_id=None):
                     )
                 raise BytePlusException(get_text("err3d_task_ended", task_id=task_id, status=status))
             await sleep_interruptible(THREE_D_POLL_SECONDS)
-    except comfy.model_management.InterruptProcessingException:
-        await cancel_task(client, task_id)
+    except (comfy.model_management.InterruptProcessingException, asyncio.CancelledError):
+        await finish_cleanup(cancel_task(client, task_id))
         raise
 
 

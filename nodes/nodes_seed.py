@@ -8,8 +8,6 @@ with the user's key; images, videos and audio go through the Ark Files API.
 Seed 2.0 Lite and Mini also take audio clips (the other models do not hear audio).
 """
 
-import asyncio
-import io
 import json
 import os
 import tempfile
@@ -31,6 +29,7 @@ from .models_config import (
     SEED_LLM_UI_OPTIONS,
 )
 from .nodes_shared import (
+    checked_number,
     client_owner,
     get_client,
     with_client,
@@ -40,18 +39,22 @@ from .nodes_shared import (
     get_node_count_in_workflow,
     get_text,
     log_msg,
+    ordered_slot_values,
+    run_file_worker,
     upload_file_to_ark,
     workflow_client_id,
     is_local_single_user,
+    is_resource_id,
 )
 
 FILE_EXPIRE_MIN_SECONDS = 86400
 FILE_EXPIRE_MAX_SECONDS = 2592000
 FILE_EXPIRE_DEFAULT_SECONDS = 604800
+MAX_TURNS = 10
 
 # Last stored response per workflow session and node. Provider credentials,
 # region and model must also match to continue.
-SEED_LAST_RESPONSES = {}
+SEED_LAST_RESPONSES: dict[tuple, dict] = {}
 SEED_LAST_RESPONSES_MAX = 256
 
 
@@ -165,7 +168,7 @@ def _extra_inputs():
             "turns",
             default=1,
             min=1,
-            max=10,
+            max=MAX_TURNS,
             tooltip=(
                 "1: every run starts a new conversation (the response is not stored). "
                 "2 or more: the length of a conversation. Each run continues this node's last "
@@ -223,11 +226,14 @@ def image_files(image_tensors, directory):
     """Stage every image in a private file for the Files API."""
     paths = []
     for tensor in image_tensors:
-        for picture in _tensor2images(tensor):
-            with io.BytesIO() as buffer:
-                picture.convert("RGB").save(buffer, format="JPEG", quality=95)
-                data = buffer.getvalue()
-            paths.append(_stage_bytes(data, directory, ".jpg"))
+        batch = tensor if tensor.ndim == 4 else tensor.unsqueeze(0)
+        for frame in batch:
+            picture = _tensor2images(frame.unsqueeze(0))[0]
+            if picture.mode != "RGB":
+                picture = picture.convert("RGB")
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=".jpg", delete=False) as output:
+                picture.save(output, format="JPEG", quality=95)
+                paths.append(output.name)
     return paths
 
 
@@ -259,17 +265,19 @@ def audio_files(audios, directory):
 async def _upload_seed_media(client, images, videos, audios, *, detail, fps, expire_seconds, model_id):
     content = []
     with tempfile.TemporaryDirectory(prefix="byteplus-seed-", dir=_media_staging_parent()) as directory:
-        for path in await asyncio.to_thread(image_files, images, directory):
+        paths = await run_file_worker(image_files, images, directory) if images else []
+        for path in paths:
             file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
             content.append({"type": "input_image", "file_id": file_id, "detail": detail})
         for index, video in enumerate(videos, start=1):
             try:
-                path = await asyncio.to_thread(video_file, video, directory)
+                path = await run_file_worker(video_file, video, directory)
             except Exception as e:
                 raise BytePlusException(get_text("seed_llm_video_convert_failed", index=index, e=e)) from e
             file_id = await upload_file_to_ark(client, path, fps=fps, expire_seconds=expire_seconds, model=model_id)
             content.append({"type": "input_video", "file_id": file_id})
-        for path in await asyncio.to_thread(audio_files, audios, directory):
+        paths = await run_file_worker(audio_files, audios, directory) if audios else []
+        for path in paths:
             file_id = await upload_file_to_ark(client, path, expire_seconds=expire_seconds)
             content.append({"type": "input_audio", "file_id": file_id})
     return content
@@ -311,7 +319,7 @@ def build_seed_payload(
     return payload
 
 
-def response_text(response):
+def response_text(response, *, separator="\n"):
     """Text of all assistant output_text blocks; API errors and refusals raise."""
     if not isinstance(response, dict):
         return ""
@@ -320,6 +328,14 @@ def response_text(response):
         code = error.get("code") if isinstance(error, dict) else ""
         message = error.get("message") if isinstance(error, dict) else str(error)
         raise BytePlusException(get_text("seed_llm_api_error", code=code or "-", message=message or ""))
+    details = response.get("incomplete_details") or {}
+    if (
+        response.get("status") not in (None, "completed", "completed (stream)")
+        or not isinstance(details, dict)
+        or details.get("reason")
+        or details.get("content_filter")
+    ):
+        raise BytePlusException(get_text("seed_llm_incomplete"))
     output = response.get("output")
     if not isinstance(output, list):
         return ""
@@ -329,6 +345,8 @@ def response_text(response):
             continue
         if item.get("type") != "message" and item.get("role") != "assistant":
             continue
+        if item.get("status") not in (None, "completed"):
+            raise BytePlusException(get_text("seed_llm_incomplete"))
         for block in item.get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -336,7 +354,7 @@ def response_text(response):
                 chunks.append(block["text"])
             elif block.get("type") == "refusal" and block.get("refusal"):
                 raise BytePlusException(get_text("seed_llm_refusal", refusal=block["refusal"]))
-    return "\n".join(chunks)
+    return separator.join(chunks)
 
 
 class BytePlusSeed(comfy_io.ComfyNode):
@@ -372,6 +390,7 @@ class BytePlusSeed(comfy_io.ComfyNode):
                         tooltip="The model used to generate the response.",
                     ),
                     {"images", "videos", "audios"},
+                    copy_inputs=False,
                 ),
                 seed_input(),
                 comfy_io.String.Input(
@@ -419,17 +438,20 @@ class BytePlusSeed(comfy_io.ComfyNode):
         model_id = SEED_LLM_MODEL_MAP.get(label)
         if model_id is None:
             raise BytePlusException(get_text("seed_llm_unknown_model", model=label))
-        temperature = model.get("temperature", 1.0)
+        turns = checked_number("turns", 1 if turns is None else turns, 1, MAX_TURNS)
+        temperature = checked_number("temperature", model.get("temperature", 1.0), 0.0, 2.0, integer=False)
 
-        images = [t for t in (model.get("images") or {}).values() if t is not None]
+        images = ordered_slot_values(model.get("images"), "images")
         count = image_count(images)
         if count > SEED_LLM_MAX_IMAGES:
             raise BytePlusException(get_text("seed_llm_too_many_images", max=SEED_LLM_MAX_IMAGES, count=count))
-        videos = [v for v in (model.get("videos") or {}).values() if v is not None]
+        videos = ordered_slot_values(model.get("videos"), "videos")
         if len(videos) > SEED_LLM_MAX_VIDEOS:
             raise BytePlusException(get_text("seed_llm_too_many_videos", max=SEED_LLM_MAX_VIDEOS, count=len(videos)))
+        if videos and fps is not None:
+            fps = checked_number("fps", fps, 0.2, 5.0, integer=False)
 
-        audios = [a for a in (model.get("audios") or {}).values() if a is not None]
+        audios = ordered_slot_values(model.get("audios"), "audios")
         if audios and label not in SEED_LLM_AUDIO_MODELS:
             raise BytePlusException(get_text("err_media_input_mode", name="audios", mode=label))
         if len(audios) > SEED_LLM_MAX_AUDIOS:
@@ -445,20 +467,18 @@ class BytePlusSeed(comfy_io.ComfyNode):
             )
 
         node_id = cls.hidden.unique_id
-        session_id = workflow_client_id()
-        conversation = (session_id, node_id) if node_id and is_local_single_user() else None
+        conversation = (workflow_client_id(), node_id) if node_id and is_local_single_user() else None
         owner = (*client_owner(client), model_id)
-        turns = int(turns or 1)
         if turns > 1 and conversation is None:
             raise BytePlusException(get_text("err_seed_llm_session_required"))
         previous_response_id = None
         turn = 1
-        if turns > 1:
+        if conversation and turns > 1:
             last = SEED_LAST_RESPONSES.get(conversation)
             if last and last.get("owner") == owner and last.get("turn", 1) < turns:
                 previous_response_id = last["id"]
                 turn = last.get("turn", 1) + 1
-        else:
+        elif conversation:
             SEED_LAST_RESPONSES.pop(conversation, None)
 
         content = []
@@ -503,8 +523,10 @@ class BytePlusSeed(comfy_io.ComfyNode):
             try:
                 response = json.loads(raw_json)
             except ValueError:
-                response = {}
-            response_text(response)  # raises on API errors and refusals
+                raise BytePlusException(get_text("seed_llm_incomplete")) from None
+            # Lifecycle completion carries the authoritative text, even if a
+            # delta was missing. Preserve the stream's exact block boundaries.
+            text = response_text(response, separator="") or text
         else:
             task_id = await executor.create_response_task(payload)
             response = await executor.poll_response_result(task_id)
@@ -514,11 +536,15 @@ class BytePlusSeed(comfy_io.ComfyNode):
         if not text:
             raise BytePlusException(get_text("seed_llm_empty_response"))
 
-        if turns > 1 and isinstance(response, dict) and response.get("id"):
+        response_id = response.get("id") if isinstance(response, dict) else None
+        if response_id is not None and not is_resource_id(response_id, client):
+            raise BytePlusException(get_text("seed_llm_invalid_id"))
+        if conversation and turns > 1:
             SEED_LAST_RESPONSES.pop(conversation, None)
-            SEED_LAST_RESPONSES[conversation] = {"id": response["id"], "owner": owner, "turn": turn}
-            while len(SEED_LAST_RESPONSES) > SEED_LAST_RESPONSES_MAX:
-                SEED_LAST_RESPONSES.pop(next(iter(SEED_LAST_RESPONSES)))
+            if response_id:
+                SEED_LAST_RESPONSES[conversation] = {"id": response_id, "owner": owner, "turn": turn}
+                while len(SEED_LAST_RESPONSES) > SEED_LAST_RESPONSES_MAX:
+                    SEED_LAST_RESPONSES.pop(next(iter(SEED_LAST_RESPONSES)))
 
         return comfy_io.NodeOutput(text, raw_json)
 

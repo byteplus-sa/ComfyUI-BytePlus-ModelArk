@@ -33,7 +33,7 @@ PLACEHOLDERS = {
     b"your-vision-ai-key",
     b"replace-with-your-key",
 }
-RULES = {
+_RULE_PATTERNS = {
     "private key": rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----",
     "provider token": (
         rb"\b(?:gh[pousr]_[A-Za-z0-9]{28,255}|github_pat_[A-Za-z0-9_]{40,255}|"
@@ -60,7 +60,7 @@ RULES = {
     "bearer token": rb"(?i)\bBearer[ \t]{1,8}([A-Za-z0-9._~+/=-]{24,255})\b",
     "JWT": rb"\beyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{12,512}\b",
 }
-RULES = {kind: re.compile(pattern) for kind, pattern in RULES.items()}
+RULES = {kind: re.compile(pattern) for kind, pattern in _RULE_PATTERNS.items()}
 
 
 class PublicationError(Exception):
@@ -178,9 +178,8 @@ def check_registry_source(repo, revision, *, archive_expected=False):
     require_revision(repo, revision)
     git(repo, "diff", "--no-ext-diff", "--cached", "--quiet", revision, "--")
     git(repo, "diff", "--no-ext-diff", "--quiet", "--")
-    untracked = {path for path in git(repo, "ls-files", "-z", "--others").split(b"\0") if path}
-    allowed = {os.fsencode(REGISTRY_ARCHIVE)} if archive_expected else set()
-    if untracked != allowed:
+    allowed = os.fsencode(REGISTRY_ARCHIVE) + b"\0" if archive_expected else b""
+    if git(repo, "ls-files", "-z", "--others") != allowed:
         raise PublicationError("Registry publication requires a clean checkout with only the expected package archive.")
     if not git(repo, "ls-files", "-z", "--cached"):
         raise PublicationError("Registry packaging requires Git to enumerate tracked files.")
@@ -272,36 +271,29 @@ def publish_registry_archive(repo, revision):
         if archive_sha256(archive) != expected_digest:
             raise PublicationError("The Registry archive differs from the inspected archive.")
         check_registry_archive(repo, revision, archive)
+        stage = "configuration validation"
         try:
-            with (
-                open(os.devnull, "w") as sink,
-                contextlib.redirect_stdout(sink),
-                contextlib.redirect_stderr(sink),
-            ):
+            # The CLI may print response bodies or signed URLs before raising.
+            with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
                 validate, publish, upload = registry_commands()
                 config = validate()
+                check_registry_source(repo, revision, archive_expected=True)
+                if archive_sha256(archive) != expected_digest:
+                    raise PublicationError("The Registry archive changed before the version request.")
+                stage = "version request"
+                response = publish(config, token)
+                stage = "archive upload"
+                # Identical private bytes have already passed the full membership and credential scan.
+                check_registry_source(repo, revision, archive_expected=True)
+                if archive_sha256(archive) != expected_digest:
+                    raise PublicationError(
+                        "The Registry archive changed before upload. Check the version status before retrying."
+                    )
+                upload(response.signedUrl, os.fspath(archive))
+        except PublicationError:
+            raise
         except (Exception, SystemExit):
-            raise PublicationError("The pinned Registry CLI could not validate the publishing configuration.") from None
-        check_registry_source(repo, revision, archive_expected=True)
-        if archive_sha256(archive) != expected_digest:
-            raise PublicationError("The Registry archive changed before the version request.")
-        try:
-            response = publish(config, token)
-        except Exception:
-            raise PublicationError(
-                "Registry could not initialize the release. Check the version status before retrying."
-            ) from None
-        check_registry_archive(repo, revision, archive)
-        if archive_sha256(archive) != expected_digest:
-            raise PublicationError(
-                "The Registry archive changed before upload. Check the version status before retrying."
-            )
-        try:
-            upload(response.signedUrl, os.fspath(archive))
-        except Exception:
-            raise PublicationError(
-                "Registry archive upload failed. Check the version status before retrying."
-            ) from None
+            raise PublicationError(f"Registry {stage} failed. Check the version status before retrying.") from None
 
 
 def check_docs_source(repo, revision):

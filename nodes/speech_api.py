@@ -10,6 +10,8 @@ import aiohttp
 from .constants import (
     DEFAULT_SPEECH_REGION,
     SPEECH_API_KEYS_CONSOLE_URL,
+    SPEECH_ASR_PENDING_CODES,
+    SPEECH_ASR_SILENT_AUDIO_CODE,
     SPEECH_ERROR_TEXT,
     SPEECH_REGION_BASE_URLS,
     SPEECH_POLL_MAX_ERRORS,
@@ -19,6 +21,7 @@ from .constants import (
 from .http_requests import RetryableRequestError, await_request, is_retryable_status, retry_transient, send_http_request
 from .nodes_shared import (
     BytePlusException,
+    check_batch_stop,
     get_text,
     plain_text,
     safe_diagnostic,
@@ -59,16 +62,20 @@ class SpeechResponse:
         return _as_int(self.headers.get("x-api-status-code"))
 
     def asr_status(self, body):
-        """Read the ASR status before consuming even a partially populated result."""
-        status = self.status_code
-        if status is not None and status not in SPEECH_SUCCESS_CODES:
-            return status
+        """A terminal error outranks a partial result, pending or silent status."""
+        codes = [self.status_code]
         if isinstance(body, dict):
             for source in (body.get("error"), body.get("header"), body):
                 if isinstance(source, dict):
-                    code = _as_int(source.get("code", source.get("status_code")))
-                    if code is not None and code not in SPEECH_SUCCESS_CODES:
-                        return code
+                    codes.extend(_as_int(source[key]) for key in ("code", "status_code") if key in source)
+        status = codes[0]
+        for code in codes:
+            if code is None or code in SPEECH_SUCCESS_CODES:
+                continue
+            if code not in SPEECH_ASR_PENDING_CODES and code != SPEECH_ASR_SILENT_AUDIO_CODE:
+                return code
+            if status is None or status in SPEECH_SUCCESS_CODES:
+                status = code
         return status
 
     def text(self):
@@ -146,9 +153,19 @@ def speech_error(operation, response=None, code=None, message=None):
 
 def b64decode_audio(data):
     try:
-        return base64.b64decode(data, validate=False)
-    except (binascii.Error, ValueError, TypeError) as e:
-        raise BytePlusException(get_text("speech_audio_decode_failed", e=e)) from e
+        if data and len(data) % 4 == 0:
+            try:
+                return base64.b64decode(data, validate=True)
+            except binascii.Error:
+                pass
+        # Allow ASCII whitespace and omitted padding, but never discard other bytes.
+        raw = data.encode("ascii") if isinstance(data, str) else memoryview(data).tobytes()
+        raw = raw.translate(None, b" \t\r\n\v\f")
+        if not raw or (len(raw) % 4 and raw.endswith(b"=")):
+            raise ValueError
+        return base64.b64decode(raw + b"=" * (-len(raw) % 4), validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        raise BytePlusException(get_text("speech_audio_decode_failed", e="invalid Base64")) from None
 
 
 def check_code(operation, response, code, message=None):
@@ -163,6 +180,7 @@ async def _send(method, url, headers, body, timeout):
         async with public_download_session() as session:
             data = await _fetch_data_from_url_async(session, url, timeout=timeout)
         return SpeechResponse(200, {}, data)
+    check_batch_stop()
     status, response_headers, response_body = await send_http_request(method, url, headers, body, timeout)
     return SpeechResponse(status, response_headers, response_body)
 
@@ -194,6 +212,10 @@ async def speech_post(
         get_text("speech_timeout", operation=operation, seconds=timeout),
         lambda e: get_text("speech_network_error", operation=operation, e=e),
     )
+    # A provider may echo the credential in a syntactically valid trace ID.
+    # Drop it before either an HTTP failure or a later body error can display it.
+    if client.api_key and client.api_key in response.logid:
+        response.headers.pop("x-tt-logid", None)
     if not 200 <= response.status < 300:
         raise RetryableRequestError(
             str(error_handler(response) if error_handler else speech_error(operation, response)),
@@ -229,20 +251,24 @@ def iter_json_objects(text):
     JSON objects from a streamed body: newline-delimited, concatenated, or
     server-sent-event style ("data: {...}") lines.
     """
-    text = re.sub(r"(?m)^\s*data:\s*", "", text)
+    # Strip only SSE framing. Searching ahead for the next brace can silently
+    # lose broken audio records or mistake a keepalive comment for a response.
+    text = text.removeprefix("\ufeff").replace("\r", "\n")
+    text = re.sub(r"(?m)^[ \t]*(?:data:[ \t]*|(?:event|id|retry)?:[^\n]*)", "", text)
     decoder = json.JSONDecoder()
     index = 0
     while index < len(text):
-        while index < len(text) and text[index] not in "{[":
+        while index < len(text) and text[index].isspace():
             index += 1
         if index >= len(text):
             return
         try:
-            obj, index = decoder.raw_decode(text, index)
-        except ValueError:
-            # Failing beats returning silently truncated audio.
+            obj, end = decoder.raw_decode(text, index)
+        except (ValueError, RecursionError):
             raise BytePlusException(get_text("speech_stream_unreadable", position=index)) from None
-        if isinstance(obj, dict):
-            yield obj
-        elif isinstance(obj, list):
-            yield from (item for item in obj if isinstance(item, dict))
+        records = obj if isinstance(obj, list) else (obj,)
+        for record in records:
+            if not isinstance(record, dict):
+                raise BytePlusException(get_text("speech_stream_unreadable", position=index))
+            yield record
+        index = end

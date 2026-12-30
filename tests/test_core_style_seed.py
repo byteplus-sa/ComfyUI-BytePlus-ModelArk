@@ -10,40 +10,29 @@ Needs a ComfyUI checkout and a Python env with torch and the BytePlus SDK:
 import asyncio
 import base64
 import importlib
-import inspect
 import io
 import json
 import os
 import sys
 import tempfile
-import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from tests.support import (
+    COMFY_ROOT,
+    PACKAGE_NAME,
+    PLUGIN_ROOT,
+    assert_matches_sdk as sdk_accepts,
+    isolate_credentials,
+    requires_comfyui,
+)
+
 WORKFLOW_DIR = os.path.join(PLUGIN_ROOT, "example_workflows")
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
 SEED_MAX = 2147483647
 SEED_TOOLTIP = "Seed controls whether the node should re-run; results are non-deterministic regardless of seed."
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    # Importing comfy.model_management probes CUDA unless this is set; the tests need no GPU
-    # (CI installs CPU-only torch).
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     from comfy_api.latest import io as comfy_io
 
     constants = importlib.import_module(f"{PACKAGE_NAME}.nodes.constants")
@@ -61,10 +50,7 @@ if COMFY_ROOT:
 
 
 def setUpModule():
-    # Hide the tester's own BYTEPLUS_* variables and user/.env (see tests/support.py).
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -116,15 +102,6 @@ def option_children(schema_input, key):
 def load_workflow(name):
     with open(os.path.join(WORKFLOW_DIR, name), encoding="utf-8") as f:
         return json.load(f)
-
-
-def sdk_accepts(method, kwargs):
-    """Bind request kwargs to the real SDK method (a wrong name fails here, not only live)."""
-    fn = inspect.unwrap(method)
-    for cell in fn.__closure__ or ():
-        if inspect.isfunction(cell.cell_contents) and cell.cell_contents.__name__ == fn.__name__:
-            fn = cell.cell_contents
-    inspect.signature(fn).bind(None, **kwargs)
 
 
 def sine_audio(seconds=1.0, sample_rate=24000, channels=1):
@@ -553,6 +530,57 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(responses.calls[0]["input"][0]["content"], [{"type": "input_text", "text": "Describe it."}])
         self.assertEqual(self.uploads, [])
 
+    async def test_numbered_media_order_is_independent_of_serialization(self):
+        import itertools
+        import wave
+
+        import torch
+        from PIL import Image
+
+        async def identify_file(client, path, **kwargs):
+            if path.endswith(".jpg"):
+                with Image.open(path) as image:
+                    return f"image-{image.width}"
+            if path.endswith(".wav"):
+                with wave.open(path, "rb") as audio:
+                    return f"audio-{audio.getnframes()}"
+            with open(path, "rb") as file:
+                return file.read().decode()
+
+        nodes_seed.upload_file_to_ark = identify_file
+        for order in itertools.permutations((1, 2, 3)):
+            with self.subTest(order=order):
+                client, responses = self.client(reply())
+                await self.run_node(
+                    client,
+                    model={"model": "Seed 2.0 Mini"},
+                    images={f"image_{i if i < 3 else 10}": torch.zeros((1, 8, i, 3)) for i in order},
+                    videos={f"video_{i}": FakeVideo(f"video-{i}".encode()) for i in order},
+                    audios={f"audio_{i}": sine_audio(0.01 * i, 8000) for i in order},
+                )
+                content = responses.calls[0]["input"][0]["content"]
+                self.assertEqual(
+                    [item["file_id"] for item in content if "file_id" in item],
+                    [
+                        "image-1",
+                        "image-2",
+                        "image-3",
+                        "video-1",
+                        "video-2",
+                        "video-3",
+                        "audio-80",
+                        "audio-160",
+                        "audio-240",
+                    ],
+                )
+
+    async def test_malformed_media_group_fails_before_billing(self):
+        client, responses = self.client(reply())
+        for group in ("images", "videos", "audios"):
+            with self.subTest(group=group), self.assertRaisesRegex(BytePlusException, group):
+                await self.run_node(client, model={"model": "Seed 2.0 Mini"}, **{group: ["invalid"]})
+        self.assertEqual((self.uploads, responses.calls), ([], []))
+
     async def test_audio_limits(self):
         client, _responses = self.client(reply())
         too_many = {f"audio_{i}": sine_audio(0.1) for i in range(1, 6)}
@@ -627,6 +655,33 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
         await self.run_node(client, "Fresh.", model, turns=1)
         self.assertNotIn("previous_response_id", responses.calls[2])
         self.assertNotIn((self.session, "7"), nodes_seed.SEED_LAST_RESPONSES)
+
+    async def test_invalid_linked_controls_stop_before_upload_or_billing(self):
+        for name, invalid in {
+            "turns": (0, 11, True, 1.5),
+            "fps": (0.19, 5.01, False),
+            "temperature": (-0.01, 2.01, True),
+        }.items():
+            for value in (*invalid, float("inf"), float("nan"), "invalid"):
+                with self.subTest(name=name, value=value):
+                    client, responses = self.client(reply())
+                    params = {"model": "Seed 2.0 Mini", "videos": {"video_1": FakeVideo()}}
+                    controls = {name: value}
+                    if name == "temperature":
+                        params.update(controls)
+                        controls = {}
+                    with self.assertRaisesRegex(BytePlusException, name):
+                        await self.run_node(client, model=params, **controls)
+                    self.assertEqual(self.uploads, [])
+                    self.assertEqual(responses.calls, [])
+
+    async def test_linked_turn_limits_and_media_bounds(self):
+        for turns, fps, temp in ((None, 0.2, 0.0), ("1", 5.0, 2.0), (10, 1.0, 1.5)):
+            client, responses = self.client(reply())
+            model = {"model": "Seed 2.0 Mini", "temperature": temp, "videos": {"video_1": FakeVideo()}}
+            await self.run_node(client, model=model, turns=turns, fps=fps)
+            self.assertEqual(self.uploads[-1]["fps"], fps)
+            self.assertEqual(responses.calls[0]["temperature"], temp)
 
     async def test_turns_limits_the_conversation_length(self):
         client, responses = self.client(*[reply(f"R{i}", f"resp-{i}") for i in range(1, 8)])
@@ -709,6 +764,57 @@ class SeedRequestTests(unittest.IsolatedAsyncioTestCase):
                 client, _ = self.client(bad)
                 with self.assertRaisesRegex(BytePlusException, r"^\[BytePlus\] "):
                     await self.run_node(client)
+
+    async def test_only_complete_answers_can_continue_a_conversation(self):
+        for details in ({"reason": "max_output_tokens"}, {"content_filter": {"type": "filtered"}}):
+            client, responses = self.client(reply("Partial.", status=None, incomplete_details=details))
+            with self.subTest(details=details), self.assertRaises(BytePlusException):
+                await self.run_node(client, turns=2)
+            self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
+        for status in ("failed", "incomplete", "in_progress"):
+            for item in (False, True):
+                data = reply("Partial text.", "resp-partial", status="completed")
+                (data["output"][-1] if item else data)["status"] = status
+                client, responses = self.client(data)
+                with self.subTest(status=status, item=item):
+                    with self.assertRaises(BytePlusException):
+                        await self.run_node(client, turns=2)
+                    self.assertEqual(len(responses.calls), 1)
+                    self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
+
+    async def test_completed_stream_preserves_full_text_despite_missing_deltas_or_a_late_reset(self):
+        class Completed:
+            response = SimpleNamespace(model_dump=lambda: reply("Finished.", status="completed"))
+
+        def stream():
+            yield Completed()
+            raise ConnectionResetError("after completion")
+
+        client, responses = self.client()
+        responses.create = mock.Mock(return_value=stream())
+        with mock.patch(f"{PACKAGE_NAME}.nodes.executor.ResponseCompletedEvent", Completed):
+            text, raw = await self.run_node(client, stream=True)
+        self.assertEqual(text, "Finished.")
+        self.assertEqual(nodes_seed.response_text(json.loads(raw)), text)
+        responses.create.assert_called_once()
+
+    async def test_missing_response_id_cannot_replay_an_older_answer(self):
+        client, responses = self.client(reply("First."), reply("Second.", None), reply("Third."))
+        for expected in ("First.", "Second.", "Third."):
+            text, _ = await self.run_node(client, turns=3)
+            self.assertEqual(text, expected)
+        self.assertEqual([q.get("previous_response_id") for q in responses.calls], [None, "resp-1", None])
+
+    async def test_bad_response_ids_cannot_be_logged_or_reused(self):
+        for value in ("ark-key", "bad\nid", "https://example.invalid/result", ["nested"]):
+            client, responses = self.client(reply("Text.", value))
+            with self.subTest(value=value), mock.patch(f"{PACKAGE_NAME}.nodes.executor.log_msg") as messages:
+                with self.assertRaises(BytePlusException) as caught:
+                    await self.run_node(client, turns=2)
+                self.assertEqual(len(responses.calls), 1)
+                self.assertNotIn(str(value), str(caught.exception))
+                self.assertNotIn(str(value), str(messages.call_args_list))
+                self.assertFalse(nodes_seed.SEED_LAST_RESPONSES)
 
     async def test_stream_uses_executor_stream(self):
         payloads = []

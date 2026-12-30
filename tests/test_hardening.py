@@ -16,31 +16,15 @@ import io
 import json
 import os
 import re
-import sys
 import tempfile
-import types
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-COMFY_ROOT = os.environ.get("COMFYUI_ROOT")
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-requires_comfyui = unittest.skipUnless(COMFY_ROOT, "Set COMFYUI_ROOT to a ComfyUI checkout to run these tests.")
+from tests.support import COMFY_ROOT, PACKAGE_NAME, PLUGIN_ROOT, isolate_credentials, requires_comfyui
 
 if COMFY_ROOT:
-    if COMFY_ROOT not in sys.path:
-        sys.path.insert(0, COMFY_ROOT)
-    import utils  # noqa: F401, E402  (ComfyUI's utils package, before anything shadows it)
-    import comfy.cli_args  # noqa: E402
-
-    comfy.cli_args.args.cpu = True
-
-    PACKAGE_NAME = "byteplus_plugin_test"
-    if PACKAGE_NAME not in sys.modules:
-        package = types.ModuleType(PACKAGE_NAME)
-        package.__path__ = [PLUGIN_ROOT]
-        sys.modules[PACKAGE_NAME] = package
-
     nodes_shared = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_shared")
     nodes_video = importlib.import_module(f"{PACKAGE_NAME}.nodes.nodes_video")
     seedream_utils = importlib.import_module(f"{PACKAGE_NAME}.nodes.seedream_utils")
@@ -49,8 +33,6 @@ if COMFY_ROOT:
 
 def setUpModule():
     if COMFY_ROOT:
-        from tests.support import isolate_credentials
-
         unittest.addModuleCleanup(isolate_credentials())
 
 
@@ -394,6 +376,219 @@ class UploadCacheTests(unittest.IsolatedAsyncioTestCase):
     async def upload(self, client):
         with self.assertLogs("BytePlus", level="INFO"):
             return await nodes_shared.upload_file_to_ark(client, self.image)
+
+    async def test_overlapping_file_uploads_create_once_per_account_and_preprocessing_policy(self):
+        import time
+
+        files = FakeFiles()
+        clients = [self.client(files, api_key=key) for key in ("a", "b")]
+        original_create = files.create
+
+        def create(**kwargs):
+            time.sleep(0.01)
+            return original_create(**kwargs)
+
+        files.create = create
+        cases = [(client, model) for client in clients for model in ("a", "b")]
+        outputs = await asyncio.gather(
+            *(nodes_shared.upload_file_to_ark(client, self.image, 2, model=model) for client, model in cases * 4)
+        )
+        self.assertEqual(len(files.created), len(cases))
+        self.assertEqual(len(set(outputs)), len(cases))
+        self.assertEqual(outputs, outputs[: len(cases)] * 4)
+
+    async def test_upload_lifetimes_do_not_delete_another_active_requests_files(self):
+        files = FakeFiles()
+        files.delete = mock.Mock()
+        client = self.client(files)
+        lifetimes = [86400, 604800, 2592000]
+
+        async def uploads():
+            return await asyncio.gather(
+                *(nodes_shared.upload_file_to_ark(client, self.image, expire_seconds=ttl) for ttl in lifetimes)
+            )
+
+        ids = await uploads()
+        self.assertEqual(len(set(ids)), len(lifetimes))
+        nodes_shared.UPLOAD_CACHE_STORE.load()
+        self.assertEqual(await uploads(), ids)
+        self.assertCountEqual(files.created, ids)
+        files.delete.assert_not_called()
+
+    async def test_eviction_while_persisting_a_refreshed_expiry_cannot_return_a_deleted_id(self):
+        files = FakeFiles()
+        client = self.client(files)
+        old = await self.upload(client)
+        store = nodes_shared.UPLOAD_CACHE_STORE
+        save = store.save
+        started, resume = threading.Event(), threading.Event()
+
+        def delayed_save():
+            if not started.is_set():
+                started.set()
+                resume.wait(10)
+            save()
+
+        with mock.patch.object(store, "save", delayed_save):
+            pending = asyncio.create_task(nodes_shared.upload_file_to_ark(client, self.image))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 5))
+                files.retrieve_errors[old] = StatusError(404)
+                replacement = await self.upload(client)
+            finally:
+                resume.set()
+            self.assertNotEqual(replacement, old)
+            self.assertEqual(await pending, replacement)
+            self.assertEqual(files.created, [old, replacement])
+
+    async def test_late_retrieval_cannot_discard_or_reuse_an_obsolete_upload(self):
+        for outcome in (404, 503, "timeout", "active"):
+            with self.subTest(outcome=outcome):
+                await self.check_late_retrieval(outcome)
+
+    async def check_late_retrieval(self, outcome):
+        files = FakeFiles()
+        client = self.client(files, api_key=f"fixture-{outcome}")
+        old = await self.upload(client)
+        retrieve = files.retrieve
+        started, resume = threading.Event(), threading.Event()
+
+        def stale(file_id):
+            if file_id == old:
+                if not started.is_set():
+                    started.set()
+                    resume.wait(10)
+                    if outcome == "active":
+                        return retrieve(file_id)
+                    if outcome == "timeout":
+                        raise TimeoutError
+                    raise StatusError(outcome)
+                raise StatusError(404)
+            return retrieve(file_id)
+
+        files.retrieve = stale
+        pending = asyncio.create_task(nodes_shared.upload_file_to_ark(client, self.image))
+        try:
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            replacement = await self.upload(client)
+        finally:
+            resume.set()
+        self.assertNotEqual(replacement, old)
+        self.assertEqual(await pending, replacement)
+        self.assertEqual(files.created, [old, replacement])
+
+    async def test_cancellation_reclaims_only_the_file_created_by_this_attempt(self):
+        for phase in ("create", "activate"):
+            files = FakeFiles()
+            client = self.client(files, api_key=phase)
+            started, resume = threading.Event(), threading.Event()
+            files.delete = mock.Mock()
+            original = files.create if phase == "create" else files.retrieve
+
+            def delayed(started=started, resume=resume, original=original, **kw):
+                started.set()
+                resume.wait(10)
+                if "file" in kw:
+                    kw["file"].read()
+                return original(**kw)
+
+            with (
+                self.subTest(phase=phase),
+                mock.patch.object(files, "create" if phase == "create" else "retrieve", delayed),
+            ):
+                pending = asyncio.create_task(nodes_shared.upload_file_to_ark(client, self.image))
+                try:
+                    self.assertTrue(await asyncio.to_thread(started.wait, 5))
+                    pending.cancel()
+                    await asyncio.sleep(0)
+                finally:
+                    resume.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                files.delete.assert_called_once_with(file_id="file-1")
+                self.assertFalse(nodes_shared.UPLOAD_CACHE_STORE.keys())
+
+    async def test_interrupted_upload_stages_never_retry_or_continue(self):
+        interrupt = nodes_shared.comfy.model_management.InterruptProcessingException
+        for stage in ("create", "activate", "reuse"):
+            files = FakeFiles()
+            client = self.client(files, api_key=stage)
+            if stage == "reuse":
+                await self.upload(client)
+            method = "create" if stage == "create" else "retrieve"
+            with self.subTest(stage=stage), mock.patch.object(files, method, side_effect=interrupt()) as target:
+                with self.assertRaises(interrupt):
+                    await nodes_shared.upload_file_to_ark(client, self.image)
+                self.assertEqual(target.call_count, 1)
+                self.assertLessEqual(len(files.created), 1)
+
+    async def test_parallel_uploads_persist_every_file_without_blocking_the_event_loop_on_disk(self):
+        caller = threading.get_ident()
+        sync = os.fsync
+        writers = set()
+
+        def save(fd):
+            writers.add(threading.get_ident())
+            sync(fd)
+
+        files = FakeFiles()
+        clients = [self.client(files, api_key=f"owner-{i}") for i in range(12)]
+        with mock.patch.object(os, "fsync", save):
+            ids = await asyncio.gather(*(nodes_shared.upload_file_to_ark(client, self.image) for client in clients))
+        self.assertTrue(writers)
+        self.assertNotIn(caller, writers)
+        loaded = nodes_shared.UploadCacheStore(self.cache_file)
+        loaded.load()
+        keys = loaded.keys()
+        self.assertEqual(len(keys), len(clients))
+        self.assertCountEqual(ids, [loaded.get(k)["file_id"] for k in keys])
+
+    async def test_malformed_upload_handle_is_never_polled_deleted_or_logged(self):
+        for value in (
+            "../private",
+            "https://example.org/?signature=private",
+            "private\nvalue",
+            "echoed-upload-key",
+            7,
+            [],
+        ):
+            files = FakeFiles()
+            files.create = mock.Mock(return_value=SimpleNamespace(id=value, status="active"))
+            files.retrieve = mock.Mock(wraps=files.retrieve)
+            files.delete = mock.Mock()
+            with self.subTest(value=value), self.assertLogs("BytePlus") as logs:
+                with self.assertRaises(nodes_shared.BytePlusException) as caught:
+                    await nodes_shared.upload_file_to_ark(self.client(files, "echoed-upload-key"), self.image)
+                self.assertNotIn("private", str(caught.exception))
+                if isinstance(value, str):
+                    self.assertNotIn(value, "\n".join(logs.output))
+                files.retrieve.assert_not_called()
+                files.delete.assert_not_called()
+                self.assertFalse(nodes_shared.UPLOAD_CACHE_STORE.keys())
+
+    async def test_bad_file_status_preserves_the_upload_boundary(self):
+        for status in (None, "https://example.org/?signature=private", "private", 42, []):
+            files = FakeFiles()
+            files.create = mock.Mock(return_value=SimpleNamespace(id="file-test", status=status))
+            files.retrieve = mock.Mock(side_effect=[SimpleNamespace(status=status), SimpleNamespace(status="active")])
+            files.delete = mock.Mock()
+            with self.subTest(status=status), self.assertLogs("BytePlus") as logs:
+                with self.assertRaises(nodes_shared.BytePlusException) as caught:
+                    await nodes_shared.upload_file_to_ark(self.client(files), self.image)
+                self.assertNotIn("private", str(caught.exception))
+                self.assertFalse(any("signature=private" in row or "Status: private" in row for row in logs.output))
+                files.create.assert_called_once()
+                files.retrieve.assert_called_once_with(file_id="file-test")
+                files.delete.assert_called_once_with(file_id="file-test")
+                self.assertFalse(nodes_shared.UPLOAD_CACHE_STORE.keys())
+
+    async def test_file_response_must_belong_to_the_requested_upload(self):
+        files = FakeFiles()
+        client = self.client(files)
+        with mock.patch.object(files, "retrieve", return_value=SimpleNamespace(id="unrelated", status="active")):
+            with self.assertRaises(nodes_shared.BytePlusException):
+                await nodes_shared.upload_file_to_ark(client, self.image)
+        self.assertEqual(nodes_shared.UPLOAD_CACHE_STORE.keys(), [])
 
     async def test_same_account_reuses_the_upload(self):
         files = FakeFiles()

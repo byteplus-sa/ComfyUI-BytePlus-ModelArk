@@ -5,7 +5,6 @@ import base64
 import asyncio
 import aiohttp
 import torch
-import numpy
 import PIL.Image
 import folder_paths
 import tempfile
@@ -13,8 +12,9 @@ import urllib.parse
 import ipaddress
 import comfy.model_management
 from yarl import URL
+from comfy_api.input_impl import VideoFromFile
 from .core_style import PublicOnlyResolver, _is_global_address
-from .nodes_shared import log_msg, wait_interruptible
+from .nodes_shared import log_msg, _pil_to_tensor, run_file_worker, wait_interruptible
 
 DEFAULT_DOWNLOAD_TIMEOUT = 60
 DEFAULT_DOWNLOAD_RETRIES = 3
@@ -157,18 +157,14 @@ async def _bounded_chunks(response, max_bytes):
         yield chunk
 
 
-def _image_bytes_to_tensor(image_data: bytes) -> torch.Tensor:
-    i = PIL.Image.open(io.BytesIO(image_data))
-    image = i.convert("RGB")
-    image = numpy.array(image).astype(numpy.float32) / 255.0
-    return torch.from_numpy(image)[None,]
+def _image_bytes_to_tensor(image_data: bytes, mode: str = "RGB") -> torch.Tensor:
+    """Decode RGB or RGBA as a single floating point image in [0, 1]."""
+    with PIL.Image.open(io.BytesIO(image_data)) as source:
+        return _pil_to_tensor(source, mode).unsqueeze(0)
 
 
 def _image_bytes_to_rgba_tensor(image_data: bytes) -> torch.Tensor:
-    """Decode image bytes to a (1, H, W, 4) RGBA tensor in [0, 1]."""
-    image = PIL.Image.open(io.BytesIO(image_data)).convert("RGBA")
-    array = numpy.array(image).astype(numpy.float32) / 255.0
-    return torch.from_numpy(array)[None,]
+    return _image_bytes_to_tensor(image_data, "RGBA")
 
 
 async def download_url_to_rgba_tensor_async(session: aiohttp.ClientSession, url: str) -> torch.Tensor | None:
@@ -209,20 +205,23 @@ async def b64_image_to_tensor_async(b64_data: str) -> torch.Tensor | None:
 async def _fetch_data_from_url_async(
     session: aiohttp.ClientSession,
     url: str,
-    timeout: int = DEFAULT_DOWNLOAD_TIMEOUT,
+    timeout: int | aiohttp.ClientTimeout = DEFAULT_DOWNLOAD_TIMEOUT,
     retries: int = DEFAULT_DOWNLOAD_RETRIES,
+    *,
+    max_bytes: int | None = None,
 ) -> bytes:
     """
     Fetch a URL asynchronously, retrying network errors, timeouts, 408, 429
     and 5xx.
     """
-    client_timeout = aiohttp.ClientTimeout(total=timeout)
+    client_timeout = timeout if isinstance(timeout, aiohttp.ClientTimeout) else aiohttp.ClientTimeout(total=timeout)
+    limit = MAX_IMAGE_DOWNLOAD_BYTES if max_bytes is None else max_bytes
 
     async def attempt_once():
         async with public_download_response(session, url, client_timeout) as response:
             response.raise_for_status()
             with io.BytesIO() as data:
-                async for chunk in _bounded_chunks(response, MAX_IMAGE_DOWNLOAD_BYTES):
+                async for chunk in _bounded_chunks(response, limit):
                     data.write(chunk)
                 return data.getvalue()
 
@@ -343,6 +342,26 @@ async def download_to_file(
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(path)
+        raise
+
+
+async def download_video_artifact(url: str, service: str) -> VideoFromFile:
+    """Keep the local file only after the video is readable, including on interruption."""
+    if not service.isalnum():
+        raise ValueError("Expected a single service directory name.")
+    directory = os.path.join(folder_paths.get_temp_directory(), "BytePlus", service)
+    os.makedirs(directory, exist_ok=True)
+    descriptor, path = tempfile.mkstemp(suffix=".mp4", dir=directory)
+    try:
+        os.close(descriptor)
+        async with public_download_session(timeout=VIDEO_DOWNLOAD_TIMEOUT) as session:
+            await download_to_file(session, url, path)
+        video = VideoFromFile(path)
+        await wait_interruptible(run_file_worker(video.get_dimensions))
+        return video
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
         raise
 
 

@@ -22,6 +22,21 @@ from .seed_tts3_config import (
 )
 from .speech_api import speech_post
 
+# Preserve the ordered schema options while keeping validation independent of preset position.
+_PRESET_VOICES = frozenset(TTS_3_VOICE_IDS)
+_LANGUAGE_CODES = frozenset(TTS_3_LANGUAGES)
+# Unicode word characters, excluding the one non-alphanumeric member.
+_SPOKEN_CHARACTER = re.compile(r"[^\W_]")
+
+
+def _has_spoken_words(text):
+    # Unclosed directions are literal text. Stop stripping at the last ']'
+    # so a run of unmatched '[' cannot repeatedly scan the remaining suffix.
+    end = text.rfind("]") + 1
+    if end:
+        text = re.sub(r"\[[^\]]*\]", "", text[:end]) + text[end:]
+    return _SPOKEN_CHARACTER.search(text) is not None
+
 
 def _invalid(field, hint, **kwargs):
     return BytePlusException(get_text("tts3_invalid_input", field=field, hint=get_text(hint, **kwargs)))
@@ -64,7 +79,7 @@ def build_tts3_request(
     text, ssml = _text(text, "text"), _text(ssml, "ssml")
     if bool(text) == bool(ssml) or len(text) > 10000:
         raise _invalid("text / ssml", "tts3_input_text")
-    if text and not any(char.isalnum() for char in re.sub(r"\[[^\]]*\]", "", text)):
+    if text and not _has_spoken_words(text):
         raise _invalid("text", "tts3_input_spoken_words")
     custom_speaker_id = _text(custom_speaker_id, "custom_speaker_id")
     voice_id = custom_speaker_id or _text(voice, "voice")
@@ -72,12 +87,12 @@ def build_tts3_request(
         not voice_id
         or voice_id in (".", "..")
         or any(ord(char) < 32 or ord(char) == 127 for char in voice_id)
-        or (not custom_speaker_id and voice_id not in TTS_3_VOICE_IDS)
+        or (not custom_speaker_id and voice_id not in _PRESET_VOICES)
     ):
         raise _invalid("voice", "tts3_input_voice")
     if str(sample_rate) not in SEED_TTS_SAMPLE_RATES:
         raise _invalid("sample_rate", "tts3_input_option")
-    if language_code not in TTS_3_LANGUAGES:
+    if not isinstance(language_code, str) or language_code not in _LANGUAGE_CODES:
         raise _invalid("language_code", "tts3_input_option")
     booleans = {
         "enable_subtitle": enable_subtitle,
@@ -371,9 +386,14 @@ class BytePlusSeedTTS3(comfy_io.ComfyNode):
         speech_ms = len(pcm) * 1000 / (2 * int(sample_rate)) - body["silence_duration"]
         last_cue_ms = max((segment["end_ms"] for segment in segments), default=0)
         srt = build_srt(segments) if speech_ms - last_cue_ms <= 5000 else ""
+        subtitles = json.dumps({"raw": alignments, "segments": segments}, ensure_ascii=False)
+        # Check the rendered metadata, including extra word fields and joined text.
+        key = speech_client.api_key
+        if key and (key in session_id or json.dumps(key, ensure_ascii=False)[1:-1] in subtitles):
+            raise BytePlusException(get_text("tts3_stream_invalid"))
         return comfy_io.NodeOutput(
             await asyncio.to_thread(pcm16_to_audio, pcm, int(sample_rate)),
-            json.dumps({"raw": alignments, "segments": segments}, ensure_ascii=False),
+            subtitles,
             srt,
             session_id,
         )

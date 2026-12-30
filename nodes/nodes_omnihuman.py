@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 
+import comfy.model_management
 import folder_paths
 from comfy_api.latest import io as comfy_io
 
@@ -23,7 +24,7 @@ from .omnihuman_api import (
 )
 from .omnihuman_media import collect_video, prepare_media, upload_media
 
-_TASK_LOCKS = {}
+_TASK_LOCKS: dict[str, list] = {}
 _CATEGORY = f"{GLOBAL_CATEGORY}/OmniHuman"
 
 
@@ -231,6 +232,7 @@ class BytePlusOmniHuman(comfy_io.ComfyNode):
                 if not handle:
                     urls = await upload_media(cls, prepared)
                     body = build_request(*urls, prompt=prompt, enable_watermark=enable_watermark)
+                    comfy.model_management.throw_exception_if_processing_interrupted()
                     handle = {"credential_hash": key_hash, "request_hash": request_hash, "task_id": None}
                     _write_handle(node_id, handle)
                     try:
