@@ -113,6 +113,7 @@ SMOOTH_DETECT_ONLY = "detect only"
 COMPARISON_MAX_SHORT_SIDE = 1080
 COMPARISON_SWEEP_SECONDS = 4.0
 COMPARISON_TIME_EPSILON = 1e-6  # PyAV reports the container origin in whole microseconds.
+COMPARISON_ENCODER_OPTIONS = {"crf": "18", "preset": "veryfast"}
 SIDE_BY_SIDE_MAX_WIDTH = 3840
 
 
@@ -801,7 +802,7 @@ def _render_synced(source, result, out_path, size_for, compose, still_time=None)
                     out_stream = output.add_stream("libx264", rate=rate)
                     out_stream.height, out_stream.width = composed.shape[:2]
                     out_stream.pix_fmt = "yuv420p"
-                    out_stream.options = {"crf": "18", "preset": "veryfast"}
+                    out_stream.options = COMPARISON_ENCODER_OPTIONS.copy()
                 # Compositors return a fresh contiguous RGB buffer that the encoder can borrow.
                 for packet in out_stream.encode(av.VideoFrame.from_numpy_buffer(composed, format="rgb24")):
                     output.mux(packet)

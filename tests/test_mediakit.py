@@ -934,13 +934,29 @@ class NodeTests(NodeFixture):
         import av
         import numpy
 
+        draw_labels = nodes_mediakit._draw_labels
+
         def render(left, right):
             make_video(self.source, 160, 128, 24, 1, 0, offset=left)
             make_video(self.enhanced, 160, 128, 24, 1, 2, offset=right)
-            path, *stills = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
+            composed = []
+
+            def record_frame(frame):
+                rgb = draw_labels(frame)
+                composed.append(rgb.copy())
+                return rgb
+
+            # Compare every RGB sample before and after compression. Pin x264 to one
+            # thread here so parallel slice decisions cannot affect pixel equality.
+            with (
+                mock.patch.dict(nodes_mediakit.COMPARISON_ENCODER_OPTIONS, threads="1"),
+                mock.patch.object(nodes_mediakit, "_draw_labels", record_frame),
+            ):
+                path, *stills = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
             with av.open(path) as clip:
                 frames = [f.to_ndarray(format="rgb24") for f in clip.decode(video=0)]
-            return numpy.stack(frames), *(frame.numpy() for frame in stills)
+            self.assertEqual((len(composed), len(frames)), (24, 24))
+            return numpy.stack(composed), numpy.stack(frames), *(frame.numpy() for frame in stills)
 
         baseline = render(0, 0)
         for left, right in ((1, 2), (12, 0), (0, 12), (12, 12), (24, 12)):
