@@ -803,8 +803,9 @@ def _render_synced(source, result, out_path, size_for, compose, still_time=None)
                     out_stream.height, out_stream.width = composed.shape[:2]
                     out_stream.pix_fmt = "yuv420p"
                     out_stream.options = COMPARISON_ENCODER_OPTIONS.copy()
-                # Compositors return a fresh contiguous RGB buffer that the encoder can borrow.
-                for packet in out_stream.encode(av.VideoFrame.from_numpy_buffer(composed, format="rgb24")):
+                # Use FFmpeg-owned planes for the RGB to YUV conversion. A tightly
+                # packed NumPy array has no guaranteed padding for swscale.
+                for packet in out_stream.encode(av.VideoFrame.from_ndarray(composed, format="rgb24")):
                     output.mux(packet)
                 index += 1
             if out_stream is None:

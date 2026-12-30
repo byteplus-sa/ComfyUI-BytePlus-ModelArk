@@ -952,17 +952,24 @@ class NodeTests(NodeFixture):
                 mock.patch.dict(nodes_mediakit.COMPARISON_ENCODER_OPTIONS, threads="1"),
                 mock.patch.object(nodes_mediakit, "_draw_labels", record_frame),
             ):
-                path, *stills = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
+                path, before, after = nodes_mediakit.build_comparison(self.source, self.enhanced, 0.5)
             with av.open(path) as clip:
-                frames = [f.to_ndarray(format="rgb24") for f in clip.decode(video=0)]
+                frames = list(clip.decode(video=0))
             self.assertEqual((len(composed), len(frames)), (24, 24))
-            return numpy.stack(composed), numpy.stack(frames), *(frame.numpy() for frame in stills)
+            return {
+                "composed RGB": numpy.stack(composed),
+                "decoded YUV": numpy.stack([f.to_ndarray(format="yuv420p") for f in frames]),
+                "decoded RGB": numpy.stack([f.to_ndarray(format="rgb24") for f in frames]),
+                "source still": before.numpy(),
+                "result still": after.numpy(),
+            }
 
         baseline = render(0, 0)
         for left, right in ((1, 2), (12, 0), (0, 12), (12, 12), (24, 12)):
             with self.subTest(source=left, result=right):
-                for actual, expected in zip(render(left, right), baseline, strict=True):
-                    numpy.testing.assert_array_equal(actual, expected)
+                rendered = render(left, right)
+                for stage, expected in baseline.items():
+                    numpy.testing.assert_array_equal(rendered[stage], expected, err_msg=stage)
 
     def test_audio_can_start_before_the_video_without_losing_the_last_frames(self):
         import av
