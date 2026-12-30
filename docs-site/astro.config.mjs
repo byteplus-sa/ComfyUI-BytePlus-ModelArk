@@ -37,7 +37,7 @@ export default defineConfig({
 	base: '/ComfyUI-BytePlus-ModelArk',
 	integrations: [
 		starlight({
-			title: 'BytePlus ModelArk for ComfyUI',
+			title: 'BytePlus for ComfyUI',
 			logo: {
 				light: './src/assets/byteplus-mark-light.svg',
 				dark: './src/assets/byteplus-mark-dark.svg',

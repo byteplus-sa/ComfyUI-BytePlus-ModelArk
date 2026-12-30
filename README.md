@@ -1,8 +1,10 @@
-# ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit
+# BytePlus for ComfyUI
 
-Use BytePlus models in ComfyUI with **your own BytePlus API keys**: Seedream images, Seedance videos, Hyper3D and Hitem3D 3D models, Seed / DeepSeek / GLM language models, ModelArk and Seed Speech audio, OmniHuman avatar videos, and AI MediaKit video and image enhancement.
+Generate images, videos, audio, text, and 3D models with Seedream, Seedance, and other BytePlus AI models.
 
-Calls go straight to BytePlus and are billed to your BytePlus account (contract pricing and resource packs apply). No Comfy credits are used.
+Use **your own BytePlus API keys**. Calls go straight to BytePlus and are billed to your BytePlus account. Contract pricing and resource packs apply. No Comfy credits are used.
+
+[Documentation](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/) · [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk)
 
 > **Status: v0.19.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
@@ -59,8 +61,6 @@ Registry publication and security review are separate. Check the version status 
 
 ## Contents
 
-Full documentation, with a page for every node and template: **https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/**. Install and update from the [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk).
-
 - [Quick Start](#quick-start)
 - [What's Included](#whats-included)
 - [API Keys](#api-keys)
@@ -71,7 +71,7 @@ Full documentation, with a page for every node and template: **https://byteplus-
 
 ## Quick Start
 
-**1. Install with Nodes Manager (recommended).** In a [local ComfyUI installation](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/tutorials/install-comfyui/), press **Esc** if the startup **Templates** dialog is open. Click **Extensions** or use the **top-left menu → Extensions**. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**. Choose **ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit** from **byteplus-sa** (`ComfyUI-BytePlus-ModelArk`) and click **Install**. For an existing installation, use **Update** on that card if available.
+**1. Install with Nodes Manager (recommended).** In a [local ComfyUI installation](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/tutorials/install-comfyui/), press **Esc** if the startup **Templates** dialog is open. Click **Extensions** or use the **top-left menu → Extensions**. In **Nodes Manager**, keep **Node Pack** selected and search for **byteplus**. Choose **BytePlus for ComfyUI** from **byteplus-sa** (`ComfyUI-BytePlus-ModelArk`) and click **Install**. For an existing installation, use **Update** on that card if available.
 
 Wait for completion and close Nodes Manager. Click **Apply Changes** if prompted. Otherwise quit and reopen Desktop or restart the ComfyUI server. Reload the editor after the restart.
 

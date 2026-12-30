@@ -1,6 +1,6 @@
 [project]
 name = "ComfyUI-BytePlus-ModelArk"
-description = "ComfyUI nodes for BytePlus ModelArk (Seedream, Seedance, Seed Audio 1.5, Seed/DeepSeek/GLM LLMs, Hyper3D and Hitem3D), Seed Speech (Seed Audio 1.0, TTS, ASR), Vision AI (OmniHuman avatars) and AI MediaKit enhancement, billed to your BytePlus account. Docs: https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/"
+description = "Generate images, videos, audio, text, and 3D models with Seedream, Seedance, and other BytePlus AI models. Usage is billed to your BytePlus account. Documentation: https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/"
 version = "0.19.0"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
@@ -14,7 +14,7 @@ Issues = "https://github.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/issues"
 
 [tool.comfy]
 PublisherId = "byteplus-sa"
-DisplayName = "ComfyUI BytePlus ModelArk, Speech, OmniHuman & MediaKit"
+DisplayName = "BytePlus for ComfyUI"
 Icon = "https://raw.githubusercontent.com/byteplus-sa/ComfyUI-BytePlus-ModelArk/main/assets/registry-icon.jpg"
 requires-comfyui = ">=0.31.0"
 
