@@ -5,7 +5,7 @@ description: "Every model the nodes offer, the model ID sent to BytePlus, and th
 
 import ModelTable from '../../components/ModelTable.astro';
 
-Most nodes show a short model name, and the node sends the dated model ID next to it to BytePlus. When BytePlus releases a new version of a model, the pack usually changes only the ID, so the name in your workflow keeps working. A few options (Seedream 4.5 and 4.0, Seedance 1.0 and the Seed Speech models) are shown as the ID itself. The tables below are generated from the pack's model list.
+Most nodes show a short model name, and the node sends the dated model ID next to it to BytePlus. When BytePlus releases a new version of a model, the pack usually changes only the ID, so the name in your workflow keeps working. A few options (Seedream 4.5 and 4.0, Seedance 1.0 and the Seed Speech TTS models) are shown as the ID itself. The tables below are generated from the pack's model list.
 
 ## Models by node
 
@@ -47,7 +47,7 @@ Only standard 2.5 offers Draft. A draft is always 480p. Seedance 2.5 Draft to Fi
 
 ## Models with extra requirements
 
-- **Seed Speech ASR:** the table above repeats the option name in the ID column, but the node sends these BytePlus resource IDs: `seed-asr-fast` uses `volc.seedasr.auc_turbo` (one request, audio up to 2 hours), `seed-asr-2.0` uses `volc.seedasr.auc` and `seed-asr-1.0` uses `volc.bigasr.auc` (both submit a task, audio up to 5 hours).
+- **[Seed Speech ASR](../nodes/seed-asr/)** offers `seed-asr-2.5-fast` by default and `seed-asr-2.5` for standard tasks. Choose `auto` or one of 103 short language codes in either mode.
 - **Seedance 1.0 First-Last-Frame to Video** offers Seedance 1.0 Pro only. Pro Fast has no last-frame support.
 - **Seedance 2.5 Flash and Seedream 5.5** are officially released. Activate the models in ModelArk for the region you use; availability still depends on your account and region.
 - **BytePlus LLM audio input** works only on Seed 2.0 Lite and Mini. Seed 2.0 Pro and Seed 2.1 Turbo reject audio. DeepSeek V4.1 Flash and GLM 5.3 Flash accept it but cannot hear it, so the node offers the audio input only for Lite and Mini.

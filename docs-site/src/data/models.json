@@ -42,9 +42,8 @@
    "seed-2-0-mini": "seed-2-0-mini-260428"
   },
   "SEED_ASR_MODELS": {
-   "seed-asr-fast": "volc.seedasr.auc_turbo",
-   "seed-asr-2.0": "volc.seedasr.auc",
-   "seed-asr-1.0": "volc.bigasr.auc"
+   "seed-asr-2.5-fast": "volc.seedasr.auc_turbo",
+   "seed-asr-2.5": "volc.seedasr.auc"
   }
  },
  "retired": {

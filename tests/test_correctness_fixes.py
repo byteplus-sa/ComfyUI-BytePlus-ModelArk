@@ -467,7 +467,7 @@ class SpeechMediaWorkOffTheLoopTests(unittest.IsolatedAsyncioTestCase):
         self.serve((200, {"X-Api-Status-Code": "20000000"}, result))
         with mock.patch.object(nodes_speech, "upload_to_comfy_storage", self.fake_upload):
             await nodes_speech.BytePlusSeedASR.execute(
-                self.client, "seed-asr-fast", audio=sine_audio(), context_image=torch.rand((1, 64, 64, 3))
+                self.client, "seed-asr-2.5-fast", audio=sine_audio(), context_image=torch.rand((1, 64, 64, 3))
             )
         self.assert_off_the_loop("audio_to_wav_bytes", "context_image_jpeg")
 
@@ -481,7 +481,7 @@ class SpeechMediaWorkOffTheLoopTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(nodes_speech, "upload_to_comfy_storage", self.fake_upload),
             mock.patch.object(nodes_speech, "SPEECH_ASR_POLL_SECONDS", 0),
         ):
-            await nodes_speech.BytePlusSeedASR.execute(self.client, "seed-asr-2.0", audio=sine_audio())
+            await nodes_speech.BytePlusSeedASR.execute(self.client, "seed-asr-2.5", audio=sine_audio())
         self.assert_off_the_loop("audio_to_wav_bytes")
 
     async def test_voice_clone(self):

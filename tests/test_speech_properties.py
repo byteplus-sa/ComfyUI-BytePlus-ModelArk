@@ -140,7 +140,7 @@ class SpeechProperties(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.assertRaisesRegex(BytePlusException, "45000151") as error:
                     await nodes_speech.BytePlusSeedASR.execute(
-                        object(), "seed-asr-fast", audio_url="https://example.org/a.wav"
+                        object(), "seed-asr-2.5-fast", audio_url="https://example.org/a.wav"
                     )
                 post.assert_awaited_once()
                 self.assertNotIn("private transcript", str(error.exception))

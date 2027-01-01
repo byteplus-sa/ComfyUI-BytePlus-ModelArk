@@ -19,7 +19,7 @@ A new audio file in which your speech clip is spoken in another language, Japane
 <Shot src="templates/multilingual-dubbing-workflow.webp" alt="The Multilingual Dubbing template in four groups: source speech, transcribe, translate, dub" caption="Four groups, one per step of the chain." />
 
 1. **Load Audio** (titled "Speech to dub (change me)") supplies the source clip. It points to a placeholder file, `speech_8s.wav`, so pick your own clip.
-2. **[Seed Speech ASR](../../nodes/seed-asr/)** (`seed-asr-fast`, `language` auto) transcribes it. The `text` output goes to a **Preview as Text** node called Transcript.
+2. **[Seed Speech ASR](../../nodes/seed-asr/)** transcribes the clip with `seed-asr-2.5-fast` and `language` set to `auto`. The `text` output goes to a **Preview as Text** node called Transcript.
 3. **[BytePlus LLM](../../nodes/byteplus-llm/)** (Seed 2.1 Turbo) translates the text. The target language is written in its system prompt ("Target language: Japanese."), and the answer is shown in a **Preview as Text** node called Translation.
 4. **[Seed Speech TTS](../../nodes/seed-tts/)** (`seed-tts-2.0`, a Japanese female voice) speaks the translation.
 5. **Save Audio (Advanced)** (titled "Save the dub") writes an MP3 to `BytePlus/Audio/dub`.
@@ -34,11 +34,11 @@ A new audio file in which your speech clip is spoken in another language, Japane
 
 ## Settings worth changing
 
-- **Target language in the LLM system prompt:** the only place the language is set. Write it as a plain language name.
+- Write the **target language** in the LLM system prompt as a plain language name, such as Japanese.
 - **`voice` in the TTS node:** voice names start with a language code. Choose one that matches the language you translate into.
 - **`speech_rate` in the TTS node:** a dub is not timed to the original. Raise or lower it when the result runs longer or shorter than the source.
-- **`language` in Seed Speech ASR:** leave `auto` for English or Chinese. Pick the language for other sources.
-- **`model` in Seed Speech ASR:** the fast model takes the clip inline. The 2.0 and 1.0 models upload it to Comfy.org storage first, which needs a login.
+- Set ASR `language` to the **source language**, such as `fil` for Filipino or `ceb` for Cebuano. Leave `auto` for English or Chinese, or turn on `enable_auto_lang` for broader detection.
+- Keep the ASR `model` on `seed-asr-2.5-fast` to send the clip directly to Seed Speech. For standard ASR (`seed-asr-2.5`), sign in to Comfy.org in ComfyUI so the node can upload the clip first.
 
 ## Example result
 

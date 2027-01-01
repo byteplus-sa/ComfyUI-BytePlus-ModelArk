@@ -22,7 +22,7 @@ A short audio episode with a host and a guest, an SRT subtitle file for it and a
 2. **[BytePlus LLM](../../nodes/byteplus-llm/)** (Seed 2.1 Turbo) replies with `HOST:`, `GUEST:` and `COVER:` lines. Three **Extract Text** nodes split them, and **Preview as Text** nodes show the host and guest lines.
 3. Two **[Seed Speech TTS](../../nodes/seed-tts/)** nodes, **Host voice** (an English female voice) and **Guest voice** (an English male voice), speak the lines with `seed-tts-2.0`.
 4. **Concatenate Audio** (titled "Join the two voices") joins the two clips, guest after host, and **Save Audio (Advanced)** writes an MP3 to `BytePlus/Audio/podcast`.
-5. **[Seed Speech ASR](../../nodes/seed-asr/)** (`seed-asr-fast`) transcribes the joined audio. Its `srt` output is shown in a **Preview as Text** node.
+5. **[Seed Speech ASR](../../nodes/seed-asr/)** transcribes the joined audio with `seed-asr-2.5-fast`. **Preview as Text** shows the `srt` output.
 6. **[Seedream 4.5 & 5.0](../../nodes/seedream/)** (Seedream 5.0 Flash, 1:1 at 1K) paints the cover from the `COVER:` prompt, and **Save Image** keeps it.
 
 ## Run it
@@ -37,7 +37,7 @@ A short audio episode with a host and a guest, an SRT subtitle file for it and a
 - **Topic:** add the tone or the audience, for example "for ten-year-olds".
 - **Host voice and Guest voice:** pick two clearly different voices. Voice names start with a language code, so keep both in the language of the dialogue.
 - **System prompt of the LLM:** change the number of sentences, or the language of the dialogue (then pick matching voices).
-- **`model` in Seed Speech ASR:** `seed-asr-fast` handles audio up to 2 hours in one request. The 2.0 and 1.0 models upload the audio to Comfy.org storage and need a login.
+- Keep the ASR `model` on `seed-asr-2.5-fast` for episodes up to 2 hours and 100 MB as WAV. For longer episodes, choose `seed-asr-2.5` and sign in to Comfy.org in ComfyUI so the node can upload the joined audio.
 - **Cover `model` and `size_preset`:** switch to Seedream 5.0 Pro, or pick another ratio for the cover.
 
 ## Example result

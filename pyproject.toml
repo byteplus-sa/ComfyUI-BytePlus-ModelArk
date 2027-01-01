@@ -1,7 +1,7 @@
 [project]
 name = "ComfyUI-BytePlus-ModelArk"
 description = "Generate images, videos, audio, text, and 3D models with Seedream, Seedance, and other BytePlus AI models. Usage is billed to your BytePlus account. Documentation: https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/"
-version = "0.19.0"
+version = "0.20.0"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 classifiers = ["Operating System :: OS Independent"]

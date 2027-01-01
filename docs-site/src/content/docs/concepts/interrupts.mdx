@@ -68,6 +68,8 @@ Do not start replacement work just because you interrupted a wait or cancellatio
 
 The Seedream, BytePlus LLM, Seed Speech and AI MediaKit nodes work differently. Interrupt stops the node's wait, but the pack sends no cancel request to BytePlus. A request or task that BytePlus already accepted may still finish and be billed.
 
+For [Seed Speech ASR](../../nodes/seed-asr/), **Interrupt** stops waiting for a fast response or checking the status of a standard task. Running the node again can start another billed transcription.
+
 ## Rejected inputs and results
 
 BytePlus can reject a task because of its content filter, for example with "Generated video contains sensitive content". That filter sometimes rejects harmless content. See [Content filter](../../troubleshooting/#content-filter) in Troubleshooting.

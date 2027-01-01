@@ -453,13 +453,15 @@ def load_models_config():
 
 
 class WorkflowTemplateTests(unittest.TestCase):
-    # Models that no template shows (their nodes stay; see test_templates_show_current_models_only).
+    # Older and retired model choices excluded from the shipped templates.
     LEGACY_MODEL_PREFIXES = (
         "seedance-1-",
         "seedream-4-",
         "seed-tts-1.0",
         "seed-icl-1.0",
         "seed-asr-1.0",
+        "seed-asr-2.0",
+        "seed-asr-fast",
     )
 
     # BytePlusSeedream / BytePlusSeedreamLayerSeparation (core-style): inputs per
@@ -809,7 +811,7 @@ class WorkflowTemplateTests(unittest.TestCase):
                 for node in workflow["nodes"]:
                     if node["type"].startswith("BytePlus"):
                         self.assertEqual(node["properties"]["cnr_id"], "ComfyUI-BytePlus-ModelArk")
-                        self.assertEqual(node["properties"]["ver"], "0.19.0")
+                        self.assertEqual(node["properties"]["ver"], "0.20.0")
 
     def test_dynamic_combo_templates_use_v3_namespaced_inputs(self):
         combo_inputs = {
@@ -1028,9 +1030,6 @@ class WorkflowTemplateTests(unittest.TestCase):
         self.assertEqual(nodes["BytePlusSeed"]["widgets_values"][1], "Seed 2.1 Turbo")
 
     def test_templates_show_current_models_only(self):
-        # Seedance 1.x, Seedream 4.x and the Seed Speech 1.0 models (TTS, ICL, ASR) keep
-        # their nodes / dropdown options, but no template shows them (Seedance 1.5 is
-        # retired and not offered at all).
         for name in sorted(EXPECTED_WORKFLOWS):
             text = json.dumps(load_workflow(name))
             for prefix in self.LEGACY_MODEL_PREFIXES:
@@ -1589,7 +1588,12 @@ class WorkflowTemplateTests(unittest.TestCase):
         voices = [values[2] for values in self.node_values(workflow, "BytePlusSeedTTS")]
         self.assertEqual(len(voices), 2)
         self.assertEqual(len(set(voices)), 2)
-        self.assertEqual(self.node_values(workflow, "BytePlusSeedASR")[0][0], "seed-asr-fast")
+
+    def test_asr_templates_use_fast_file_recognition(self):
+        for title in ("Podcast Clip", "Multilingual Dubbing", "Seed Speech TTS and ASR"):
+            with self.subTest(title=title):
+                (asr,) = self.node_values(load_workflow(f"{title}.json"), "BytePlusSeedASR")
+                self.assertEqual(asr[:3], ["seed-asr-2.5-fast", "", "auto"])
 
     def test_character_template_references_the_asset_in_every_shot(self):
         workflow = load_workflow("Consistent Character Shots.json")
