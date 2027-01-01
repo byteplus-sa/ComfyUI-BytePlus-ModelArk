@@ -24,6 +24,7 @@ from .audio_utils import (
 from .constants import (
     DEFAULT_SPEECH_REGION,
     MAX_GENERATION_COUNT,
+    SEED_ASR_1_LOCALES,
     SEED_ASR_AUDIO_FORMATS,
     SEED_ASR_CONTEXT_IMAGE_MAX_PIXELS,
     SEED_ASR_CONTEXT_LANGUAGES,
@@ -36,7 +37,6 @@ from .constants import (
     SEED_ASR_QUERY_PATH,
     SEED_ASR_SAMPLE_RATE,
     SEED_ASR_STANDARD_MAX_BYTES,
-    SEED_ASR_STANDARD_ONLY_LANGUAGES,
     SEED_ASR_SUBMIT_PATH,
     SEED_ASR_ZH_VARIANTS,
     SEED_AUDIO_DEFAULT_SAMPLE_RATE,
@@ -1272,8 +1272,10 @@ def _validate_asr_inputs(
         raise BytePlusException(get_text("asr_both_inputs"))
     if enable_lid and mode == "fast":
         raise BytePlusException(get_text("asr_lid_standard_only"))
-    if mode == "fast" and language in SEED_ASR_STANDARD_ONLY_LANGUAGES:
-        raise BytePlusException(get_text("asr_language_standard_only", language=language))
+    if language not in SEED_ASR_LANGUAGES:
+        raise BytePlusException(get_text("asr_invalid_language"))
+    if model == "seed-asr-1.0" and language != "auto" and language not in SEED_ASR_1_LOCALES:
+        raise BytePlusException(get_text("asr_language_25_only", language=language))
     if context_image is not None and context_image_url:
         raise BytePlusException(get_text("asr_context_image_conflict"))
     if (context_image is not None or context_image_url) and resource_id == "volc.bigasr.auc":
@@ -1327,8 +1329,8 @@ def build_asr_request(
         context_image_url=context_image_url,
     )
     audio_config = _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channel_split)
-    if language and language != "auto":
-        audio_config["language"] = language
+    if language != "auto":
+        audio_config["language"] = SEED_ASR_1_LOCALES[language] if model == "seed-asr-1.0" else language
 
     request = {
         "model_name": "bigmodel",
@@ -1408,15 +1410,16 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
             node_id="BytePlusSeedASR",
             display_name="BytePlus Seed Speech ASR",
             category=SPEECH_CATEGORY,
-            description="Speech to text with Seed Speech ASR: transcript, utterance timings and SRT subtitles.",
+            description="Transcribe a clip or public audio URL with Seed ASR 2.5. Returns text, timings and SRT subtitles.",
             inputs=[
                 comfy_io.Combo.Input(
                     "model",
                     options=SEED_ASR_UI_OPTIONS,
                     default=SEED_ASR_UI_OPTIONS[0],
                     tooltip=(
-                        "seed-asr-fast: one request, audio up to 2 h / 100 MB. seed-asr-2.0 / 1.0: submit and "
-                        "poll, up to 5 h, more languages; connected audio is uploaded to Comfy.org storage."
+                        "Seed ASR 2.5 Fast sends a clip directly in one request (2 h / 100 MB). "
+                        "Standard ASR (2.5 or 1.0) submits a URL and polls for results (5 h / 512 MB). "
+                        "Standard uploads connected audio to Comfy.org storage."
                     ),
                 ),
                 comfy_io.String.Input(
@@ -1429,8 +1432,9 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     options=SEED_ASR_LANGUAGES,
                     default="auto",
                     tooltip=(
-                        "auto recognizes Chinese, English and Chinese dialects; pick a language for others. "
-                        "The last 16 languages need seed-asr-2.0 or 1.0."
+                        "auto recognizes Chinese, English and Chinese dialects. For other languages, "
+                        "choose a code (e.g. fil or ceb) or turn on enable_auto_lang. "
+                        "Both ASR 2.5 modes support 103 language codes."
                     ),
                 ),
                 comfy_io.Boolean.Input("enable_punc", default=True, tooltip="Add punctuation."),
@@ -1449,7 +1453,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     default="",
                     tooltip=(
                         "Names or terms to favour, one per line or comma-separated (up to 5000). "
-                        "Chinese-English model only: language auto or zh-CN."
+                        "Chinese-English model only: language auto or zh."
                     ),
                 ),
                 comfy_io.String.Input(
@@ -1467,7 +1471,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     "context_image_url",
                     default="",
                     advanced=True,
-                    tooltip="ASR 2.0 visual context: public JPEG/PNG URL (up to 500 KB). Or connect context_image.",
+                    tooltip="ASR 2.5 visual context: public JPEG/PNG URL (up to 500 KB). Or connect context_image.",
                 ),
                 comfy_io.Boolean.Input(
                     "enable_auto_lang",
@@ -1479,7 +1483,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     "enable_lid",
                     default=False,
                     advanced=True,
-                    tooltip="seed-asr-2.0 / 1.0: add a detected-language label (lid_lang) to each utterance.",
+                    tooltip="seed-asr-2.5 / 1.0: add a detected-language label (lid_lang) to each utterance.",
                 ),
                 comfy_io.Boolean.Input(
                     "enable_channel_split",
@@ -1544,7 +1548,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                 comfy_io.Image.Input(
                     "context_image",
                     optional=True,
-                    tooltip="ASR 2.0 visual context image (uploaded to Comfy.org storage, resized to fit 500 KB).",
+                    tooltip="ASR 2.5 visual context image (uploaded to Comfy.org storage, resized to fit 500 KB).",
                 ),
             ],
             outputs=[

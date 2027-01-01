@@ -1,6 +1,6 @@
 ---
 title: "Seed Speech TTS and ASR"
-description: "Speak a sentence with Seed Speech TTS 2.0, then transcribe the audio back to text and SRT subtitles with Seed Speech ASR."
+description: "Speak a sentence with Seed Speech TTS 2.0, then transcribe the audio to text and SRT subtitles with Seed ASR 2.5."
 template_file: Seed Speech TTS and ASR.json
 ---
 
@@ -12,7 +12,7 @@ import Media from '../../../components/Media.astro';
 
 ## What it makes
 
-One spoken sentence, its transcript and its subtitles. The template reads "Welcome to BytePlus Seed Speech. This sentence was synthesized, then transcribed again by the ASR node." in the TTS 2.0 voice Stokie, then sends that audio straight into the ASR node. The transcript that comes back is the original sentence, which shows both nodes working together.
+The template uses the TTS 2.0 voice Stokie to read a short greeting, then sends the finished clip to Seed ASR 2.5. You can play the audio and compare the transcript and timed subtitles with the original text.
 
 ## The workflow
 
@@ -20,7 +20,7 @@ One spoken sentence, its transcript and its subtitles. The template reads "Welco
 
 1. **[Seed Speech TTS](../../nodes/seed-tts/)** uses model `seed-tts-2.0` and the voice `en_female_stokie_uranus_bigtts` to speak the text. `context_text` is "Speak in a bright, friendly tone."
 2. **Preview Audio** plays the speech.
-3. **[Seed Speech ASR](../../nodes/seed-asr/)** takes the same audio, uses the fast model `seed-asr-fast` with `language` on auto, and returns the transcript, the utterance timings and an SRT.
+3. **[Seed Speech ASR](../../nodes/seed-asr/)** uses `seed-asr-2.5-fast` with `language` set to `auto`. It transcribes the same clip and returns text, utterance timings and SRT subtitles.
 4. **Preview as Text** (two nodes) show the `text` output and the `srt` output.
 
 ## Run it
@@ -34,8 +34,8 @@ One spoken sentence, its transcript and its subtitles. The template reads "Welco
 - **`text` (TTS):** write your own sentence. Pick a voice that supports its language.
 - **`voice`:** choose another TTS 2.0 voice. To use a cloned voice instead, switch `model` to `seed-icl-2.0` and fill `custom_speaker_id` (see [Seed Voice Clone](../seed-voice-clone/)).
 - **`context_text` and `emotion`:** steer the delivery with a style instruction or an emotion such as happy or sad. `context_text` is not billed.
-- **`hotwords` (ASR):** list names or terms to favour, one per line. The template has "BytePlus" and "Seed Speech". Hotwords work only with the Chinese-English model, `language` auto or zh-CN.
-- **`model` (ASR):** `seed-asr-2.0` covers more languages and runs as submit and poll. It uploads connected audio to Comfy.org storage first, so log in to your Comfy.org account in ComfyUI. The older `seed-asr-1.0` stays in the node, but no template uses it.
+- Use ASR `hotwords` to favour names or terms, one per line. The template includes "BytePlus" and "Seed Speech". Keep `language` on `auto` or `zh` and `enable_auto_lang` off. Clear the hotwords before choosing another language or turning on broader detection.
+- Keep the ASR `model` on `seed-asr-2.5-fast` to send the clip directly to Seed Speech. For longer recordings, choose `seed-asr-2.5` and sign in to Comfy.org in ComfyUI so the node can upload the audio.
 
 ## Example result
 
@@ -45,7 +45,7 @@ One spoken sentence, its transcript and its subtitles. The template reads "Welco
 
 ## Time and cost
 
-Each node sends one request to Seed Speech. The TTS `seed` is not sent to the API; it only decides whether ComfyUI runs the node again. Its control is set to `randomize`, so every run speaks the sentence again and bills again. Set it to `fixed` and ComfyUI reuses the cached result of an unchanged workflow without billing.
+With the default settings, TTS and fast ASR each send one request to Seed Speech. The TTS `seed` controls whether ComfyUI runs the node again. Its control is set to `randomize`, so every run speaks the sentence again and bills again. Set it to `fixed` and ComfyUI reuses the cached result of an unchanged workflow without billing.
 
 ## Related
 

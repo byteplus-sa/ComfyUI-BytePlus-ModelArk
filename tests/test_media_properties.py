@@ -67,7 +67,7 @@ class AudioProperties(unittest.TestCase):
                 tones = numpy.array([2000, 12000 if rate > 24000 else 1000])
                 channels = 0.5 * numpy.sin(2 * numpy.pi * tones[:, None] * time)
                 audio = {"waveform": torch.from_numpy(channels), "sample_rate": rate}
-                _, _, body = nodes_speech.build_asr_request("seed-asr-fast", audio=audio, enable_channel_split=True)
+                _, _, body = nodes_speech.build_asr_request("seed-asr-2.5-fast", audio=audio, enable_channel_split=True)
                 with wave.open(io.BytesIO(base64.b64decode(body["audio"]["data"]))) as wav:
                     self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getnframes()), (16000, 2, 1600))
                     pcm = numpy.frombuffer(wav.readframes(1600), dtype="<i2").reshape(-1, 2).T / 32768
@@ -106,7 +106,7 @@ class AudioProperties(unittest.TestCase):
             words = list(order)
             text = " , ".join(words) + "\r\n\n" + "\n".join(reversed(words))
             _, _, body = nodes_speech.build_asr_request(
-                "seed-asr-2.0",
+                "seed-asr-2.5",
                 audio_url="https://media.example/audio.wav",
                 hotwords=text,
                 remove_words=text,
@@ -191,7 +191,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
             {"context_image": image},
             {"audio": audio, "context_image": image, "audio_url": "https://cdn.example/file.wav"},
             {"audio": audio, "context_image": image, "context_image_url": "https://cdn.example/context.jpg"},
-            {"audio": audio, "context_image": image, "language": "en-US"},
+            {"audio": audio, "context_image": image, "language": "en"},
             {"audio": audio, "context_image": image, "enable_channel_split": True},
             {"audio": audio, "context_image": image, "end_window_size": 200},
             {"audio": audio, "context_image": image, "end_window_size": 300.5},
@@ -214,25 +214,25 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
         words = [f"term{i}" for i in range(5000)]
         hotwords = ", ".join(words) + "\n term0, ,term4999"
         for model in nodes_speech.SEED_ASR_MODELS:
-            options = {"audio_url": "https://cdn.example/file.wav", "language": "zh-CN"}
+            options = {"audio_url": "https://cdn.example/file.wav", "language": "zh"}
             with self.subTest(model=model):
                 _, _, body = nodes_speech.build_asr_request(model, hotwords=hotwords, **options)
                 context = json.loads(body["request"]["corpus"]["context"])
                 self.assertEqual([entry["word"] for entry in context["hotwords"]], words)
-                self.assertEqual(body["audio"]["language"], "zh-CN")
+                self.assertEqual(body["audio"]["language"], "zh-CN" if model == "seed-asr-1.0" else "zh")
                 with self.assertRaises(BytePlusException):
                     nodes_speech.build_asr_request(model, hotwords=hotwords + ",extra", **options)
 
     async def test_asr_uploads_preserve_the_same_context_as_direct_links(self):
         audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
         image = torch.zeros(1, 16, 16, 3)
-        options = {"language": "zh-CN", "hotwords": "City, Town, City", "context_text": "user: here\nbot: where"}
+        options = {"language": "zh", "hotwords": "City, Town, City", "context_text": "user: here\nbot: where"}
         audio_url, image_url = "https://cdn.example/asr.wav", "https://cdn.example/context.jpg"
 
         async def upload(_cls, kind, *_args):
             return {"audio": audio_url, "image": image_url}[kind]
 
-        for model in ("seed-asr-2.0", "seed-asr-fast"):
+        for model in ("seed-asr-2.5", "seed-asr-2.5-fast"):
             _, _, direct = nodes_speech.build_asr_request(
                 model, audio_url=audio_url, context_image_url=image_url, **options
             )
@@ -250,7 +250,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
 
     async def test_asr_upload_interrupt_stops_remaining_transfers_and_submission(self):
         audio = {"waveform": torch.zeros(1, 1, 32), "sampler_rate": 16000}
-        for model in ("seed-asr-fast", "seed-asr-2.0"):
+        for model in ("seed-asr-2.5-fast", "seed-asr-2.5"):
             with (
                 self.subTest(model=model),
                 mock.patch.object(
@@ -265,7 +265,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
             upload.assert_awaited_once()
 
     async def test_asr_size_limit_precedes_encoding_and_upload(self):
-        for model, seconds in (("seed-asr-fast", 1800), ("seed-asr-1.0", 9000), ("seed-asr-2.0", 9000)):
+        for model, seconds in (("seed-asr-2.5-fast", 1800), ("seed-asr-1.0", 9000), ("seed-asr-2.5", 9000)):
             clip = {"waveform": torch.zeros(2, seconds), "sample_rate": 1}
             with (
                 self.subTest(model=model),

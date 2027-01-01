@@ -132,6 +132,8 @@ Tests use stdlib `unittest` (pytest is not a dependency). `test_model_updates` f
 
 ## Gotchas
 
+- Keep file recognition on `BytePlusSeedASR`. The default `seed-asr-2.5-fast` uses `volc.seedasr.auc_turbo` and standard `seed-asr-2.5` uses `volc.seedasr.auc`. Both reuse the corresponding 2.0 resource IDs and offer `auto` and 103 short language codes. Only `seed-asr-1.0` maps those codes back to the earlier locales. Live checks in Singapore on 2027-01-01 verified all four outputs with connected audio on Fast and public WAV URLs on Standard. Standard uploads through Comfy.org were tested with fakes.
+
 - For the Image to UGC Video voiceover with the original `auto`, `sRGB`, `none` settings, the frontend adapts the unlinked Create Video control that the host cannot read. ComfyUI 0.31–0.33 requires numeric `bit_depth` 8. ComfyUI 0.44.0–0.45.1 requires `chroma_subsampling` `auto` instead of `none`. Raw API prompts bypass the hook and need the corresponding value. Keep the shipped graph unchanged.
 - Consistent Character Shots and Seedance Video Extension use the upstream ID `ConcatenateVideo`. On older hosts without `VideoFromList`, `nodes/video_compat.py` supplies that ID only if the registry lacks it. Keep matching video packets, preserve audio timing relative to each clip and fail explicitly on incompatible codecs or dimensions.
 - Comfy.org can replace the bytes at a repeated object name, even when each upload returns a different signed URL. Allocate a fresh object name on every upload cache miss. Test earlier links again after uploading later inputs.

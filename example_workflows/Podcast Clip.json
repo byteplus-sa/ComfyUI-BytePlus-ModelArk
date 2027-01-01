@@ -45,7 +45,7 @@
       ],
       "size": [
         340,
-        410
+        430
       ],
       "flags": {},
       "order": 2,
@@ -546,7 +546,7 @@
         "ver": "0.19.0"
       },
       "widgets_values": [
-        "seed-asr-fast",
+        "seed-asr-2.5-fast",
         "",
         "auto",
         true,

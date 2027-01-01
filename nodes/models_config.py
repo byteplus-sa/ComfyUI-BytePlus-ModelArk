@@ -147,12 +147,13 @@ SEED_TTS_2_UI_MODEL = "seed-tts-2.0"
 SEED_TTS_3_MODEL_MAP = {"dola-seed-tts-3.0": "dola-seed-tts-3.0"}
 SEED_TTS_3_MODEL = SEED_TTS_3_MODEL_MAP["dola-seed-tts-3.0"]
 
+# Seed ASR 2.5 replaced 2.0 on the same file resources (checked live 2027-01-01).
 # ASR: UI name -> (mode, X-Api-Resource-Id). "fast" answers in one request
 # (audio up to 2 h / 100 MB); "standard" submits a task and polls for the
 # result (public audio URL only, up to 5 h / 512 MB).
 SEED_ASR_MODELS = {
-    "seed-asr-fast": ("fast", "volc.seedasr.auc_turbo"),
-    "seed-asr-2.0": ("standard", "volc.seedasr.auc"),
+    "seed-asr-2.5-fast": ("fast", "volc.seedasr.auc_turbo"),
+    "seed-asr-2.5": ("standard", "volc.seedasr.auc"),
     "seed-asr-1.0": ("standard", "volc.bigasr.auc"),
 }
 SEED_ASR_UI_OPTIONS = list(SEED_ASR_MODELS.keys())

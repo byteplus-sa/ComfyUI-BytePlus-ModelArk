@@ -497,7 +497,7 @@
         "Node name for S&R": "BytePlusSeedASR"
       },
       "widgets_values": [
-        "seed-asr-fast",
+        "seed-asr-2.5-fast",
         "",
         "auto",
         true,

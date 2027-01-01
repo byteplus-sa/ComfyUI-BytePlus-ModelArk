@@ -1589,7 +1589,12 @@ class WorkflowTemplateTests(unittest.TestCase):
         voices = [values[2] for values in self.node_values(workflow, "BytePlusSeedTTS")]
         self.assertEqual(len(voices), 2)
         self.assertEqual(len(set(voices)), 2)
-        self.assertEqual(self.node_values(workflow, "BytePlusSeedASR")[0][0], "seed-asr-fast")
+
+    def test_asr_templates_use_fast_file_recognition(self):
+        for title in ("Podcast Clip", "Multilingual Dubbing", "Seed Speech TTS and ASR"):
+            with self.subTest(title=title):
+                (asr,) = self.node_values(load_workflow(f"{title}.json"), "BytePlusSeedASR")
+                self.assertEqual(asr[:3], ["seed-asr-2.5-fast", "", "auto"])
 
     def test_character_template_references_the_asset_in_every_shot(self):
         workflow = load_workflow("Consistent Character Shots.json")

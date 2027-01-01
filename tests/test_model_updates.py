@@ -1737,7 +1737,7 @@ class SeedASRTests(SpeechTestBase):
         super().tearDown()
 
     async def _run(self, **kwargs):
-        return await self.nodes.BytePlusSeedASR.execute(self.client, **{"model": "seed-asr-fast", **kwargs})
+        return await self.nodes.BytePlusSeedASR.execute(self.client, **{"model": "seed-asr-2.5-fast", **kwargs})
 
     async def test_fast_mode_with_audio_input(self):
         import base64
@@ -1747,7 +1747,7 @@ class SeedASRTests(SpeechTestBase):
         text, utterances, srt, duration = (
             await self._run(
                 audio=_sine_audio(1.0, 48000, channels=2),
-                language="zh-CN",
+                language="zh",
                 enable_speaker_info=True,
                 hotwords="Hamlet, Ophelia\nHamlet",
             )
@@ -1765,7 +1765,7 @@ class SeedASRTests(SpeechTestBase):
                 "rate": 16000,
                 "bits": 16,
                 "channel": 1,
-                "language": "zh-CN",
+                "language": "zh",
             },
         )
         with wave.open(io.BytesIO(base64.b64decode(audio["data"]))) as wav:
@@ -1788,7 +1788,7 @@ class SeedASRTests(SpeechTestBase):
             (200, {"X-Api-Status-Code": "20000001"}, {}),
             (200, {"X-Api-Status-Code": "20000000"}, self.RESULT),
         )
-        text, _, srt, _ = (await self._run(model="seed-asr-2.0", audio_url="https://cdn.example/talk.mp3")).result
+        text, _, srt, _ = (await self._run(model="seed-asr-2.5", audio_url="https://cdn.example/talk.mp3")).result
         self.assertEqual(text, "To be or not to be.")
         self.assertNotIn("Speaker", srt)
         self.assertEqual([c.url.rsplit("/", 1)[-1] for c in fake.calls], ["submit", "query", "query", "query"])
@@ -1811,7 +1811,7 @@ class SeedASRTests(SpeechTestBase):
         cases = [
             {},
             {"audio": _sine_audio(), "audio_url": "https://cdn.example/a.wav"},
-            {"model": "seed-asr-2.0", "audio": _sine_audio()},
+            {"model": "seed-asr-2.5", "audio": _sine_audio()},
             {"audio_url": "asset://asset-1"},
         ]
         for kwargs in cases:
@@ -1913,7 +1913,7 @@ class SpeechAdvancedOptionTests(SpeechTestBase):
 
     def test_asr_recognition_options(self):
         mode, _, body = self.nodes.build_asr_request(
-            "seed-asr-2.0",
+            "seed-asr-2.5",
             audio_url="https://cdn.example/call.m4a",
             enable_lid=True,
             enable_channel_split=True,
@@ -1961,7 +1961,7 @@ class SpeechAdvancedOptionTests(SpeechTestBase):
                 ],
             },
         )
-        _, _, plain = self.nodes.build_asr_request("seed-asr-fast", audio_url="https://cdn.example/a.wav")
+        _, _, plain = self.nodes.build_asr_request("seed-asr-2.5-fast", audio_url="https://cdn.example/a.wav")
         self.assertEqual(
             set(plain["request"]),
             {
@@ -1976,10 +1976,10 @@ class SpeechAdvancedOptionTests(SpeechTestBase):
 
     def test_asr_option_validation(self):
         cases = [
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "enable_lid": True},
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "end_window_size": 200},
-            {"model": "seed-asr-fast", "audio": _sine_audio(0.2), "enable_channel_split": True},
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "context_image_url": "asset://a"},
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a.wav", "enable_lid": True},
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a.wav", "end_window_size": 200},
+            {"model": "seed-asr-2.5-fast", "audio": _sine_audio(0.2), "enable_channel_split": True},
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a.wav", "context_image_url": "asset://a"},
         ]
         for kwargs in cases:
             with self.subTest(kwargs=list(kwargs)):
@@ -2013,7 +2013,7 @@ class SpeechAdvancedOptionTests(SpeechTestBase):
         _, _, srt, _ = (
             await self.nodes.BytePlusSeedASR.execute(
                 self.client,
-                "seed-asr-fast",
+                "seed-asr-2.5-fast",
                 audio=_sine_audio(0.5, 16000, channels=2),
                 enable_channel_split=True,
             )
@@ -2060,7 +2060,7 @@ class SpeechUploadTests(SpeechTestBase):
         text, _, _, duration = (
             await self.nodes.BytePlusSeedASR.execute(
                 self.client,
-                "seed-asr-2.0",
+                "seed-asr-2.5",
                 audio=_sine_audio(1.0, 44100, channels=2),
             )
         ).result
@@ -2087,7 +2087,7 @@ class SpeechUploadTests(SpeechTestBase):
         noisy = torch.rand((1, 1600, 1600, 3))
         await self.nodes.BytePlusSeedASR.execute(
             self.client,
-            "seed-asr-fast",
+            "seed-asr-2.5-fast",
             audio=_sine_audio(),
             context_image=noisy,
         )
@@ -2104,20 +2104,22 @@ class SpeechUploadTests(SpeechTestBase):
         self.serve()
         image = torch.ones((1, 8, 8, 3))
         with self.assertRaises(nodes_shared.BytePlusException):
+            await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-1.0", audio=_sine_audio(), language="zu")
+        with self.assertRaises(nodes_shared.BytePlusException):
             await self.nodes.BytePlusSeedASR.execute(
                 self.client, "seed-asr-1.0", audio_url="https://x/a.wav", context_image=image
             )
         with self.assertRaises(nodes_shared.BytePlusException):
             await self.nodes.BytePlusSeedASR.execute(
                 self.client,
-                "seed-asr-fast",
+                "seed-asr-2.5-fast",
                 audio_url="https://x/a.wav",
                 context_image=image,
                 context_image_url="https://x/i.png",
             )
         with self.assertRaises(nodes_shared.BytePlusException):
             await self.nodes.BytePlusSeedASR.execute(
-                self.client, "seed-asr-2.0", audio=_sine_audio(), audio_url="https://x/a.wav"
+                self.client, "seed-asr-2.5", audio=_sine_audio(), audio_url="https://x/a.wav"
             )
         self.assertEqual(self.uploads, [])
 
@@ -2489,7 +2491,7 @@ class SpeechRobustnessTests(SpeechTestBase):
 
     async def test_asr_rejects_malformed_results_without_reporting_transcript_content(self):
         marker = "private speech content"
-        for model in ("seed-asr-fast", "seed-asr-2.0"):
+        for model in ("seed-asr-2.5-fast", "seed-asr-2.5"):
             for payload in (
                 "",
                 f"<html>{marker}</html>",
@@ -2503,7 +2505,7 @@ class SpeechRobustnessTests(SpeechTestBase):
                 with self.subTest(model=model, payload=payload):
                     headers = {"X-Api-Status-Code": "20000000"} if payload == "" else {}
                     responses = [(200, headers, payload)]
-                    if model == "seed-asr-2.0":
+                    if model == "seed-asr-2.5":
                         responses.insert(0, (200, {"X-Api-Status-Code": "20000000"}, {}))
                     self.serve(*responses)
                     with (
@@ -2517,7 +2519,7 @@ class SpeechRobustnessTests(SpeechTestBase):
         self.serve(
             (200, {}, {"audio_info": [{"duration": 1000}], "result": [{"text": "Hello.", "utterances": []}]}),
         )
-        result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-fast", audio_url="https://x/a.wav")
+        result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.5-fast", audio_url="https://x/a.wav")
         self.assertEqual(result.result, ("Hello.", "[]", "", 1.0))
         self.serve(
             (200, {"X-Api-Status-Code": "20000000"}, {}),
@@ -2527,7 +2529,7 @@ class SpeechRobustnessTests(SpeechTestBase):
             mock.patch.object(self.nodes, "sleep_interruptible"),
             self.assertRaisesRegex(nodes_shared.BytePlusException, "code 45000151.*audio format"),
         ):
-            await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.0", audio_url="https://x/a.wav")
+            await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.5", audio_url="https://x/a.wav")
 
     async def test_speech_transport_keeps_unstructured_responses_out_of_errors(self):
         self.serve((502, {"X-Tt-Logid": "https://example.org/private-trace"}, "private speech content"))
@@ -2539,7 +2541,7 @@ class SpeechRobustnessTests(SpeechTestBase):
     async def test_asr_body_error_precedes_partial_result_and_stops_at_submission(self):
         marker = "private transcript"
         payload = {"error": {"status_code": 59999999, "message": marker}, "result": {"text": marker}}
-        for model in ("seed-asr-fast", "seed-asr-2.0"):
+        for model in ("seed-asr-2.5-fast", "seed-asr-2.5"):
             with self.subTest(model=model):
                 transport = self.serve((200, {"X-Api-Status-Code": "20000000"}, payload))
                 with self.assertRaisesRegex(nodes_shared.BytePlusException, "59999999") as caught:
@@ -2554,26 +2556,42 @@ class SpeechRobustnessTests(SpeechTestBase):
             (200, {}, {"header": {"code": "20000003"}}),
         )
         with mock.patch.object(self.nodes, "sleep_interruptible"):
-            result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.0", audio_url="https://x/a.wav")
+            result = await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-2.5", audio_url="https://x/a.wav")
         self.assertEqual(result.result, ("", "[]", "", 0.0))
         self.assertEqual(len(transport.calls), 3)
 
+    def test_asr_language_codes_by_model(self):
+        build = self.nodes.build_asr_request
+        for model in ("seed-asr-2.5-fast", "seed-asr-2.5"):
+            _, _, body = build(model, audio_url="https://x/a.mp3", language="auto")
+            self.assertNotIn("language", body["audio"])
+            for code in ("fil", "ceb", "sk", "zu"):
+                with self.subTest(model=model, language=code):
+                    _, _, body = build(model, audio_url="https://x/a.mp3", language=code)
+                    self.assertEqual(body["audio"]["language"], code)
+        _, headers, body = build("seed-asr-1.0", audio_url="https://x/a.mp3", language="fil")
+        self.assertEqual(headers["X-Api-Resource-Id"], "volc.bigasr.auc")
+        self.assertEqual(body["audio"]["language"], "fil-PH")
+
     def test_asr_format_language_and_context_rules(self):
         build = self.nodes.build_asr_request
-        _, _, body = build("seed-asr-2.0", audio_url="https://x/talk.ogg")
+        _, _, body = build("seed-asr-2.5", audio_url="https://x/talk.ogg")
         self.assertEqual(body["audio"], {"url": "https://x/talk.ogg", "format": "ogg", "codec": "opus"})
-        _, _, body = build("seed-asr-2.0", audio_url="https://x/presigned?sig=1", audio_format="aac")
+        _, _, body = build("seed-asr-2.5", audio_url="https://x/presigned?sig=1", audio_format="aac")
         self.assertEqual(body["audio"]["format"], "aac")
-        _, _, body = build("seed-asr-fast", audio_url="https://x/talk.m4a")
+        _, _, body = build("seed-asr-2.5-fast", audio_url="https://x/talk.m4a")
         self.assertNotIn("format", body["audio"])
-        _, _, body = build("seed-asr-2.0", audio_url="https://x/a.mp3", language="sk-SK")
-        self.assertEqual(body["audio"]["language"], "sk-SK")
         cases = [
-            {"model": "seed-asr-2.0", "audio_url": "https://x/presigned?sig=1"},  # format unknown
-            {"model": "seed-asr-fast", "audio_url": "https://x/a", "audio_format": "m4a"},
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "language": "sk-SK"},
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "language": "en-US", "hotwords": "x"},
-            {"model": "seed-asr-fast", "audio_url": "https://x/a.wav", "enable_auto_lang": True, "context_text": "x"},
+            {"model": "seed-asr-2.5", "audio_url": "https://x/presigned?sig=1"},  # format unknown
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a", "audio_format": "m4a"},
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a.wav", "language": "sk-SK"},
+            {"model": "seed-asr-2.5-fast", "audio_url": "https://x/a.wav", "language": "en", "hotwords": "x"},
+            {
+                "model": "seed-asr-2.5-fast",
+                "audio_url": "https://x/a.wav",
+                "enable_auto_lang": True,
+                "context_text": "x",
+            },
             {"model": "seed-asr-1.0", "audio_url": "https://x/a.wav", "context_image_url": "https://x/i.png"},
         ]
         for kwargs in cases:
@@ -2615,6 +2633,13 @@ class SpeechRobustnessTests(SpeechTestBase):
         self.api._send = failing
         with self.assertRaisesRegex(nodes_shared.BytePlusException, "Could not reach Seed Speech"):
             await self.api.speech_post(self.client, "/x", {}, operation="TTS")
+
+    def test_asr_model_and_language_choices(self):
+        inputs = {i.id: i for i in self.nodes.BytePlusSeedASR.define_schema().inputs}
+        self.assertEqual(inputs["model"].default, "seed-asr-2.5-fast")
+        self.assertEqual(inputs["model"].options, ["seed-asr-2.5-fast", "seed-asr-2.5", "seed-asr-1.0"])
+        self.assertEqual(inputs["language"].default, "auto")
+        self.assertEqual(len(set(inputs["language"].options) - {"auto"}), 103)
 
     def test_asr_builder_accepts_every_schema_input(self):
         import inspect
