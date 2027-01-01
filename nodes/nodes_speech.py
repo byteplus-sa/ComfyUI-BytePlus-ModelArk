@@ -1247,6 +1247,13 @@ def _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channe
     return audio_config
 
 
+def _asr_model(model):
+    # Linked controls can bypass ComfyUI's validation of the model dropdown.
+    if not isinstance(model, str) or model not in SEED_ASR_MODELS:
+        raise BytePlusException(get_text("asr_invalid_model"))
+    return SEED_ASR_MODELS[model]
+
+
 def _validate_asr_inputs(
     model,
     audio,
@@ -1263,7 +1270,7 @@ def _validate_asr_inputs(
     **_,
 ):
     """Check the same input rules before uploading media and when building a URL-only request."""
-    mode, resource_id = SEED_ASR_MODELS[model]
+    mode, resource_id = _asr_model(model)
     audio_url = _validated_url(audio_url, "audio_url")
     context_image_url = _validated_url(context_image_url, "context_image_url")
     if audio is None and not audio_url:
@@ -1315,7 +1322,7 @@ def build_asr_request(
 ):
     """(mode, extra headers, body) for Seed Speech ASR. URL-only options take URLs here;
     the node uploads connected media first."""
-    mode, resource_id = SEED_ASR_MODELS[model]
+    mode, resource_id = _asr_model(model)
     audio_url, end_window_size, context = _validate_asr_inputs(
         model,
         audio,
@@ -1563,7 +1570,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
     @classmethod
     @with_client("speech_client", get_speech_client)
     async def execute(cls, speech_client, model, audio=None, context_image=None, **options) -> comfy_io.NodeOutput:
-        mode = SEED_ASR_MODELS[model][0]
+        mode = _asr_model(model)[0]
         headers, body = await _prepare_asr_request(cls, model, mode, audio, context_image, options)
         labels = bool(options.get("enable_speaker_info") or options.get("enable_channel_split"))
         operation = "ASR"

@@ -666,6 +666,7 @@ MESSAGES = {
     "speech_upload_failed": "Uploading the {kind} to Comfy.org storage failed: {e}. Log in to your Comfy.org account in ComfyUI (or set a Comfy.org API key), or pass a public URL instead.",
     "speech_upload_done": "Uploaded the {kind} to Comfy.org storage.",
     "asr_standard_needs_url": "{model} takes audio as a URL: connected audio is uploaded to Comfy.org storage first.",
+    "asr_invalid_model": "Choose a current ASR model. Use seed-asr-2.5-fast for Fast or seed-asr-2.5 for Standard. Update the linked model value if needed.",
     "asr_invalid_language": "Select a supported ASR language code or auto.",
     "asr_language_25_only": "Choose Seed ASR 2.5 to recognize {language}.",
     "asr_format_unknown": "Set audio_format: the audio_url has no recognizable extension, its format could not be read from the file, and {model} requires the format.",

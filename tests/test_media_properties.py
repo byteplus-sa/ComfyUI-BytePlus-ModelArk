@@ -182,6 +182,15 @@ class AudioProperties(unittest.TestCase):
 
 @requires_comfyui
 class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
+    async def test_old_asr_model_from_link_fails_before_upload_or_submission(self):
+        audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
+        with (
+            mock.patch.object(nodes_speech, "upload_to_comfy_storage", side_effect=AssertionError("upload")),
+            mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
+            self.assertRaisesRegex(BytePlusException, "seed-asr-2.5"),
+        ):
+            await nodes_speech.BytePlusSeedASR.execute(SimpleNamespace(), "seed-asr-2.0", audio=audio)
+
     async def test_asr_rejects_invalid_requests_before_sharing_media(self):
         audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
         image = torch.zeros(1, 16, 16, 3)
