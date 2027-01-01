@@ -1797,6 +1797,21 @@ class SeedASRTests(SpeechTestBase):
         self.assertEqual(fake.calls[0].body["audio"], {"url": "https://cdn.example/talk.mp3", "format": "mp3"})
         self.assertEqual(fake.calls[1].body, {})
 
+    async def test_standard_validates_language_before_reading_an_extensionless_url(self):
+        url = "https://cdn.example/talk"
+        fake = self.serve(
+            (200, {"X-Api-Status-Code": "20000000"}, {}),
+            (200, {"X-Api-Status-Code": "20000000"}, self.RESULT),
+        )
+        with mock.patch.object(self.nodes, "sniff_audio_format", return_value="wav") as probe:
+            with self.assertRaises(nodes_shared.BytePlusException):
+                await self._run(model="seed-asr-2.5", audio_url=url, language="fil-PH")
+            probe.assert_not_awaited()
+            self.assertEqual(fake.calls, [])
+
+            await self._run(model="seed-asr-2.5", audio_url=url, language="fil")
+        self.assertEqual(fake.calls[0].body["audio"], {"url": url, "format": "wav", "language": "fil"})
+
     async def test_silent_audio_and_errors(self):
         self.serve(
             (200, {"X-Api-Status-Code": "20000003"}, {}),

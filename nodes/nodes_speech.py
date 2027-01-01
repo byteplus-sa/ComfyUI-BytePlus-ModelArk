@@ -1586,10 +1586,10 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
 
 
 async def _prepare_asr_request(cls, model, mode, audio, context_image, options):
-    """Finish local validation and encoding before sharing connected media with Comfy.org."""
+    """Validate inputs before uploads or a Standard request to detect the audio format."""
     upload_audio = audio is not None and mode != "fast"
     context = {}
-    if upload_audio or context_image is not None:
+    if mode == "standard" or context_image is not None:
         _, _, context = _validate_asr_inputs(mode, audio, context_image=context_image, **options)
         # Attach this validated context only once, after any upload has succeeded.
         for field in ("hotwords", "context_text", "context_image_url"):
