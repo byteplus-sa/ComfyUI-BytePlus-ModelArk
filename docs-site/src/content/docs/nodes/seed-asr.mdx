@@ -14,7 +14,7 @@ import Shot from '../../../components/Shot.astro';
 
 ## What it does
 
-**Seed ASR 2.5** uses the same **BytePlus Seed Speech ASR** node as ASR 2.0. Connect a clip from **Load Audio** or paste a public audio link to transcribe it in one request with the default `seed-asr-2.5-fast`. Downstream nodes receive the finished transcript, utterance timings and SRT subtitles together.
+**BytePlus Seed Speech ASR** transcribes recorded audio with **Seed ASR 2.5**. Connect a clip from **Load Audio** or paste a public audio link to transcribe it in one request with the default `seed-asr-2.5-fast`. Downstream nodes receive the finished transcript, utterance timings and SRT subtitles together.
 
 The node uses your separate Seed Speech API key (Singapore only) and bills only when another node such as **Preview as Text** uses an output.
 
@@ -28,10 +28,10 @@ The node uses your separate Seed Speech API key (Singapore only) and bills only 
 
 ### Notes on inputs
 
-**Updating a saved workflow?** Keep the node and its connections. Change `seed-asr-fast` to `seed-asr-2.5-fast` or `seed-asr-2.0` to `seed-asr-2.5`. Replace saved locale codes such as `en-US` and `fil-PH` with `en` and `fil`, then save the workflow.
+**Updating a saved workflow?** Keep the node and its connections. The pack does not convert saved settings automatically. For `seed-asr-fast`, select `seed-asr-2.5-fast`. For `seed-asr-1.0` or `seed-asr-2.0`, select `seed-asr-2.5`. Change locale codes such as `en-US` and `fil-PH` to `en` and `fil`, then save the workflow.
 
-- Provide one source, either a connected `audio` clip or a public HTTP or HTTPS link in `audio_url`. [Fast ASR](https://docs.byteplus.com/en/docs/byteplusvoice/asraudiofile-flash) sends connected audio directly to Seed Speech. [Standard ASR](https://docs.byteplus.com/en/docs/byteplusvoice/asraudiofilesubmittask) takes a URL, so `seed-asr-2.5` and `seed-asr-1.0` upload connected clips to Comfy.org storage first. Sign in to Comfy.org in ComfyUI for those uploads.
-- Both 2.5 options support **103 language codes**, including `en` for English, `fil` for Filipino and `ceb` for Cebuano. For Filipino or Cebuano, leave `hotwords` empty. The older `seed-asr-1.0` supports a subset and the node converts those codes to the original locales.
+- Provide one source, either a connected `audio` clip or a public HTTP or HTTPS link in `audio_url`. [Fast ASR](https://docs.byteplus.com/en/docs/byteplusvoice/asraudiofile-flash) sends connected audio directly to Seed Speech. [Standard ASR](https://docs.byteplus.com/en/docs/byteplusvoice/asraudiofilesubmittask) requires a URL, so the node uploads connected clips to Comfy.org storage first. Sign in to Comfy.org in ComfyUI for those uploads.
+- Both 2.5 options support **103 language codes**, including `en` for English, `fil` for Filipino and `ceb` for Cebuano. For Filipino or Cebuano, leave `hotwords` empty.
 - With `language` set to `auto`, the node omits the language field. Seed Speech defaults to Chinese, English and Chinese dialects. Turn on `enable_auto_lang` for broader detection. It overrides your language selection.
 - Use up to 5,000 distinct hotwords. For `hotwords`, `context_text` or visual hints, set `language` to `auto` or `zh` and turn off `enable_auto_lang`. Both 2.5 options accept a public `context_image_url` or a connected `context_image`. The node sends image URLs directly. A connected image requires a Comfy.org login for upload.
 - Leave `audio_format` on `auto` to use the link's file extension. Standard ASR also checks the first bytes of files without an extension. Set the format yourself if detection fails.
@@ -50,12 +50,12 @@ The node uses your separate Seed Speech API key (Singapore only) and bills only 
 ## Limits and tips
 
 - `seed-asr-2.5-fast` takes audio up to 2 hours and 100 MB. The size limit applies to the converted file.
-- For `seed-asr-2.5` and `seed-asr-1.0`, keep the audio under 5 hours and the file under 512 MB. The node submits a task and checks it every 2 seconds for up to 3 hours and 30 minutes.
+- For `seed-asr-2.5`, keep the audio under 5 hours and the file under 512 MB. The node submits a task and checks it every 2 seconds for up to 3 hours and 30 minutes.
 - Connected audio becomes a 16 kHz WAV. Stereo with `enable_channel_split` uses twice as much sample data as mono. Split the clip if the converted file exceeds the limit.
 - **If a laugh obscures the first word**, check the transcript against the recording. For English place names, try a few likely names in `hotwords`, one per line, with `language` set to `auto`. You can also use **Trim Audio Duration** on the recognition branch to start just before speech. Keep the original for playback and add the trimmed time back to subtitle timestamps. For new clips try 16 kHz or higher.
 - Uploads to Comfy.org storage are cached for 12 hours, so running the same clip again does not upload it again.
 - `seed-asr-2.5-fast` accepts raw, wav, mp3 and ogg audio from a link. Use `seed-asr-2.5` for m4a, aac, amr, spx or pcm.
-- `enable_lid` (language labels) is for the standard models. `end_window_size` is 0 or between 300 and 5000 ms.
+- Choose `seed-asr-2.5` to add language labels with `enable_lid`. `end_window_size` is 0 or between 300 and 5000 ms.
 - Interrupting a run stops the node's wait. The node sends no cancel request, so a task that was already submitted may still be billed.
 
 ## Common errors

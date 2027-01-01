@@ -24,7 +24,6 @@ from .audio_utils import (
 from .constants import (
     DEFAULT_SPEECH_REGION,
     MAX_GENERATION_COUNT,
-    SEED_ASR_1_LOCALES,
     SEED_ASR_AUDIO_FORMATS,
     SEED_ASR_CONTEXT_IMAGE_MAX_PIXELS,
     SEED_ASR_CONTEXT_LANGUAGES,
@@ -1255,7 +1254,7 @@ def _asr_model(model):
 
 
 def _validate_asr_inputs(
-    model,
+    mode,
     audio,
     *,
     audio_url="",
@@ -1270,7 +1269,6 @@ def _validate_asr_inputs(
     **_,
 ):
     """Check the same input rules before uploading media and when building a URL-only request."""
-    mode, resource_id = _asr_model(model)
     audio_url = _validated_url(audio_url, "audio_url")
     context_image_url = _validated_url(context_image_url, "context_image_url")
     if audio is None and not audio_url:
@@ -1281,12 +1279,8 @@ def _validate_asr_inputs(
         raise BytePlusException(get_text("asr_lid_standard_only"))
     if language not in SEED_ASR_LANGUAGES:
         raise BytePlusException(get_text("asr_invalid_language"))
-    if model == "seed-asr-1.0" and language != "auto" and language not in SEED_ASR_1_LOCALES:
-        raise BytePlusException(get_text("asr_language_25_only", language=language))
     if context_image is not None and context_image_url:
         raise BytePlusException(get_text("asr_context_image_conflict"))
-    if (context_image is not None or context_image_url) and resource_id == "volc.bigasr.auc":
-        raise BytePlusException(get_text("asr_context_image_2_only"))
     end_window_size = checked_number("end_window_size", 0 if end_window_size is None else end_window_size, 0, 5000)
     if 0 < end_window_size < 300:
         raise BytePlusException(get_text("asr_end_window_out_of_range"))
@@ -1324,7 +1318,7 @@ def build_asr_request(
     the node uploads connected media first."""
     mode, resource_id = _asr_model(model)
     audio_url, end_window_size, context = _validate_asr_inputs(
-        model,
+        mode,
         audio,
         audio_url=audio_url,
         language=language,
@@ -1337,7 +1331,7 @@ def build_asr_request(
     )
     audio_config = _asr_audio_config(model, mode, audio, audio_url, audio_format, enable_channel_split)
     if language != "auto":
-        audio_config["language"] = SEED_ASR_1_LOCALES[language] if model == "seed-asr-1.0" else language
+        audio_config["language"] = language
 
     request = {
         "model_name": "bigmodel",
@@ -1425,7 +1419,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     default=SEED_ASR_UI_OPTIONS[0],
                     tooltip=(
                         "Seed ASR 2.5 Fast sends a clip directly in one request (2 h / 100 MB). "
-                        "Standard ASR (2.5 or 1.0) submits a URL and polls for results (5 h / 512 MB). "
+                        "Seed ASR 2.5 Standard submits a URL and polls for results (up to 5 h, under 512 MB). "
                         "Standard uploads connected audio to Comfy.org storage."
                     ),
                 ),
@@ -1490,7 +1484,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     "enable_lid",
                     default=False,
                     advanced=True,
-                    tooltip="seed-asr-2.5 / 1.0: add a detected-language label (lid_lang) to each utterance.",
+                    tooltip="Seed ASR 2.5 Standard adds a detected-language label (lid_lang) to each utterance.",
                 ),
                 comfy_io.Boolean.Input(
                     "enable_channel_split",
@@ -1549,7 +1543,7 @@ class BytePlusSeedASR(comfy_io.ComfyNode):
                     options=SEED_ASR_AUDIO_FORMATS,
                     default="auto",
                     advanced=True,
-                    tooltip="Container of audio_url. auto reads the file extension; the standard models read the file itself when the link has none. Set it if detection fails.",
+                    tooltip="Container of audio_url. With auto, Standard checks the file if the URL has no extension. Set the format if detection fails.",
                 ),
                 comfy_io.Audio.Input("audio", optional=True, tooltip="Audio to transcribe, e.g. from Load Audio."),
                 comfy_io.Image.Input(
@@ -1596,7 +1590,7 @@ async def _prepare_asr_request(cls, model, mode, audio, context_image, options):
     upload_audio = audio is not None and mode != "fast"
     context = {}
     if upload_audio or context_image is not None:
-        _, _, context = _validate_asr_inputs(model, audio, context_image=context_image, **options)
+        _, _, context = _validate_asr_inputs(mode, audio, context_image=context_image, **options)
         # Attach this validated context only once, after any upload has succeeded.
         for field in ("hotwords", "context_text", "context_image_url"):
             options.pop(field, None)

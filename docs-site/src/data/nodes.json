@@ -7162,12 +7162,11 @@
     "type": "choice",
     "required": true,
     "advanced": false,
-    "tooltip": "Seed ASR 2.5 Fast sends a clip directly in one request (2 h / 100 MB). Standard ASR (2.5 or 1.0) submits a URL and polls for results (5 h / 512 MB). Standard uploads connected audio to Comfy.org storage.",
+    "tooltip": "Seed ASR 2.5 Fast sends a clip directly in one request (2 h / 100 MB). Seed ASR 2.5 Standard submits a URL and polls for results (up to 5 h, under 512 MB). Standard uploads connected audio to Comfy.org storage.",
     "default": "seed-asr-2.5-fast",
     "options": [
      "seed-asr-2.5-fast",
-     "seed-asr-2.5",
-     "seed-asr-1.0"
+     "seed-asr-2.5"
     ]
    },
    {
@@ -7363,7 +7362,7 @@
     "type": "on/off",
     "required": true,
     "advanced": true,
-    "tooltip": "seed-asr-2.5 / 1.0: add a detected-language label (lid_lang) to each utterance.",
+    "tooltip": "Seed ASR 2.5 Standard adds a detected-language label (lid_lang) to each utterance.",
     "default": false
    },
    {
@@ -7444,7 +7443,7 @@
     "type": "choice",
     "required": true,
     "advanced": true,
-    "tooltip": "Container of audio_url. auto reads the file extension; the standard models read the file itself when the link has none. Set it if detection fails.",
+    "tooltip": "Container of audio_url. With auto, Standard checks the file if the URL has no extension. Set the format if detection fails.",
     "default": "auto",
     "options": [
      "auto",

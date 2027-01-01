@@ -74,9 +74,9 @@ Use the [Seed Audio 1.5 guide](../nodes/seed-audio-1-5/) for the first-run steps
 | What you see | Why | What to do |
 |---|---|---|
 | `The voice is not available for this key or model.` | The speaker does not fit the model. | TTS 2.0 voices need `seed-tts-2.0`, cloned voices `seed-icl-*`. |
-| The Seed Audio 1.0 `url` output has no file extension | Seed Speech links can omit the file extension. | Nothing to fix. When you pass this link to a standard ASR model, the node reads the format from the file. |
-| A saved ASR `model` or `language` is missing from the list | [Seed Speech ASR](../nodes/seed-asr/) now uses 2.5 model names and short language codes. | Select `seed-asr-2.5-fast` for `seed-asr-fast` or `seed-asr-2.5` for `seed-asr-2.0`. Change `en-US` to `en` or `fil-PH` to `fil`, then save the workflow. |
-| `… takes audio as a URL: connected audio is uploaded to Comfy.org storage first.` | Standard ASR models only take URLs. | Sign in to Comfy.org, choose `seed-asr-2.5-fast`, or pass a public URL. |
+| The Seed Audio 1.0 `url` output has no file extension | Seed Speech links can omit the file extension. | Nothing to fix. When you pass this link to `seed-asr-2.5`, the node reads the format from the file. |
+| A saved ASR `model` or `language` is missing from the list | [Seed Speech ASR](../nodes/seed-asr/) now uses 2.5 model names and short language codes. | For `seed-asr-fast`, select `seed-asr-2.5-fast`. For `seed-asr-1.0` or `seed-asr-2.0`, select `seed-asr-2.5`. Change `en-US` to `en` or `fil-PH` to `fil`, then save the workflow. |
+| `… takes audio as a URL: connected audio is uploaded to Comfy.org storage first.` | Standard ASR requires a URL. | Sign in to Comfy.org, choose `seed-asr-2.5-fast`, or pass a public URL. |
 | `Hotwords and context only work with the Chinese-English model` | The selected language or `enable_auto_lang` conflicts with the hints. | Set `language` to `auto` or `zh` and turn off `enable_auto_lang`. To keep another language, clear the hotwords and context inputs. |
 
 ## Assets and Comfy.org login

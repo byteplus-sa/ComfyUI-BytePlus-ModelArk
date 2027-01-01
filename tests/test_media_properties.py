@@ -184,12 +184,14 @@ class AudioProperties(unittest.TestCase):
 class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
     async def test_old_asr_model_from_link_fails_before_upload_or_submission(self):
         audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
-        with (
-            mock.patch.object(nodes_speech, "upload_to_comfy_storage", side_effect=AssertionError("upload")),
-            mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
-            self.assertRaisesRegex(BytePlusException, "seed-asr-2.5"),
-        ):
-            await nodes_speech.BytePlusSeedASR.execute(SimpleNamespace(), "seed-asr-2.0", audio=audio)
+        for model in ("seed-asr-1.0", "seed-asr-2.0", "seed-asr-fast"):
+            with (
+                self.subTest(model=model),
+                mock.patch.object(nodes_speech, "upload_to_comfy_storage", side_effect=AssertionError("upload")),
+                mock.patch.object(nodes_speech, "speech_post", side_effect=AssertionError("submission")),
+                self.assertRaisesRegex(BytePlusException, "seed-asr-2.5"),
+            ):
+                await nodes_speech.BytePlusSeedASR.execute(SimpleNamespace(), model, audio=audio)
 
     async def test_asr_rejects_invalid_requests_before_sharing_media(self):
         audio = {"waveform": torch.zeros(1, 1, 32), "sample_rate": 16000}
@@ -228,7 +230,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
                 _, _, body = nodes_speech.build_asr_request(model, hotwords=hotwords, **options)
                 context = json.loads(body["request"]["corpus"]["context"])
                 self.assertEqual([entry["word"] for entry in context["hotwords"]], words)
-                self.assertEqual(body["audio"]["language"], "zh-CN" if model == "seed-asr-1.0" else "zh")
+                self.assertEqual(body["audio"]["language"], "zh")
                 with self.assertRaises(BytePlusException):
                     nodes_speech.build_asr_request(model, hotwords=hotwords + ",extra", **options)
 
@@ -274,7 +276,7 @@ class MediaTransferProperties(unittest.IsolatedAsyncioTestCase):
             upload.assert_awaited_once()
 
     async def test_asr_size_limit_precedes_encoding_and_upload(self):
-        for model, seconds in (("seed-asr-2.5-fast", 1800), ("seed-asr-1.0", 9000), ("seed-asr-2.5", 9000)):
+        for model, seconds in (("seed-asr-2.5-fast", 1800), ("seed-asr-2.5", 9000)):
             clip = {"waveform": torch.zeros(2, seconds), "sample_rate": 1}
             with (
                 self.subTest(model=model),

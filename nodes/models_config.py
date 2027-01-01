@@ -154,7 +154,6 @@ SEED_TTS_3_MODEL = SEED_TTS_3_MODEL_MAP["dola-seed-tts-3.0"]
 SEED_ASR_MODELS = {
     "seed-asr-2.5-fast": ("fast", "volc.seedasr.auc_turbo"),
     "seed-asr-2.5": ("standard", "volc.seedasr.auc"),
-    "seed-asr-1.0": ("standard", "volc.bigasr.auc"),
 }
 SEED_ASR_UI_OPTIONS = list(SEED_ASR_MODELS.keys())
 

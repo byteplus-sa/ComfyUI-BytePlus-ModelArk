@@ -8,7 +8,7 @@ Use **your own BytePlus API keys**. Calls go straight to BytePlus and are billed
 
 > **Status: v0.20.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**New in v0.20.0.** The existing **Seed Speech ASR** node and all three transcription templates default to **Seed ASR 2.5 Fast**. Fast and Standard support 103 language codes, including Filipino and Cebuano. [Update saved model and language choices](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seed-asr-25-in-v0200) before running an older workflow.
+**New in v0.20.0.** **Seed Speech ASR** now offers only **Seed ASR 2.5 Fast** and **Standard**. The node and all three transcription templates default to Fast. Both modes support 103 language codes, including Filipino and Cebuano. [Update saved model and language choices](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seed-asr-25-in-v0200) before running an older workflow.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
 
@@ -125,7 +125,7 @@ Restart ComfyUI afterwards. Your saved keys stay in `user/.env`; do not remove t
 | **ModelArk** – language | BytePlus LLM (Seed 2.x, DeepSeek, GLM) | ModelArk API key |
 | **ModelArk** – audio | Seed Audio 1.5 | ModelArk API key |
 | **ModelArk** – asset library | Create Image / Video / Audio Asset, Asset Library | ModelArk API key + IAM AK/SK |
-| **Seed Speech** | Seed Audio 1.0, Seed Speech TTS, Seed Speech TTS 3, Seed Speech ASR (2.5 and 1.0), Seed Voice Clone | Seed Speech API key |
+| **Seed Speech** | Seed Audio 1.0, Seed Speech TTS, Seed Speech TTS 3, Seed Speech ASR 2.5, Seed Voice Clone | Seed Speech API key |
 | **AI MediaKit** | vCube Video Enhance, Video Smoothness Enhance, Image Quality Enhance | AI MediaKit API key |
 | **Vision AI** | OmniHuman 2.0, OmniHuman Task Result, OmniHuman Cancel Task | Vision AI API key |
 
@@ -334,9 +334,9 @@ Needs Dreamina Seedance Advanced Creation Rights and IAM AK/SK. See [Private Ass
 
 **Seed Speech ASR** (`BytePlusSeedASR`)
 - The existing node now defaults to **`seed-asr-2.5-fast`**. Connect **Load Audio** to `audio` and `text` to **Preview as Text**. Fast mode sends the clip inline in one request. You can also pass a public `audio_url`.
-- Choose **`seed-asr-2.5`** for standard file recognition. Standard mode submits a task and waits for the result. It needs a public audio URL or a **Comfy.org login** to upload connected audio. The older `seed-asr-1.0` standard option remains available.
+- Choose **`seed-asr-2.5`** for standard file recognition. Standard mode submits a task and waits for the result. It needs a public audio URL or a **Comfy.org login** to upload connected audio.
 - Both 2.5 modes offer `auto` and **103 language codes**, including `fil` for Filipino, `ceb` for Cebuano and `sk` for Slovak. Use the short codes in API workflows. Outputs include `text`, `utterances_json`, `srt` and `duration` in seconds.
-- **Updating an existing workflow?** Keep the node and its connections. Replace `seed-asr-fast` with `seed-asr-2.5-fast` or `seed-asr-2.0` with `seed-asr-2.5`. Reselect any region-specific language as a short code, such as `en` for `en-US`.
+- **Updating an existing workflow?** Keep the node and its connections. For Fast, replace `seed-asr-fast` with `seed-asr-2.5-fast`. For Standard, replace `seed-asr-1.0` or `seed-asr-2.0` with `seed-asr-2.5`. Reselect any region-specific language as a short code, such as `en` for `en-US`.
 - Controls include punctuation, number formatting, filler-word removal, speaker labels and hotwords. Advanced options include dialogue and image context, language detection, stereo channel split, silence-based segmentation, Traditional Chinese output and sensitive-word filtering.
 
 **Seed Voice Clone** (Voice Replication 2.0)
@@ -485,7 +485,7 @@ Open **Templates → Extensions → ComfyUI-BytePlus-ModelArk** in ComfyUI or br
 | Seedance Task Query | Video Query Tasks collects a Seedance task by ID (or lists the latest tasks) and shows its status and model. |
 | Video and Audio Assets | Create Video Asset and Create Audio Asset register media in your private library, Asset Library lists it, Seedance 2.6 Reference uses both as `asset_1` and `asset_2` (IAM AK/SK). |
 
-Templates show current models only. The Seedance 1.0 nodes, the Seedream 4.5 / 4.0 options and the Seed Speech 1.0 models (`seed-tts-1.0`, `seed-icl-1.0`, `seed-asr-1.0`) are still in the pack, but no template uses them.
+Templates show current models only. The Seedance 1.0 nodes, the Seedream 4.5 / 4.0 options and the `seed-tts-1.0` and `seed-icl-1.0` models are still in the pack, but no template uses them.
 
 ## Development
 

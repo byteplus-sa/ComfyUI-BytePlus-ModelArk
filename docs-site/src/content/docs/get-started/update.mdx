@@ -14,15 +14,15 @@ Registry publication and security review are separate steps. A pending or flagge
 
 ## Seed ASR 2.5 in v0.20.0
 
-**Keep the existing [Seed Speech ASR](../../nodes/seed-asr/) node and its connections.** After restarting ComfyUI and reloading the browser, check the following fields before you run an older workflow. For API workflows, update the same fields in the prompt JSON.
+**Keep the existing [Seed Speech ASR](../../nodes/seed-asr/) node and its connections.** The pack now lists only Seed ASR 2.5 Fast and Standard on this node. It does not convert older settings automatically. Restart ComfyUI, reload the browser, select the new values below and save the workflow before running it. For API workflows, update the same fields in the prompt JSON.
 
 | Field | Previous value | Value in v0.20.0 |
 |---|---|---|
 | `model` for Fast | `seed-asr-fast` | `seed-asr-2.5-fast` (default) |
-| `model` for Standard | `seed-asr-2.0` | `seed-asr-2.5` |
+| `model` for Standard | `seed-asr-1.0` or `seed-asr-2.0` | `seed-asr-2.5` |
 | `language` on any ASR model | A locale such as `en-US`, `fil-PH` or `ceb-PH` | A short code such as `en`, `fil` or `ceb` |
 
-The `seed-asr-1.0` model and the `auto` language option keep their names. Leave hotwords and context empty when choosing a language other than `auto` or `zh`.
+If `language` is already set to `auto`, keep it. Leave hotwords and context empty when choosing a language other than `auto` or `zh`.
 
 Reopen **Seed Speech TTS and ASR**, **Multilingual Dubbing** or **Podcast Clip** for the new defaults. Fast sends a connected clip directly to Seed Speech. Standard needs a public URL or a Comfy.org login to upload the clip.
 

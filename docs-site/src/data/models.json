@@ -43,8 +43,7 @@
   },
   "SEED_ASR_MODELS": {
    "seed-asr-2.5-fast": "volc.seedasr.auc_turbo",
-   "seed-asr-2.5": "volc.seedasr.auc",
-   "seed-asr-1.0": "volc.bigasr.auc"
+   "seed-asr-2.5": "volc.seedasr.auc"
   }
  },
  "retired": {

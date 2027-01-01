@@ -2104,10 +2104,8 @@ class SpeechUploadTests(SpeechTestBase):
         self.serve()
         image = torch.ones((1, 8, 8, 3))
         with self.assertRaises(nodes_shared.BytePlusException):
-            await self.nodes.BytePlusSeedASR.execute(self.client, "seed-asr-1.0", audio=_sine_audio(), language="zu")
-        with self.assertRaises(nodes_shared.BytePlusException):
             await self.nodes.BytePlusSeedASR.execute(
-                self.client, "seed-asr-1.0", audio_url="https://x/a.wav", context_image=image
+                self.client, "seed-asr-2.5", audio=_sine_audio(), language="fil-PH"
             )
         with self.assertRaises(nodes_shared.BytePlusException):
             await self.nodes.BytePlusSeedASR.execute(
@@ -2569,9 +2567,6 @@ class SpeechRobustnessTests(SpeechTestBase):
                 with self.subTest(model=model, language=code):
                     _, _, body = build(model, audio_url="https://x/a.mp3", language=code)
                     self.assertEqual(body["audio"]["language"], code)
-        _, headers, body = build("seed-asr-1.0", audio_url="https://x/a.mp3", language="fil")
-        self.assertEqual(headers["X-Api-Resource-Id"], "volc.bigasr.auc")
-        self.assertEqual(body["audio"]["language"], "fil-PH")
 
     def test_asr_format_language_and_context_rules(self):
         build = self.nodes.build_asr_request
@@ -2592,7 +2587,6 @@ class SpeechRobustnessTests(SpeechTestBase):
                 "enable_auto_lang": True,
                 "context_text": "x",
             },
-            {"model": "seed-asr-1.0", "audio_url": "https://x/a.wav", "context_image_url": "https://x/i.png"},
         ]
         for kwargs in cases:
             with self.subTest(kwargs=kwargs):
@@ -2637,7 +2631,7 @@ class SpeechRobustnessTests(SpeechTestBase):
     def test_asr_model_and_language_choices(self):
         inputs = {i.id: i for i in self.nodes.BytePlusSeedASR.define_schema().inputs}
         self.assertEqual(inputs["model"].default, "seed-asr-2.5-fast")
-        self.assertEqual(inputs["model"].options, ["seed-asr-2.5-fast", "seed-asr-2.5", "seed-asr-1.0"])
+        self.assertEqual(inputs["model"].options, ["seed-asr-2.5-fast", "seed-asr-2.5"])
         self.assertEqual(inputs["language"].default, "auto")
         self.assertEqual(len(set(inputs["language"].options) - {"auto"}), 103)
 
