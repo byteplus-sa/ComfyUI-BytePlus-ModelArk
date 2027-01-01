@@ -6,11 +6,13 @@ Use **your own BytePlus API keys**. Calls go straight to BytePlus and are billed
 
 [Documentation](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/) · [Comfy Registry](https://registry.comfy.org/nodes/ComfyUI-BytePlus-ModelArk)
 
-> **Status: v0.19.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
+> **Status: v0.20.0.** Requires ComfyUI 0.31.0 or later. Works in Classic Canvas and Nodes 2.0.
 
-**New in v0.19.0.** New Seedance text, frame and reference nodes start with **Seedance 2.6 at 720p**. Saved workflows keep their model choices, and Draft stays on 2.5. This release removes fixed waits after video downloads, improves recovery of paid tasks and supports joining compatible clips on older ComfyUI versions. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#whats-new-in-v0190) for asset projects and the 14-day window for new drafts.
+**New in v0.20.0.** The existing **Seed Speech ASR** node and all three transcription templates default to **Seed ASR 2.5 Fast**. Fast and Standard support 103 language codes, including Filipino and Cebuano. [Update saved model and language choices](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seed-asr-25-in-v0200) before running an older workflow.
 
 [Quick Start](#quick-start) walks you through installing the pack, saving a key and opening a workflow without running a paid job.
+
+**Previously in v0.19.0.** New Seedance text, frame and reference nodes start with **Seedance 2.6 at 720p**. Saved workflows keep their model choices, and Draft stays on 2.5. This release removes fixed waits after video downloads, improves recovery of paid tasks and supports joining compatible clips on older ComfyUI versions. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#whats-new-in-v0190) for asset projects and the 14-day window for new drafts.
 
 **Previously in v0.18.2.** Choose **480p** and select **MP4 or MOV** with **Seedance 2.6 Flash** in the text, frame and reference video nodes. A 480p Flash video is a regular generation and cannot be promoted through Draft to Final. Reference to Video rejects invalid `task_type` values before uploading media. See the [update guide](https://byteplus-sa.github.io/ComfyUI-BytePlus-ModelArk/get-started/update/#seedance-26-flash-in-v0182).
 
