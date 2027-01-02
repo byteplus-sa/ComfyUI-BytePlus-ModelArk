@@ -5,7 +5,7 @@ description: Test this node pack and maintain its example workflows. Use before 
 
 # Testing, templates and releases
 
-Registry/CLI facts verified 2026-09-27 against docs.comfy.org/registry, Comfy-Org/comfy-cli v1.21.0 (the publish workflow now pins 1.22.0), Comfy-Org/publish-node-action, ComfyUI v0.37.0 and ComfyUI_frontend `main`.
+Registry/CLI facts verified 2026-09-27 against docs.comfy.org/registry, Comfy-Org/comfy-cli v1.21.0 (see `.github/publish/requirements.txt` for the current pin), Comfy-Org/publish-node-action, ComfyUI v0.37.0 and ComfyUI_frontend `main`.
 
 ## 1. Run the tests
 

@@ -14,12 +14,15 @@ import argparse
 import http.server
 import json
 import os
+import re
 import secrets
+import tempfile
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.dirname(os.path.dirname(HERE))
 ASSETS = os.path.join(SITE, "src", "assets")
+WORKFLOWS = os.path.join(SITE, "public", "workflows")
 MAX_BODY_BYTES = 32 * 1024 * 1024
 TOKEN_HEADER = "X-BytePlus-Capture-Token"
 
@@ -48,13 +51,14 @@ def normalize_origin(origin):
     return f"{parsed.scheme}://{host}{suffix}"
 
 
-def confined_path(root, relative):
-    if not relative or os.path.isabs(relative) or any(ord(char) < 32 for char in relative):
-        raise ValueError("Invalid asset path.")
-    root = os.path.realpath(root)
-    target = os.path.realpath(os.path.join(root, relative))
-    if target == root or os.path.commonpath((root, target)) != root:
-        raise ValueError("Path is outside the asset directory.")
+def screenshot_path(relative):
+    # The browser helper always encodes PNGs. Reject aliases, drive paths and links.
+    if not re.fullmatch(r"[a-zA-Z0-9_/-]{1,240}\.png", relative) or not all(relative[:-4].split("/")):
+        raise ValueError("Invalid screenshot name.")
+    root = os.path.realpath(ASSETS)
+    target = os.path.join(root, *relative.split("/"))
+    if os.path.realpath(target) != target:
+        raise ValueError("Screenshot paths must not follow links.")
     return target
 
 
@@ -128,14 +132,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._authorized():
             return
         if path.startswith("/workflows/") and path.endswith(".json"):
-            name = os.path.basename(path)
-            try:
-                file_path = confined_path(os.path.join(SITE, "public", "workflows"), name)
-            except ValueError:
-                return self._send(400)
-            if os.path.isfile(file_path):
-                with open(file_path, "rb") as file:
-                    return self._send(200, file.read(), "application/json")
+            # Only serve regular files present in the public workflow catalog.
+            with os.scandir(WORKFLOWS) as entries:
+                for entry in entries:
+                    if path == f"/workflows/{entry.name}" and entry.is_file(follow_symlinks=False):
+                        with open(entry.path, "rb") as file:
+                            return self._send(200, file.read(), "application/json")
         self._send(404)
 
     def do_POST(self):
@@ -144,10 +146,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(self.path.split("?")[0])
         if not path.startswith("/save/"):
             return self._send(404)
-        try:
-            target = confined_path(ASSETS, path[len("/save/") :])
-        except ValueError:
-            return self._send(400)
         if self.headers.get_all("Transfer-Encoding"):
             return self._send(400)
         lengths = self.headers.get_all("Content-Length", [])
@@ -168,9 +166,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(body) != length:
             return self._send(400)
         try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "wb") as file:
-                file.write(body)
+            target = screenshot_path(path[len("/save/") :])
+            directory = os.path.dirname(target)
+            os.makedirs(directory, exist_ok=True)
+            # Replace the directory entry instead of truncating a linked file.
+            with tempfile.TemporaryDirectory(dir=directory) as staging:
+                staged = os.path.join(staging, "capture.png")
+                with open(staged, "xb") as file:
+                    file.write(body)
+                os.replace(staged, target)
+        except ValueError:
+            return self._send(400)
         except OSError:
             return self._send(500)
         return self._send(200, b"ok")

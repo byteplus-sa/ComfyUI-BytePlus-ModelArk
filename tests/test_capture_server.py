@@ -139,7 +139,15 @@ class CaptureServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_paths_outside_assets_are_rejected_even_when_authorized(self):
-        for path in ("/save/../escape.png", "/save/%2e%2e/escape.png", "/save/%00.png"):
+        for path in (
+            "/save/../escape.png",
+            "/save/%2e%2e/escape.png",
+            "/save/%00.png",
+            "/save/nodes/script.js",
+            "/save//absolute.png",
+            "/save/nodes/.png",
+            "/save/" + "a" * 241 + ".png",
+        ):
             with self.subTest(path=path):
                 status, _, _ = self.request("POST", path, b"canary", self.authorized())
                 self.assertEqual(status, 400)
@@ -148,6 +156,27 @@ class CaptureServerTests(unittest.TestCase):
             status, _, _ = self.request("POST", "/save/linked/escape.png", b"canary", self.authorized())
             self.assertEqual(status, 400)
             self.assertEqual(os.listdir(outside), [])
+
+    def test_screenshot_replaces_only_the_requested_directory_entry(self):
+        original = Path(self.directory.name) / "original.png"
+        original.write_bytes(b"original")
+        target = Path(self.directory.name) / "templates/_wf/seedream.png"
+        target.parent.mkdir(parents=True)
+        os.link(original, target)
+        status, _, _ = self.request("POST", "/save/templates/_wf/seedream.png", b"new", self.authorized())
+        self.assertEqual(status, 200)
+        self.assertEqual(target.read_bytes(), b"new")
+        self.assertEqual(original.read_bytes(), b"original")
+
+    def test_only_direct_regular_workflow_files_are_served(self):
+        folder = Path(self.directory.name)
+        (folder / "example.json").write_text("{}", encoding="utf-8")
+        (folder / "linked.json").symlink_to(folder / "example.json")
+        with mock.patch.object(capture_server, "WORKFLOWS", self.directory.name):
+            for path in ("/workflows/linked.json", "/workflows/nested/example.json"):
+                with self.subTest(path=path):
+                    status, _, body = self.request("GET", path, headers=self.authorized())
+                    self.assertEqual((status, body), (404, b""))
 
     def test_script_is_public_but_contains_no_session_secret(self):
         status, _, body = self.request("GET", "/capture.js")

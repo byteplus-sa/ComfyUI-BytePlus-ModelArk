@@ -11,3 +11,11 @@ updates:
     directory: /.github/publish
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /docs-site
+    schedule:
+      interval: weekly
