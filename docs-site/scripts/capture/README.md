@@ -32,6 +32,8 @@ Workflow reads and screenshot writes require both that origin and the token; it 
 included in a URL, log or saved workflow. Restarting the server invalidates the token.
 Reload the helper script after a restart, or retry the capture after its first authorization failure.
 There are no provider API keys involved. Screenshots are limited to 32 MiB per request.
+Use a relative path ending in `.png` with only letters, digits, underscores and hyphens in
+each name, such as `nodes/seedream.png`. The helper rejects symbolic links.
 When using a custom helper port, change the script URL above to match.
 
 Stop the helper when finished. Browser mixed-content and local-network restrictions still

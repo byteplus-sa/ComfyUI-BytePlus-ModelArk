@@ -328,11 +328,14 @@ class EnvFileTests(IsolatedCredentials):
 
     def test_status_never_contains_a_key(self):
         secret = "sk-very-secret-value-9876"
-        self.write_env(
-            f"BYTEPLUS_API_KEY={secret}\nBYTEPLUS_SECRET_KEY={secret}\nBYTEPLUS_ACCESS_KEY=AKIDEXAMPLE0001\n"
-        )
+        file_values = {
+            "BYTEPLUS_API_KEY": secret,
+            "BYTEPLUS_SECRET_KEY": secret,
+            "BYTEPLUS_ACCESS_KEY": "AKIDEXAMPLE0001",
+        }
         os.environ["BYTEPLUS_SEED_SPEECH_API_KEY"] = secret
-        status = credentials.credential_status()
+        with mock.patch.object(credentials, "read_env_file", return_value=file_values):
+            status = credentials.credential_status()
         self.assertNotIn(secret, json.dumps(status))
         self.assertNotIn("AKIDEXAMPLE0001", json.dumps(status))
         modelark = status["credentials"]["modelark"]

@@ -65,36 +65,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: pack
-      - name: Pick the ComfyUI version
-        id: comfyui
+          persist-credentials: false
+      - name: Check out the official ComfyUI release or master
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.comfyui }}
         run: |
-          if [ "$TARGET" = latest-release ]; then
-            ref="$(gh api repos/Comfy-Org/ComfyUI/releases/latest --jq .tag_name)"
-          else
-            ref=master
-          fi
+          case "$TARGET" in
+            latest-release)
+              ref="$(gh api repos/Comfy-Org/ComfyUI/releases/latest --jq .tag_name)"
+              [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected release tag"; exit 1; }
+              ;;
+            master) ref=master ;;
+            *) echo "Unsupported ComfyUI target"; exit 1 ;;
+          esac
           echo "Testing against ComfyUI $ref"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Comfy-Org/ComfyUI
-          ref: ${{ steps.comfyui.outputs.ref }}
-          path: ComfyUI
+          git clone --depth 1 --single-branch --branch "$ref" https://github.com/Comfy-Org/ComfyUI.git ComfyUI
+          git -C ComfyUI rev-parse HEAD
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: |
-            ComfyUI/requirements.txt
-            pack/requirements.txt
       - name: Install ComfyUI and this pack
         run: |
-          python -m pip install --upgrade pip
+          # Install patched build tools before resolving torch from the CPU wheel index.
+          python -m pip install --upgrade pip 'setuptools>=84.1.0'
+          # Upstream fixes for these host dependencies require Python 3.11 or newer.
+          python -m pip install 'filelock>=4.3.0; python_version >= "3.11"' 'Pillow>=13.0.0; python_version >= "3.11"'
           pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -r ComfyUI/requirements.txt
+          pip install -r ComfyUI/requirements.txt 'transformers>=5.25.0; python_version >= "3.11"'
           pip install -r pack/requirements.txt
       - name: Run the tests
         working-directory: pack
