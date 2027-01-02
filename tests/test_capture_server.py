@@ -139,7 +139,15 @@ class CaptureServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_paths_outside_assets_are_rejected_even_when_authorized(self):
-        for path in ("/save/../escape.png", "/save/%2e%2e/escape.png", "/save/%00.png", "/save/nodes/script.js"):
+        for path in (
+            "/save/../escape.png",
+            "/save/%2e%2e/escape.png",
+            "/save/%00.png",
+            "/save/nodes/script.js",
+            "/save//absolute.png",
+            "/save/nodes/.png",
+            "/save/" + "a" * 241 + ".png",
+        ):
             with self.subTest(path=path):
                 status, _, _ = self.request("POST", path, b"canary", self.authorized())
                 self.assertEqual(status, 400)

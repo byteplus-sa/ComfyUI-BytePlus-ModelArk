@@ -53,7 +53,7 @@ def normalize_origin(origin):
 
 def screenshot_path(relative):
     # The browser helper always encodes PNGs. Reject aliases, drive paths and links.
-    if not re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.png", relative):
+    if not re.fullmatch(r"[a-zA-Z0-9_/-]{1,240}\.png", relative) or not all(relative[:-4].split("/")):
         raise ValueError("Invalid screenshot name.")
     root = os.path.realpath(ASSETS)
     target = os.path.join(root, *relative.split("/"))
